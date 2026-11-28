@@ -527,12 +527,14 @@ async def _do_feo_import(
     # всем остальным).
     if not dry_run:
         from app.models.feo_import_run import FeoImportRun
+        safe_fname = str(filename)[:500] if filename is not None else None
+        safe_sname = str(sheet_name)[:200] if sheet_name is not None else None
         _run = FeoImportRun(
             subsidy_id=default_subsidy_id,
             user_id=getattr(user, "id", None),
             user_name=getattr(user, "full_name", None),
-            filename=filename,
-            sheet_name=sheet_name,
+            filename=safe_fname,
+            sheet_name=safe_sname,
         )
         db.add(_run)
         await db.flush()

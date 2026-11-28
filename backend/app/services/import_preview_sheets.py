@@ -24,6 +24,28 @@ from fastapi import HTTPException
 
 try:
     from openpyxl import load_workbook
+    from openpyxl.reader.excel import ExcelReader
+    # В openpyxl (включая 3.1+) метод ExcelReader.read_chartsheet падает с AttributeError
+    # при разборе drawings: drawings = rels.find(...) где rels — список, а не объект с find.
+    # Патчим его безопасно, чтобы загрузка книг с Chartsheet не падала.
+    _orig_read_chartsheet = getattr(ExcelReader, "read_chartsheet", None)
+    if _orig_read_chartsheet is not None:
+        def _safe_read_chartsheet(self, sheet, rel):
+            try:
+                from openpyxl.packaging.relationship import get_rels_path, get_dependents
+                from openpyxl.xml.functions import fromstring
+                from openpyxl.chartsheet.chartsheet import Chartsheet
+                sheet_path = rel.target
+                with self.archive.open(sheet_path, "r") as src:
+                    xml = src.read()
+                node = fromstring(xml)
+                cs = Chartsheet.from_tree(node)
+                cs._parent = self.wb
+                cs.title = sheet.name
+                self.wb._add_sheet(cs)
+            except Exception:
+                pass
+        ExcelReader.read_chartsheet = _safe_read_chartsheet
 except ImportError:
     load_workbook = None
 
@@ -142,6 +164,8 @@ def read_preview_sheets(
             wb = load_workbook(BytesIO(content), read_only=True, data_only=True)
             for sheet_name in wb.sheetnames:
                 ws = wb[sheet_name]
+                if not hasattr(ws, "iter_rows"):
+                    continue
                 all_rows = list(ws.iter_rows(values_only=True))
                 if not all_rows:
                     continue

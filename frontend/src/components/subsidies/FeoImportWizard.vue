@@ -660,7 +660,7 @@ const {
 // ключи FEO_TARGET_FIELDS) в ключи FACT_IMPORT_TARGET_FIELDS
 // (useFactImport.ts) — чтобы мастер факта не заставлял сопоставлять те же
 // колонки второй раз (задача 2026-10-05, п.2).
-const { openWizardWithFile } = useFactImport()
+const { openWizardWithFile, openWizardWithUrl } = useFactImport()
 // feo-ключ -> факт-ключ; поля, у которых нет смысловой пары на стороне
 // факта (code/appendix/active/budget), не переводятся.
 const FEO_TO_FACT_FIELD_MAP: Record<string, string> = {
@@ -673,10 +673,13 @@ const FEO_TO_FACT_FIELD_MAP: Record<string, string> = {
   fact_paid: 'paid', fact_advance: 'advance', fact_contracted: 'contracted', fact_supplier: 'supplier', fact_purchase_no: 'purchase_no',
 }
 function goToFactImport() {
+  const isUrl = feoImport.sourceMode === 'url' || (!feoImport.file && !!feoImport.sourceUrl)
   const file = feoImport.file
+  const sourceUrl = feoImport.sourceUrl
   const sheet = feoImport.selectedSheet || ''
   const subsidyId = ctx.selectedId.value
-  if (!file || !subsidyId) return
+  const headerRow = feoImport.headerRow ?? feoImport.detectedHeaderRow
+  if ((!file && !sourceUrl) || !subsidyId) return
   const m = feoDragMapping.value
   const factMapping: Record<string, number | null> = {}
   for (const [feoKey, factKey] of Object.entries(FEO_TO_FACT_FIELD_MAP)) {
@@ -685,7 +688,11 @@ function goToFactImport() {
   // Захватываем файл/лист/субсидию/маппинг ДО closeFeoImport — он очищает
   // feoImport.file/selectedSheet/feoDragMapping (см. useFeoImport.ts::closeFeoImport).
   closeFeoImport()
-  openWizardWithFile(subsidyId, file, sheet, factMapping)
+  if (isUrl && sourceUrl) {
+    openWizardWithUrl(subsidyId, sourceUrl, sheet, factMapping, headerRow)
+  } else if (file) {
+    openWizardWithFile(subsidyId, file, sheet, factMapping, headerRow)
+  }
 }
 </script>
 

@@ -52,15 +52,11 @@ async def find_manual_match(
     payment_date,
     amount,
     tolerance: Decimal = Decimal("0.02"),
+    service_period: Optional[_date] = None,
 ) -> Optional[Payment]:
-    """Ищет уже существующий РУЧНОЙ неподтверждённый платёж (payment_source='manual',
-    confirmed_by_statement=False) на этой закупке с совпадающими номером документа
-    (нормализованно), датой и суммой (допуск tolerance).
-
-    Используется при разнесении платежа из казначейской выписки (attach() /
-    create_payments_from_bank()) — если находится совпадение, вызывающий код
-    должен ПОМЕТИТЬ существующую запись подтверждённой, а не создавать вторую
-    (иначе сумма закупки после загрузки выписки удвоится, см. владелец 2026-08-19)."""
+    """Находит неподтверждённый ручной платёж для сопоставления с выпиской.
+    Если точный номер/дата не совпали, фолбэк по import_run_id находит платёж по сумме
+    (и service_period, если задан), даже если из таблицы попали предварительные реквизиты."""
     from app.services.payment_basis import normalize_doc_number
 
     if not purchase_id or amount is None:
@@ -74,6 +70,7 @@ async def find_manual_match(
             Payment.purchase_id == purchase_id,
             Payment.payment_source == "manual",
             Payment.confirmed_by_statement == False,  # noqa: E712
+            Payment.bank_payment_id.is_(None),
         )
     )).scalars().all()
 
@@ -86,27 +83,33 @@ async def find_manual_match(
             continue
         if normalize_doc_number(str(c.document_number or "")) != norm_target:
             continue
+        if service_period is not None and c.service_period is not None and c.service_period != service_period:
+            continue
         return c
 
-    # Фолбэк на заглушку «Импорта факта» (задача 02.10.2026, план
-    # breezy-mixing-lovelace.md часть 3, п.2): импорт заводит платёж «оплачено
-    # по отметке» без номера и даты документа (их в исходной таблице просто
-    # нет) — точного совпадения номер+дата у такой записи никогда не будет.
-    # Подтверждаем её по сумме, чтобы выписка не задвоила оплату второй
-    # записью. Частичное совпадение (сумма выписки МЕНЬШЕ заглушки) — тоже
-    # матч; вызывающий код (create_payments_from_bank) уменьшает остаток
-    # заглушки вместо того чтобы считать её целиком подтверждённой.
+    # Фолбэк на импортированный платёж: если точный матч не сработал,
+    # находим неподтверждённый платёж этой закупки по сумме (и service_period, если задан),
+    # ДАЖЕ если у него были заполнены предварительные document_number/payment_date из таблицы!
     import_candidates = (await db.execute(
         select(Payment).where(
             Payment.purchase_id == purchase_id,
             Payment.payment_source == "manual",
             Payment.confirmed_by_statement == False,  # noqa: E712
+            Payment.bank_payment_id.is_(None),
             Payment.import_run_id.isnot(None),
-            Payment.document_number.is_(None),
-            Payment.payment_date.is_(None),
         )
     )).scalars().all()
+
+    if service_period is not None:
+        for c in import_candidates:
+            if c.service_period == service_period and c.amount is not None:
+                stub_amount = Decimal(str(c.amount))
+                if stub_amount > 0 and amount_dec <= stub_amount + tolerance:
+                    return c
+
     for c in import_candidates:
+        if service_period is not None and c.service_period is not None and c.service_period != service_period:
+            continue
         if c.amount is None:
             continue
         stub_amount = Decimal(str(c.amount))
@@ -187,34 +190,8 @@ async def recompute_purchase_payments(db: AsyncSession, purchase_id: int) -> Pur
     numbers = [str(pay.document_number) for pay in confirmed if pay.document_number]
     p.payment_doc_number = "; ".join(numbers) if numbers else None
 
-    # Было: автопереход в paid, молча, только со статуса 'delivered'. Владелец
-    # (04.10.2026, план 2026-10-04-fadm-statement): «оплата найдена в выписке →
-    # закупка в Оплачено через согласование, НЕЗАВИСИМО от того, отмечена ли
-    # поставка» — приёмка 04.10 показала, что из 20 закупок с найденной оплатой
-    # запрос создавался только у 3 (гейт был === 'delivered'). Расширено на
-    # PAID_CONFIRMATION_ELIGIBLE_STATUSES ниже — ЕДИНСТВЕННОЕ место, где решается,
-    # какие статусы годятся (ПРАВИЛО №6): contracted/ordered/delivered (деньги уже
-    # обязательство — договор заключён), НЕ wishes/plan_schedule/work_in_progress
-    # (обязательства ещё нет), НЕ paid (уже оплачено), НЕ остановленные
-    # (stopped_at — см. app/services/purchase_stop.py). Подтверждённая
-    # казначейством сумма, достигшая порога, больше НЕ ставит paid сама —
-    # заводит запрос согласующим субсидии (см. _request_paid_confirmation ниже);
-    # статус меняется только через app/routers/purchase_paid_confirmations.py::
-    # confirm, штатным переходом (через delivered, если нужно — см. его докстринг).
-    #
-    # Владелец (повторно, после QA-находки с «fallback для без-субсидийных»):
-    # «молчаливого перевода в Оплачено не должно быть НИГДЕ» — закупка БЕЗ
-    # subsidy_id (некого просить подтвердить) НЕ получает никакого особого
-    # случая, никакого автоматического paid; статус такой закупки меняет
-    # только человек вручную обычным переходом (app/routers/purchase_transitions.py).
-    #
-    # ПРАВИЛО №6 (2026-09-05): порог = amounts.contract ?? amounts.plan — «сколько
-    # должны» (сырые колонки БЕЗ фолбэков на Σ ContractItem/Σ PurchaseItem), это
-    # НЕ то же самое, что purchase_amounts().effective (тот для закупки в статусе
-    # delivered/paid сам уже приоритетно смотрит на acceptance_doc_amount/payment_
-    # amount — здесь конкретно нужны «обязательства», а не «уже случившийся факт»).
-    # Раньше — `p.contract_price or p.planned_total_price or Decimal(0)`
-    # (Python-truthy: contract_price=0 ошибочно проваливался на planned_total_price).
+    # Запрос подтверждения «Оплачено» при достижении порога обязательств
+    # (PAID_CONFIRMATION_ELIGIBLE_STATUSES, ПРАВИЛО №6: amounts.contract ?? amounts.plan).
     from app.services.purchase_amounts import purchase_amounts as _purchase_amounts_fn
     _pa = _purchase_amounts_fn(p)
     threshold = _pa.contract if _pa.contract is not None else (_pa.plan if _pa.plan is not None else Decimal(0))
@@ -379,16 +356,15 @@ async def create_payments_from_bank(
         else:
             service_period = None
 
+        if existing_manual is None:
+            existing_manual = await find_manual_match(
+                db, pid, bp.payment_number, bp.payment_date, share, service_period=service_period
+            )
+
         if existing_manual is not None:
-            # Заглушка «Импорта факта» (import_run_id задан, номер и дата
-            # пустые — см. find_manual_match) с суммой БОЛЬШЕ, чем покрывает
-            # эта выписка: подтверждаем только пришедшую часть НОВОЙ записью,
-            # а заглушку уменьшаем на неё — остаток ждёт следующей выписки,
-            # не задваивается (владелец, план breezy-mixing-lovelace.md
-            # часть 3, п.2: «частичное совпадение — уменьшаем заглушку»).
             _is_import_stub = (
                 existing_manual.import_run_id is not None
-                and existing_manual.document_number is None
+                and not existing_manual.confirmed_by_statement
             )
             _stub_amount = Decimal(str(existing_manual.amount)) if existing_manual.amount is not None else Decimal(0)
             if _is_import_stub and share < _stub_amount - tolerance_default:

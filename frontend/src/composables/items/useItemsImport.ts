@@ -75,6 +75,11 @@ export function useItemsImport(deps: UseItemsImportDeps) {
 
   const itemsImportDialog = ref(false)
   const isSmartMode = ref(false)
+  const itemsSourceMode = ref<'file' | 'url'>('file')
+  const itemsSourceUrl = ref('')
+  const itemsFileList = ref<File[] | File | null>(null)
+  const itemsHeaderRow = ref<number | null>(null)
+  const itemsDetectedHeaderRow = ref<number | null>(null)
   const itemsImportFile = ref<File | null>(null)
   const itemsImportLoading = ref(false)
   const itemsImportResult = ref<Record<string, any> | null>(null)
@@ -85,6 +90,11 @@ export function useItemsImport(deps: UseItemsImportDeps) {
   const ignoredColumns = ref<number[]>([])
   const dragOverTarget = ref<string | null>(null)
   const importError = ref('')
+  const smartImportFileList = ref<File[] | File | null>(null)
+  const smartSheets = ref<any[]>([])
+  const smartSelectedSheet = ref('')
+  const smartHeaderRow = ref<number | null>(null)
+  const smartDetectedHeaderRow = ref<number | null>(null)
   // Лимит 200 (владелец, 14.10.2026, план item-tz-description.md, п.4/Этап Б) —
   // ОДНА пара флагов для ЛЮБОГО пути импорта (xlsx/mapped/smart, nopid/pid);
   // backend отдаёт total_in_file/truncated — см. app/services/items_import_limits.py.
@@ -244,8 +254,10 @@ export function useItemsImport(deps: UseItemsImportDeps) {
 
   watch(importSelectedSheet, (newSheet) => {
     if (!importPreviewData.value) return
-    const sheet = importPreviewData.value.sheets.find((s: any) => s.name === newSheet)
+    const sheet = importPreviewData.value.sheets?.find((s: any) => s.name === newSheet)
     if (sheet) {
+      itemsDetectedHeaderRow.value = (sheet.header_row_offset ?? 0) + 1
+      itemsHeaderRow.value = null
       dragMapping.value = sheet.is_upd && sheet.auto_mapping
         ? applyServerAutoMapping(sheet.auto_mapping)
         : autoDetectMapping(sheet.headers)
@@ -264,14 +276,25 @@ export function useItemsImport(deps: UseItemsImportDeps) {
     smartImportResult.value = null
     smartImportFile.value = null
     smartImportFileList.value = []
+    itemsSourceUrl.value = ''
+    itemsSourceMode.value = 'file'
     itemsImportDialog.value = true
   }
 
   function switchImportMode(smart: boolean) {
     isSmartMode.value = smart
     // Reset state on mode switch
+    itemsSourceMode.value = 'file'
+    itemsSourceUrl.value = ''
+    itemsFileList.value = null
+    itemsHeaderRow.value = null
+    itemsDetectedHeaderRow.value = null
     smartImportFile.value = null
     smartImportFileList.value = []
+    smartSheets.value = []
+    smartSelectedSheet.value = ''
+    smartHeaderRow.value = null
+    smartDetectedHeaderRow.value = null
     smartImportPreview.value = null
     smartImportColumns.value = null
     smartImportResult.value = null
@@ -285,6 +308,17 @@ export function useItemsImport(deps: UseItemsImportDeps) {
   function closeImportDialog() {
     itemsImportDialog.value = false
     importStep.value = 1
+    itemsSourceMode.value = 'file'
+    itemsSourceUrl.value = ''
+    itemsFileList.value = null
+    itemsHeaderRow.value = null
+    itemsDetectedHeaderRow.value = null
+    smartImportFile.value = null
+    smartImportFileList.value = []
+    smartSheets.value = []
+    smartSelectedSheet.value = ''
+    smartHeaderRow.value = null
+    smartDetectedHeaderRow.value = null
     itemsImportFile.value = null
     importPreviewData.value = null
     dragMapping.value = {}
@@ -294,12 +328,22 @@ export function useItemsImport(deps: UseItemsImportDeps) {
     isSmartMode.value = false
   }
 
-  async function doImportPreview() {
-    if (!itemsImportFile.value) return
+  async function doImportPreview(keepSheet = false) {
+    if (itemsSourceMode.value === 'file' && !itemsImportFile.value) return
+    if (itemsSourceMode.value === 'url' && !itemsSourceUrl.value) return
     itemsImportLoading.value = true
     try {
+      const prevSheet = keepSheet ? importSelectedSheet.value : ''
       const fd = new FormData()
-      fd.append('file', itemsImportFile.value)
+      if (itemsSourceMode.value === 'url' && itemsSourceUrl.value) {
+        fd.append('source_url', itemsSourceUrl.value.trim())
+      } else if (itemsImportFile.value) {
+        fd.append('file', itemsImportFile.value)
+      }
+      if (prevSheet) fd.append('sheet_name', prevSheet)
+      if (itemsHeaderRow.value != null && itemsHeaderRow.value >= 1) {
+        fd.append('header_row', String(itemsHeaderRow.value))
+      }
       // Чтение файла ничего не пишет в БД — безопасно для одного тихого
       // повтора при обрыве сети (Правило №6: тот же хелпер/сообщение, что у
       // apiFetch, владелец 29.09, см. api.ts).
@@ -314,11 +358,16 @@ export function useItemsImport(deps: UseItemsImportDeps) {
       }
       const data = await resp.json()
       importPreviewData.value = data
-      importSelectedSheet.value = data.sheets[0]?.name || ''
-      const firstSheet = data.sheets[0]
-      dragMapping.value = firstSheet?.is_upd && firstSheet?.auto_mapping
-        ? applyServerAutoMapping(firstSheet.auto_mapping)
-        : autoDetectMapping(firstSheet?.headers || [])
+      const sheets = data.sheets || []
+      const chosenSheetName = (prevSheet && sheets.some((s: any) => s.name === prevSheet))
+        ? prevSheet
+        : (sheets[0]?.name || '')
+      importSelectedSheet.value = chosenSheetName
+      const chosenSheet = sheets.find((s: any) => s.name === chosenSheetName) || sheets[0]
+      itemsDetectedHeaderRow.value = chosenSheet ? ((chosenSheet.header_row_offset ?? 0) + 1) : null
+      dragMapping.value = chosenSheet?.is_upd && chosenSheet?.auto_mapping
+        ? applyServerAutoMapping(chosenSheet.auto_mapping)
+        : autoDetectMapping(chosenSheet?.headers || [])
       ignoredColumns.value = []
       importStep.value = 2
     } catch (e: any) {
@@ -413,14 +462,26 @@ export function useItemsImport(deps: UseItemsImportDeps) {
    * ПОЛНЫЕ строки даёт только этот эндпоинт (Правило №6 — один механизм чтения
    * всех строк файла, не плодим второй сэмпл-парсер). */
   async function _fetchMappedImportNoPid(
-    file: File,
+    file: File | null,
     mapping: Record<string, number | null | undefined>,
     headerRowOffset: number,
     sheetName?: string,
   ): Promise<{ items: any[]; added: number; warnings: SumMismatchWarning[]; debug?: any; total_in_file?: number; truncated?: boolean }> {
     const params = _buildMappedColParams(mapping, headerRowOffset, sheetName)
+    if (itemsHeaderRow.value != null && itemsHeaderRow.value >= 1) {
+      params.set('header_row', String(itemsHeaderRow.value))
+    }
     const fd = new FormData()
-    fd.append('file', file)
+    if (itemsSourceMode.value === 'url' && itemsSourceUrl.value) {
+      fd.append('source_url', itemsSourceUrl.value.trim())
+      params.set('source_url', itemsSourceUrl.value.trim())
+    } else if (file) {
+      fd.append('file', file)
+    }
+    if (sheetName) fd.append('sheet_name', sheetName)
+    if (itemsHeaderRow.value != null && itemsHeaderRow.value >= 1) {
+      fd.append('header_row', String(itemsHeaderRow.value))
+    }
     // Только чтение файла (ничего не пишет в БД на этапе заявки) — безопасно
     // для одного тихого повтора при обрыве сети (Правило №6, тот же хелпер/
     // сообщение, что у apiFetch, владелец 29.09, см. api.ts).
@@ -454,7 +515,15 @@ export function useItemsImport(deps: UseItemsImportDeps) {
     tzChoices?: Record<string, 'catalog' | 'file'>,
   ) {
     const fd = new FormData()
-    fd.append('file', itemsImportFile.value as File)
+    if (itemsSourceMode.value === 'url' && itemsSourceUrl.value) {
+      fd.append('source_url', itemsSourceUrl.value.trim())
+    } else if (itemsImportFile.value) {
+      fd.append('file', itemsImportFile.value as File)
+    }
+    if (importSelectedSheet.value) fd.append('sheet_name', importSelectedSheet.value)
+    if (itemsHeaderRow.value != null && itemsHeaderRow.value >= 1) {
+      fd.append('header_row', String(itemsHeaderRow.value))
+    }
     const params = _mappedColParams()
     params.set('confirm', String(confirm))
     if (resolutions) params.set('resolutions', JSON.stringify(resolutions))
@@ -502,7 +571,7 @@ export function useItemsImport(deps: UseItemsImportDeps) {
   }
 
   async function doMappedImport() {
-    if (!itemsImportFile.value) return
+    if (!itemsImportFile.value && !itemsSourceUrl.value) return
     itemsImportLoading.value = true
     itemsImportResult.value = null
     importError.value = ''
@@ -547,7 +616,7 @@ export function useItemsImport(deps: UseItemsImportDeps) {
         if (!sheet) { showSnack('Нет данных превью', 'error'); return }
         const headerRowOffsetNoPid = currentSheetData.value?.header_row_offset ?? 0
         const dataNoPid = await _fetchMappedImportNoPid(
-          itemsImportFile.value as File, dragMapping.value, headerRowOffsetNoPid, importSelectedSheet.value
+          itemsImportFile.value, dragMapping.value, headerRowOffsetNoPid, importSelectedSheet.value
         )
         const backendItems: any[] = dataNoPid.items || []
         const warnings: SumMismatchWarning[] = dataNoPid.warnings || []
@@ -674,7 +743,6 @@ export function useItemsImport(deps: UseItemsImportDeps) {
   // ── Smart import ──────────────────────────────────────────────────────────────
 
   const smartImportFile = ref<File | null>(null)
-  const smartImportFileList = ref<File[]>([])
   const smartImportLoading = ref(false)
   const smartImportSkipCatalog = ref(false)   // import-no-clutter: тогл «не добавлять в каталог»
   const smartImportPreview = ref<any[] | null>(null)
@@ -852,6 +920,16 @@ export function useItemsImport(deps: UseItemsImportDeps) {
   const importWizardState = reactive({
     get isSmartMode() { return isSmartMode.value },
     set isSmartMode(v: boolean) { isSmartMode.value = v },
+    get sourceMode() { return itemsSourceMode.value },
+    set sourceMode(v: 'file' | 'url') { itemsSourceMode.value = v },
+    get sourceUrl() { return itemsSourceUrl.value },
+    set sourceUrl(v: string) { itemsSourceUrl.value = v },
+    get fileList() { return itemsFileList.value },
+    set fileList(v: File[] | File | null) { itemsFileList.value = v },
+    get headerRow() { return itemsHeaderRow.value },
+    set headerRow(v: number | null) { itemsHeaderRow.value = v },
+    get detectedHeaderRow() { return itemsDetectedHeaderRow.value },
+    set detectedHeaderRow(v: number | null) { itemsDetectedHeaderRow.value = v },
     get itemsImportFile() { return itemsImportFile.value },
     set itemsImportFile(v: File | null) { itemsImportFile.value = v },
     get importStep() { return importStep.value },
@@ -864,12 +942,22 @@ export function useItemsImport(deps: UseItemsImportDeps) {
     set dragOverTarget(v: string | null) { dragOverTarget.value = v },
     get smartImportFile() { return smartImportFile.value },
     set smartImportFile(v: File | null) { smartImportFile.value = v },
+    get smartImportFileList() { return smartImportFileList.value },
+    set smartImportFileList(v: File[] | File | null) { smartImportFileList.value = v },
     get smartImportSkipCatalog() { return smartImportSkipCatalog.value },
     set smartImportSkipCatalog(v: boolean) { smartImportSkipCatalog.value = v },
     get showMappingPanel() { return showMappingPanel.value },
     set showMappingPanel(v: boolean) { showMappingPanel.value = v },
     get columnFieldMapping() { return columnFieldMapping.value },
     set columnFieldMapping(v: Record<string, string>) { columnFieldMapping.value = v },
+    get smartSheets() { return smartSheets.value },
+    set smartSheets(v: any[]) { smartSheets.value = v },
+    get smartSelectedSheet() { return smartSelectedSheet.value },
+    set smartSelectedSheet(v: string) { smartSelectedSheet.value = v },
+    get smartHeaderRow() { return smartHeaderRow.value },
+    set smartHeaderRow(v: number | null) { smartHeaderRow.value = v },
+    get smartDetectedHeaderRow() { return smartDetectedHeaderRow.value },
+    set smartDetectedHeaderRow(v: number | null) { smartDetectedHeaderRow.value = v },
   })
 
   watch(smartImportPreview, (v) => {
@@ -926,13 +1014,14 @@ export function useItemsImport(deps: UseItemsImportDeps) {
   }
 
   async function doSmartPreview() {
-    if (!smartImportFile.value) return
+    const isUrl = itemsSourceMode.value === 'url' || (!smartImportFile.value && !!itemsSourceUrl.value)
+    if (!smartImportFile.value && !itemsSourceUrl.value) return
 
     if (!props.purchaseId) {
       // 27.4-26b: Wish / no-pid context — XLSX через нативный smart парсер (без sample-обрезки).
       // PDF/DOCX/HTML остаются на старом preview-flow (sample 5 строк → требует UI mapping).
       const fileName = (smartImportFile.value?.name || '').toLowerCase()
-      const isXlsx = fileName.endsWith('.xlsx') || fileName.endsWith('.xls')
+      const isXlsx = isUrl || fileName.endsWith('.xlsx') || fileName.endsWith('.xls')
       smartImportLoading.value = true
       smartImportPreview.value = null
       smartImportResult.value = null
@@ -940,7 +1029,17 @@ export function useItemsImport(deps: UseItemsImportDeps) {
       importTruncated.value = false
       try {
         const fd = new FormData()
-        fd.append('file', smartImportFile.value)
+        if (isUrl && itemsSourceUrl.value) {
+          fd.append('source_url', itemsSourceUrl.value.trim())
+        } else if (smartImportFile.value) {
+          fd.append('file', smartImportFile.value)
+        }
+        if (smartSelectedSheet.value) {
+          fd.append('sheet_name', smartSelectedSheet.value)
+        }
+        if (smartHeaderRow.value != null && smartHeaderRow.value >= 1) {
+          fd.append('header_row', String(smartHeaderRow.value))
+        }
         const endpoint = isXlsx
           ? '/api/purchases/items/import-smart-nopid'
           : '/api/purchases/items/import-preview'
@@ -954,6 +1053,13 @@ export function useItemsImport(deps: UseItemsImportDeps) {
           throw new Error(err.detail || err.message || `Ошибка ${resp.status}`)
         }
         const data = await resp.json()
+        if (data.sheets) {
+          smartSheets.value = data.sheets
+          if (!smartSelectedSheet.value && data.sheets[0]) {
+            smartSelectedSheet.value = data.sheets[0].name
+            smartDetectedHeaderRow.value = (data.sheets[0].header_row_offset ?? 0) + 1
+          }
+        }
         if (isXlsx) {
           // /import-smart-nopid возвращает уже распарсенные позиции — без sample-slice
           smartImportPreview.value = data.preview || []
@@ -1008,7 +1114,17 @@ export function useItemsImport(deps: UseItemsImportDeps) {
     importTruncated.value = false
     try {
       const fd = new FormData()
-      fd.append('file', smartImportFile.value)
+      if (isUrl && itemsSourceUrl.value) {
+        fd.append('source_url', itemsSourceUrl.value.trim())
+      } else if (smartImportFile.value) {
+        fd.append('file', smartImportFile.value)
+      }
+      if (smartSelectedSheet.value) {
+        fd.append('sheet_name', smartSelectedSheet.value)
+      }
+      if (smartHeaderRow.value != null && smartHeaderRow.value >= 1) {
+        fd.append('header_row', String(smartHeaderRow.value))
+      }
       const resp = await fetch(`/api/purchases/${props.purchaseId}/items/import-smart?confirm=false`, {
         method: 'POST',
         headers: {} as HeadersInit,
@@ -1019,6 +1135,13 @@ export function useItemsImport(deps: UseItemsImportDeps) {
         throw new Error(err.detail || err.message || `Ошибка ${resp.status}`)
       }
       const data = await resp.json()
+      if (data.sheets) {
+        smartSheets.value = data.sheets
+        if (!smartSelectedSheet.value && data.sheets[0]) {
+          smartSelectedSheet.value = data.sheets[0].name
+          smartDetectedHeaderRow.value = (data.sheets[0].header_row_offset ?? 0) + 1
+        }
+      }
       // QR ФНС: чек сразу создан на сервере (без preview), закрываем диалог
       if (data.source === 'qr_fns') {
         showSnack(data.message || 'Чек импортирован по QR ФНС', 'success')
@@ -1298,7 +1421,8 @@ export function useItemsImport(deps: UseItemsImportDeps) {
       return
     }
 
-    if (!smartImportFile.value || !props.purchaseId) return
+    const isUrl = itemsSourceMode.value === 'url' || (!smartImportFile.value && !!itemsSourceUrl.value)
+    if ((!smartImportFile.value && !itemsSourceUrl.value) || !props.purchaseId) return
     smartImportLoading.value = true
     try {
       // Окно сравнения ТЗ (план item-tz-description.md, Этап Б) — preview
@@ -1308,7 +1432,17 @@ export function useItemsImport(deps: UseItemsImportDeps) {
       // остальные пути импорта, см. resolveTzChoicesForPreviewRows выше).
       const tzChoices = await resolveTzChoicesForPreviewRows(smartImportPreview.value || [])
       const fd = new FormData()
-      fd.append('file', smartImportFile.value)
+      if (isUrl && itemsSourceUrl.value) {
+        fd.append('source_url', itemsSourceUrl.value.trim())
+      } else if (smartImportFile.value) {
+        fd.append('file', smartImportFile.value)
+      }
+      if (smartSelectedSheet.value) {
+        fd.append('sheet_name', smartSelectedSheet.value)
+      }
+      if (smartHeaderRow.value != null && smartHeaderRow.value >= 1) {
+        fd.append('header_row', String(smartHeaderRow.value))
+      }
       fd.append('confirm', 'true')
       fd.append('skip_catalog', String(smartImportSkipCatalog.value))
       // Дефект 2 (владелец, 2026-09-14): этот путь заново парсит файл на
@@ -1370,9 +1504,41 @@ export function useItemsImport(deps: UseItemsImportDeps) {
     }
   }
 
+  function onItemsSheetSelected(sheetName: string) {
+    importSelectedSheet.value = sheetName
+    const sheet = importPreviewData.value?.sheets?.find((s: any) => s.name === sheetName)
+    if (sheet) {
+      itemsDetectedHeaderRow.value = (sheet.header_row_offset ?? 0) + 1
+      itemsHeaderRow.value = null
+      dragMapping.value = sheet.is_upd && sheet.auto_mapping
+        ? applyServerAutoMapping(sheet.auto_mapping)
+        : autoDetectMapping(sheet.headers || [])
+      ignoredColumns.value = []
+    }
+  }
+
+  function applyItemsHeaderRow() {
+    void doImportPreview(true)
+  }
+
+  function onSmartSheetSelected(sheetName: string) {
+    smartSelectedSheet.value = sheetName
+    const sheet = smartSheets.value.find((s: any) => s.name === sheetName)
+    if (sheet) {
+      smartDetectedHeaderRow.value = (sheet.header_row_offset ?? 0) + 1
+      smartHeaderRow.value = null
+    }
+    void doSmartPreview()
+  }
+
+  function applySmartHeaderRow() {
+    void doSmartPreview()
+  }
+
   return {
     // Excel import
-    itemsImportDialog, isSmartMode, itemsImportFile, itemsImportLoading, itemsImportResult,
+    itemsImportDialog, isSmartMode, itemsSourceMode, itemsSourceUrl, itemsHeaderRow, itemsDetectedHeaderRow,
+    itemsImportFile, itemsImportLoading, itemsImportResult,
     importStep, importPreviewData, importSelectedSheet, dragMapping, ignoredColumns,
     dragOverTarget, importError, TARGET_FIELDS, importTotalInFile, importTruncated,
     currentSheetData, currentSheetHeaders, mappingHasName, unmappedCount,
@@ -1380,8 +1546,10 @@ export function useItemsImport(deps: UseItemsImportDeps) {
     onDragStart, onDropToTarget, onDropToUnresolved, unmapTarget, ignoreColumn,
     autoDetectMapping, openImportDialog, openSmartImportDialog, switchImportMode,
     closeImportDialog, doImportPreview, buildEditorItemFromRow, doMappedImport, doImportAllTables,
+    onItemsSheetSelected, applyItemsHeaderRow, onSmartSheetSelected, applySmartHeaderRow,
     // Smart import
     smartImportFile, smartImportFileList, smartImportLoading, smartImportSkipCatalog,
+    smartSheets, smartSelectedSheet, smartHeaderRow, smartDetectedHeaderRow,
     smartImportPreview, smartImportColumns, smartImportResult,
     onSmartFileChange, applyColumnMapping, doSmartPreview, doSmartImport, downloadDebugReport,
     CRM_MAPPING_FIELDS, crmFieldSelectItems, showMappingPanel, columnFieldMapping,

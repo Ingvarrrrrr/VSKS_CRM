@@ -139,13 +139,14 @@ async def build_preview(
     sheet: Optional[str],
     mapping: Optional[dict],
     decisions: Optional[dict],
+    header_row: Optional[int] = None,
 ) -> dict:
     decisions = decisions or {}
     row_overrides = decisions.get("row_overrides") or {}
     over_plan_decisions = decisions.get("over_plan") or {}
     include_payroll = bool(decisions.get("include_payroll", False))
 
-    detected = columns_mod.detect_format_and_header(content, filename, sheet)
+    detected = columns_mod.detect_format_and_header(content, filename, sheet, header_row=header_row)
     cols = columns_mod.build_columns(detected)
     cols = columns_mod.apply_mapping_override(cols, mapping)
     parsed_rows = rows_mod.parse_rows(detected, cols, detected["header_row"])
@@ -807,6 +808,13 @@ async def build_preview(
             "order_no": row.get("order_no"),
             "contract_number": row.get("contract_number"),
             "contract_date": row.get("contract_date"),
+            "responsible_person": row.get("responsible_person"),
+            "event_name": row.get("event_name"),
+            "subject": row.get("subject"),
+            "delivery_date": row.get("delivery_date"),
+            "payment_doc_number": row.get("payment_doc_number"),
+            "payment_doc_date": row.get("payment_doc_date"),
+            "payment_purpose": row.get("payment_purpose"),
         })
         if warnings:
             top_warnings.extend(f"Строка {row['row']}: {w}" for w in warnings)
@@ -847,6 +855,14 @@ async def build_preview(
 
     for r in out_rows:
         r.pop("_status_info", None)
+
+    from app.services.historical_fact_import.payment_statement_audit import audit_sheet_payments
+    statement_audit = await audit_sheet_payments(db, subsidy_id, out_rows, groups)
+    if statement_audit.get("issues"):
+        for iss in statement_audit["issues"]:
+            msg = f"Строка {iss['row']}: {iss['message']}"
+            if msg not in top_warnings:
+                top_warnings.append(msg)
 
     # 🔵 правка 3 (план breezy-mixing-lovelace.md, Часть А «Похожие закупки в
     # импорте факта»): для каждой будущей закупки (группы) — поиск уже
@@ -1143,5 +1159,6 @@ async def build_preview(
                 "groups": [g["key"] for g in missing_inn_groups],
             },
         },
+        "statement_audit": statement_audit,
         "warnings": top_warnings,
     }

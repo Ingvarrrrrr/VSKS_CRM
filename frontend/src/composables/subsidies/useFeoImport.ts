@@ -529,8 +529,7 @@ export function useFeoImport(ctx?: FeoImportCtx) {
   })
 
   async function doFeoImport(keepSheet = false) {
-    if (feoImport.sourceMode === 'file' && !feoImport.file) return
-    if (feoImport.sourceMode === 'url' && !feoImport.sourceUrl) return
+    if (!feoImport.file && !feoImport.sourceUrl) return
     const prevSheet = keepSheet ? feoImport.selectedSheet : ''
     feoImport.loading = true
     try {
@@ -611,8 +610,12 @@ export function useFeoImport(ctx?: FeoImportCtx) {
   // ошибки идут в feoImport.recomputeError (инлайн в мастере, п.6 задачи),
   // а не в общий toast, и прежний feoImport.dryResult не перетирается.
   async function doFeoMappedImport(dryRun = false, keepStep = false, opts?: { silent?: boolean }) {
-    if (feoImport.sourceMode === 'file' && !feoImport.file) return
-    if (feoImport.sourceMode === 'url' && !feoImport.sourceUrl) return
+    if (!feoImport.file && !feoImport.sourceUrl) return
+    // Если пользователь ввёл строку заголовков вручную, но не нажал «Применить» —
+    // синхронизируем структуру колонок перед проверкой
+    if (dryRun && feoImport.headerRow != null && feoImport.detectedHeaderRow != null && feoImport.headerRow !== feoImport.detectedHeaderRow) {
+      await doFeoImport(true)
+    }
     const silent = !!opts?.silent
     if (!silent) feoImport.loading = true
     try {
@@ -802,6 +805,8 @@ export function useFeoImport(ctx?: FeoImportCtx) {
   function closeFeoImport() {
     const wasCreated = (feoImport.result?.created ?? 0) > 0
     feoImport.show = false; feoImport.step = 1
+    feoImport.sourceMode = 'file'; feoImport.sourceUrl = ''
+    feoImport.headerRow = null; feoImport.detectedHeaderRow = null
     feoImport.file = null; feoImport.fileList = []; feoImport.result = null; feoImport.dryResult = null
     feoImport.previewData = null; feoImport.selectedSheet = ''
     feoDragMapping.value = {}; feoIgnoredCols.value = []; feoImport.remap = {}

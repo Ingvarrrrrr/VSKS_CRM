@@ -109,7 +109,7 @@
         <v-btn v-if="(props.supportsExcelImport || props.supportsSmartImport) && !props.readonly"
           variant="outlined" prepend-icon="mdi-file-upload-outline" size="small" color="success"
           @click="openSmartImportDialog">
-          Импорт из файла
+          Импорт (файл / ссылка)
         </v-btn>
       </div>
     </div>
@@ -738,6 +738,10 @@
       @drag-start="onDragStart"
       @unmap-target="unmapTarget"
       @ignore-column="ignoreColumn"
+      @sheet-changed="onItemsSheetSelected"
+      @apply-header-row="applyItemsHeaderRow"
+      @smart-sheet-changed="onSmartSheetSelected"
+      @apply-smart-header-row="applySmartHeaderRow"
     />
 
     <!-- ===== Contractor quick-create dialog (Phase 26-X) — Layer 2: extracted ===== -->
@@ -2354,6 +2358,7 @@ const {
   onDragStart, onDropToTarget, onDropToUnresolved, unmapTarget, ignoreColumn,
   openSmartImportDialog, switchImportMode,
   closeImportDialog, doImportPreview, doMappedImport, doImportAllTables,
+  onItemsSheetSelected, applyItemsHeaderRow, onSmartSheetSelected, applySmartHeaderRow,
   smartImportPreview, smartImportColumns, smartImportResult,
   smartImportLoading, doSmartPreview, doSmartImport, downloadDebugReport,
   CRM_MAPPING_FIELDS, crmFieldSelectItems, columnMappingApplied, importWizardState,

@@ -76,9 +76,12 @@ async def get_payment_control(
     current_user=Depends(get_current_user),
 ):
     from app.services.subsidy_payment_control import build_payment_control
+    from app.services.statement_table_audit import build_statement_table_audit
 
     subsidy = await _get_subsidy_for_read(sid, db, current_user)
-    return await build_payment_control(db, subsidy)
+    data = await build_payment_control(db, subsidy)
+    data["table_audit"] = await build_statement_table_audit(db, sid)
+    return data
 
 
 # ---------------------------------------------------------------------------

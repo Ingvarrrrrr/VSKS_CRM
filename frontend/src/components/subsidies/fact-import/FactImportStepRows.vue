@@ -1,4 +1,6 @@
 <template>
+  <FactImportStatementAuditAlert :audit="factImport.preview?.statement_audit" />
+
   <div class="d-flex flex-wrap ga-2 mb-3 align-center">
     <v-select
       v-model="statusFilter" :items="statusFilterOptions" label="Статус" variant="outlined" density="compact"
@@ -158,6 +160,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import FactImportStatementAuditAlert from './FactImportStatementAuditAlert.vue'
 import { useFactImport, type FactImportRow, type FactImportOverPlanChoice } from '@/composables/subsidies/useFactImport'
 import { useRowJump } from '@/composables/subsidies/useRowJump'
 import FactImportRowPlanPicker from './FactImportRowPlanPicker.vue'

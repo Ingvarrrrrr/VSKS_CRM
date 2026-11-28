@@ -83,6 +83,7 @@ async def fact_import_sheets(
     subsidy_id: int,
     file: Optional[UploadFile] = File(None),
     source_url: Optional[str] = Form(None),
+    header_row: Optional[int] = Form(None),
     force_refresh: bool = Form(False),
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
@@ -93,7 +94,7 @@ async def fact_import_sheets(
 
     if source_url:
         content, filename, preferred_sheet = await fetch_spreadsheet_from_url(source_url, force_refresh=force_refresh)
-        res = list_sheets(content, filename)
+        res = list_sheets(content, filename, header_row=header_row)
         if isinstance(res, dict):
             res["source_filename"] = filename
             if preferred_sheet:
@@ -101,7 +102,7 @@ async def fact_import_sheets(
         return res
     elif file is not None:
         content = await file.read()
-        return list_sheets(content, file.filename or "")
+        return list_sheets(content, file.filename or "", header_row=header_row)
     else:
         raise HTTPException(400, "Необходимо передать либо файл, либо публичную ссылку (source_url).")
 
@@ -134,7 +135,7 @@ async def fact_import_preview(
     decisions_dict = _parse_json_form(decisions, "decisions")
     # Передаем header_row если задан
     res = await build_preview(
-        db, subsidy_id, content, filename, sheet, mapping_dict, decisions_dict,
+        db, subsidy_id, content, filename, sheet, mapping_dict, decisions_dict, header_row=header_row,
     )
     if header_row and isinstance(res, dict):
         res["detected_header_row"] = header_row
@@ -168,7 +169,7 @@ async def fact_import_commit(
     mapping_dict = _parse_json_form(mapping, "mapping")
     decisions_dict = _parse_json_form(decisions, "decisions")
     result = await commit_import(
-        db, subsidy_id, current_user, content, filename, sheet, mapping_dict, decisions_dict,
+        db, subsidy_id, current_user, content, filename, sheet, mapping_dict, decisions_dict, header_row=header_row,
     )
     await db.commit()
     return result

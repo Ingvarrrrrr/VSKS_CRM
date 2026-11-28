@@ -78,9 +78,10 @@ async def commit_import(
     sheet: Optional[str],
     mapping: Optional[dict],
     decisions: Optional[dict],
+    header_row: Optional[int] = None,
 ) -> dict:
     decisions = decisions or {}
-    preview = await build_preview(db, subsidy_id, content, filename, sheet, mapping, decisions)
+    preview = await build_preview(db, subsidy_id, content, filename, sheet, mapping, decisions, header_row=header_row)
 
     # 🔵 правка 3 (план breezy-mixing-lovelace.md, Часть А): «Импорт не идёт,
     # пока по каждому „возможно“ не выбрано „та же / другая“» — needs_
@@ -141,7 +142,7 @@ async def commit_import(
 
     rows_by_num = {r["row"]: r for r in preview["rows"]}
     created_refs: dict = {
-        "contractor_ids": [], "contract_ids": [], "planned_item_ids": [], "purchase_ids": [],
+        "contractor_ids": [], "contract_ids": [], "planned_item_ids": [], "purchase_ids": [], "event_ids": [],
         # 🟢🔵 «та же закупка» (Часть А) — позиции СУЩЕСТВУЮЩЕЙ закупки,
         # привязанные к плану этим прогоном; rollback.py восстанавливает их
         # прежние значения feo_planned_item_id/feo_category_id.
@@ -431,6 +432,14 @@ async def commit_import(
                 if contract and not contract.subject:
                     contract.subject = head_subject
 
+            from app.services.historical_fact_import.extra_fields import (
+                aggregate_group_extra_fields, apply_extra_fields_to_purchase,
+                apply_extra_fields_to_payment, resolve_or_create_event,
+            )
+            head_extra = aggregate_group_extra_fields(group_rows)
+            head_event_id = await resolve_or_create_event(db, subsidy_id, head_extra.get("event_name"), created_refs)
+            apply_extra_fields_to_purchase(head, head_extra, event_id=head_event_id)
+
             db.add(PurchaseEvent(
                 purchase_id=head.id,
                 user_id=getattr(current_user, "id", None),
@@ -520,22 +529,42 @@ async def commit_import(
                     child.contract_price = None
                 await _assign_framework_seq(child, db)
 
+                order_extra = aggregate_group_extra_fields(order_rows)
+                # Если у заказа нет своего ответственного/мероприятия, наследуем от головы
+                for k in ("responsible_person", "event_name", "subject", "delivery_date", "payment_doc_number", "payment_doc_date", "payment_purpose"):
+                    if not order_extra.get(k) and head_extra.get(k):
+                        order_extra[k] = head_extra[k]
+                order_event_id = await resolve_or_create_event(db, subsidy_id, order_extra.get("event_name"), created_refs) or head_event_id
+
+                order_is_suspect = any(r.get("payment_doc_suspect") for r in order_rows)
                 if order_paid > 0:
                     pay = Payment(
                         purchase_id=child.id, amount=order_paid, payment_source="manual",
                         confirmed_by_statement=False, import_run_id=run.id,
                     )
+                    apply_extra_fields_to_payment(pay, order_extra, is_suspect=order_is_suspect)
                     db.add(pay)
                     payments_created += 1
                     await db.flush()
                     await recompute_purchase_payments(db, child.id)
 
+                apply_extra_fields_to_purchase(child, order_extra, event_id=order_event_id, is_suspect=order_is_suspect)
+
+                order_event_data = {
+                    "import_run_id": run.id, "rows": order.get("rows") or [], "role": "framework_order",
+                    "order_no": order.get("order_no"),
+                }
+                if order_is_suspect:
+                    order_event_data["suspect_sheet_payment"] = {
+                        "payment_doc_number": order_extra.get("payment_doc_number"),
+                        "payment_doc_date": str(order_extra.get("payment_doc_date")) if order_extra.get("payment_doc_date") else None,
+                        "payment_purpose": order_extra.get("payment_purpose"),
+                    }
                 db.add(PurchaseEvent(
                     purchase_id=child.id,
                     user_id=getattr(current_user, "id", None),
                     event_type="fact_import",
-                    data={"import_run_id": run.id, "rows": order.get("rows") or [], "role": "framework_order",
-                          "order_no": order.get("order_no")},
+                    data=order_event_data,
                 ))
                 purchases_created += 1
                 created_refs["purchase_ids"].append(child.id)
@@ -707,6 +736,15 @@ async def commit_import(
             # progress без договора: откатываем.
             p.contract_price = None
 
+        from app.services.historical_fact_import.extra_fields import (
+            aggregate_group_extra_fields, apply_extra_fields_to_purchase,
+            apply_extra_fields_to_payment, resolve_or_create_event,
+        )
+        single_extra = aggregate_group_extra_fields(group_rows)
+        single_event_id = await resolve_or_create_event(db, subsidy_id, single_extra.get("event_name"), created_refs)
+
+        single_is_suspect = any(r.get("payment_doc_suspect") for r in group_rows) or bool(group.get("payment_doc_suspect"))
+
         if paid_total > 0:
             pay = Payment(
                 purchase_id=p.id,
@@ -715,16 +753,26 @@ async def commit_import(
                 confirmed_by_statement=False,
                 import_run_id=run.id,
             )
+            apply_extra_fields_to_payment(pay, single_extra, is_suspect=single_is_suspect)
             db.add(pay)
             payments_created += 1
             await db.flush()
             await recompute_purchase_payments(db, p.id)
 
+        apply_extra_fields_to_purchase(p, single_extra, event_id=single_event_id, is_suspect=single_is_suspect)
+
+        single_event_data = {"import_run_id": run.id, "rows": group["rows"]}
+        if single_is_suspect:
+            single_event_data["suspect_sheet_payment"] = {
+                "payment_doc_number": single_extra.get("payment_doc_number"),
+                "payment_doc_date": str(single_extra.get("payment_doc_date")) if single_extra.get("payment_doc_date") else None,
+                "payment_purpose": single_extra.get("payment_purpose"),
+            }
         db.add(PurchaseEvent(
             purchase_id=p.id,
             user_id=getattr(current_user, "id", None),
             event_type="fact_import",
-            data={"import_run_id": run.id, "rows": group["rows"]},
+            data=single_event_data,
         ))
 
         purchases_created += 1

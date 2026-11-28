@@ -136,6 +136,33 @@ export interface PaymentControlNotExecuted {
   purpose_text?: string | null
 }
 
+export interface TableAuditDiscrepancy {
+  purchase_id: number
+  registry_number?: string | null
+  purchase_subject?: string | null
+  contractor_name?: string | null
+  amount: number | string
+  kind: 'duplicate_basis' | 'missing_in_statement' | 'unconfirmed_has_match' | string
+  message: string
+  table_doc_number?: string | null
+  table_doc_date?: string | null
+  table_purpose?: string | null
+  table_basis_label?: string | null
+  suggested_bank_payment?: {
+    id: number
+    payment_number: string
+    payment_date?: string | null
+    amount: number | string
+    purpose_text?: string | null
+    basis_label?: string | null
+  } | null
+}
+
+export interface StatementTableAudit {
+  issues_count: number
+  items: TableAuditDiscrepancy[]
+}
+
 export interface PaymentControlData {
   as_of: string | null
   alarm: boolean
@@ -145,6 +172,7 @@ export interface PaymentControlData {
   rows: PaymentControlRow[]
   not_executed: PaymentControlNotExecuted[]
   other_subsidies?: PaymentControlOtherSubsidy[]
+  table_audit?: StatementTableAudit | null
 }
 
 export interface PaymentControlDirectoryEntry {

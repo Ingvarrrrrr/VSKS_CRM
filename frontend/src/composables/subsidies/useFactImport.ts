@@ -14,15 +14,18 @@ import { apiFetch } from '@/api'
 import { useToast, type ToastType } from '@/composables/useToast'
 import { filenameFromContentDisposition } from '@/utils/contentDisposition'
 import type { ImportMappingTargetField } from '@/components/common/ImportMappingGrid.vue'
+import {
+  type FactImportMappingField,
+  FACT_IMPORT_TARGET_FIELDS,
+  type FactStatementAuditSummary,
+  type FactStatementAuditIssue,
+  type FactStatementAuditSuggestedPayment,
+} from './factImportHelpers'
+
+export type { FactImportMappingField, FactStatementAuditSummary, FactStatementAuditIssue, FactStatementAuditSuggestedPayment }
+export { FACT_IMPORT_TARGET_FIELDS }
 
 // ---- Контракт API (словами владельца, см. задание) -----------------------
-
-export type FactImportMappingField =
-  | 'path_l2' | 'path_l3' | 'path_l4' | 'plan_item_name' | 'item_type' | 'unit'
-  | 'plan_qty' | 'plan_price' | 'plan_amount'
-  | 'fact_qty' | 'fact_price' | 'fact_amount'
-  | 'paid' | 'contracted' | 'status' | 'status_raw'
-  | 'purchase_no' | 'supplier' | 'comment'
 
 export interface FactImportSheet {
   name: string
@@ -316,6 +319,7 @@ export interface FactImportPreview {
   totals: FactImportTotals
   warnings: string[]
   statuses: FactImportStatusOption[]
+  statement_audit?: FactStatementAuditSummary | null
 }
 
 export type FactImportOverPlanChoice = 'keep_over' | 'trim' | 'skip'
@@ -405,49 +409,7 @@ export interface FactImportRollbackCheck {
   will_delete: { purchases: number; payments: number; contractors: number; contracts: number; planned_items: number }
 }
 
-// ---- Поля маппинга (ImportMappingGrid) ------------------------------------
-
-// Подписи карточек = названия колонок шаблона (historical_fact_import/columns.py::TEMPLATE_HEADER,
-// feo_import_template.py), владелец 20.10.2026.
-export const FACT_IMPORT_TARGET_FIELDS: ImportMappingTargetField[] = [
-  { key: 'path_l2', label: 'Уровень 2' },
-  { key: 'path_l3', label: 'Уровень 3' },
-  { key: 'path_l4', label: 'Уровень 4' },
-  { key: 'path_l5', label: 'Уровень 5' },
-  { key: 'plan_item_name', label: 'Наименование позиции', required: true },
-  { key: 'item_type', label: 'Тип позиции (Товар/Услуга)' },
-  { key: 'unit', label: 'Ед. изм.' },
-  { key: 'plan_qty', label: 'Плановое количество' },
-  { key: 'plan_price', label: 'Плановая цена за ед.' },
-  { key: 'plan_amount', label: 'Плановая сумма' },
-  { key: 'fact_qty', label: 'Фактическое количество' },
-  { key: 'fact_price', label: 'Фактическая цена за ед.' },
-  { key: 'fact_amount', label: 'Фактическая сумма', hint: 'Это сумма договора' },
-  { key: 'paid', label: 'Оплачено в деньгах' },
-  { key: 'advance', label: 'Аванс (да/нет)' },
-  { key: 'contracted', label: 'Законтрактовано' },
-  { key: 'status_raw', label: 'Правильный статус' },
-  { key: 'status', label: 'Статус' },
-  { key: 'purchase_no', label: 'Номер закупки' },
-  { key: 'supplier', label: 'Контрагент' },
-  { key: 'comment', label: 'Комментарий' },
-  // Лист GoodsService владельца (16.10.2026) — стадия закупки в НЕСКОЛЬКИХ
-  // колонках Да/Нет вместо одной «Статус»/«Правильный статус».
-  { key: 'stage_purchase_done', label: 'Стадия: закупка проведена' },
-  { key: 'stage_contracted', label: 'Стадия: договор заключён' },
-  { key: 'stage_ordered', label: 'Стадия: товар заказан' },
-  { key: 'stage_delivered', label: 'Стадия: товар поставлен' },
-  { key: 'stage_paid', label: 'Стадия: оплачено' },
-  // Группировка по договору (владелец, 16.10.2026, шаг 2) — вид договора
-  // (Разовый/Рамочный накопительный/Рамочный с суммой), ИНН как ключ
-  // группы, номер заказа внутри рамочного договора, настоящий номер/дата
-  // договора.
-  { key: 'contract_kind', label: 'Тип договора' },
-  { key: 'order_no', label: 'Номер заказа' },
-  { key: 'inn', label: 'ИНН' },
-  { key: 'contract_number', label: 'Номер договора' },
-  { key: 'contract_date', label: 'Дата договора' },
-]
+// ---- Поля маппинга (ImportMappingGrid) вынесены в factImportHelpers.ts ----
 
 // ---- Состояние мастера -----------------------------------------------------
 
@@ -575,11 +537,33 @@ export function useFactImport() {
   async function openWizardWithFile(
     subsidyId: number, file: File, sheet: string,
     mapping?: Record<string, number | null>,
+    headerRow?: number | null,
   ) {
     resetWizard(subsidyId)
+    factImport.sourceMode = 'file'
     factImport.file = file
     factImport.selectedSheet = sheet
-    factImport.sheets = [{ name: sheet, rows: 0, header_row_guess: 1 }]
+    factImport.headerRow = headerRow ?? null
+    factImport.detectedHeaderRow = headerRow ?? null
+    factImport.sheets = [{ name: sheet, rows: 0, header_row_guess: headerRow ?? 1 }]
+    if (mapping && Object.keys(mapping).length) factImport.mapping = mapping
+    factImport.show = true
+    await loadPreview()
+    factImport.step = 2
+  }
+
+  async function openWizardWithUrl(
+    subsidyId: number, sourceUrl: string, sheet: string,
+    mapping?: Record<string, number | null>,
+    headerRow?: number | null,
+  ) {
+    resetWizard(subsidyId)
+    factImport.sourceMode = 'url'
+    factImport.sourceUrl = sourceUrl
+    factImport.selectedSheet = sheet
+    factImport.headerRow = headerRow ?? null
+    factImport.detectedHeaderRow = headerRow ?? null
+    factImport.sheets = [{ name: sheet, rows: 0, header_row_guess: headerRow ?? 1 }]
     if (mapping && Object.keys(mapping).length) factImport.mapping = mapping
     factImport.show = true
     await loadPreview()
@@ -598,8 +582,9 @@ export function useFactImport() {
       fd.append('file', factImport.file)
     }
     if (factImport.selectedSheet) fd.append('sheet', factImport.selectedSheet)
-    if (factImport.headerRow != null && factImport.headerRow >= 1) {
-      fd.append('header_row', String(factImport.headerRow))
+    const effectiveHeaderRow = factImport.headerRow ?? factImport.detectedHeaderRow
+    if (effectiveHeaderRow != null && effectiveHeaderRow >= 1) {
+      fd.append('header_row', String(effectiveHeaderRow))
     }
     if (extra?.mapping) fd.append('mapping', JSON.stringify(factImport.mapping))
     if (extra?.decisions) {
@@ -630,8 +615,10 @@ export function useFactImport() {
       } else if (factImport.file) {
         fd.append('file', factImport.file)
       }
-      if (factImport.headerRow != null && factImport.headerRow >= 1) {
-        fd.append('header_row', String(factImport.headerRow))
+      if (factImport.selectedSheet) fd.append('sheet', factImport.selectedSheet)
+      const effectiveHeaderRow = factImport.headerRow ?? factImport.detectedHeaderRow
+      if (effectiveHeaderRow != null && effectiveHeaderRow >= 1) {
+        fd.append('header_row', String(effectiveHeaderRow))
       }
       const data = await apiFetch<{ sheets: FactImportSheet[]; preferred_sheet?: string }>(`${basePath()}/sheets`, {
         method: 'POST', body: fd, suppressErrorDialog: true,
@@ -1006,6 +993,7 @@ export function useFactImport() {
     FACT_IMPORT_TARGET_FIELDS,
     openWizard,
     openWizardWithFile,
+    openWizardWithUrl,
     resetWizard,
     resetForSourceChange,
     loadSheets,

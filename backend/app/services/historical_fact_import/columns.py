@@ -1,22 +1,7 @@
 """Автоопределение колонок по заголовкам обоих форматов-образцов.
-
-Формат 'columns' (ХО): одна строка заголовков, иерархия — отдельные колонки
-«Уровень 2/3/4» + «Плановая позиция», факт — ТРИ колонки подряд, из которых
-текстовый заголовок есть только у первой («Факт» на всю тройку кол-во/цена/
-сумма — так устроен образец, см. _СМЕТА_ХО_2026_МАО_Статусы.xlsx).
-
-Формат 'sections' (ЛНР): ДВЕ строки заголовка — группа («ПЛАН»/«ФАКТ» и
-т.п.) и под-заголовки (кол-во/цена за ед./всего) под группами «ПЛАН»/«ФАКТ»;
-«Оплата»/«Законтрактовано»/«Экономия»/«Правильный статус»/«Поставщик» —
-одноколоночные группы без отдельного под-заголовка (группа = заголовок).
-Иерархия — не в отдельных колонках уровня, а в двух колонках «Наименование
-статей затрат» (верхний уровень) + «Подкатегория» (лист), плюс «№ п/п» с
-номером раздела у строки верхнего уровня.
-
+Формат 'columns' (ХО): одна строка заголовков.
+Формат 'sections' (ЛНР): две строки заголовков.
 ПРАВИЛО №5: этот модуль ТОЛЬКО определяет колонки; разбор строк — rows.py.
-
-Переиспользует services.import_preview_sheets.read_preview_sheets для
-листинга листов (ПРАВИЛО №6 — одно место чтения листов Excel).
 """
 from __future__ import annotations
 
@@ -96,6 +81,9 @@ FIELDS = (
     "stage_purchase_done", "stage_contracted", "stage_ordered", "stage_delivered", "stage_paid",
     # Группировка по договору (владелец, 16.10.2026, шаг 2) — см. contract_groups.py.
     "contract_kind", "order_no", "inn", "contract_number", "contract_date",
+    # Расширенные реквизиты (владелец, задача максимального заполнения)
+    "responsible_person", "event_name", "subject", "delivery_date",
+    "payment_doc_number", "payment_doc_date", "payment_purpose",
 )
 
 
@@ -126,9 +114,9 @@ def _is_paid_header(h: str) -> bool:
     return "оплач" in h or h.startswith("оплат")
 
 
-def list_sheets(content: bytes, filename: str) -> dict:
+def list_sheets(content: bytes, filename: str, header_row: Optional[int] = None) -> dict:
     """POST /sheets — {sheets: [{name, rows, header_row_guess}]}."""
-    raw = read_preview_sheets(content, filename, _HEADER_HINTS, sample_rows=3)
+    raw = read_preview_sheets(content, filename, _HEADER_HINTS, sample_rows=3, header_row=header_row)
     return {
         "sheets": [
             {
@@ -165,7 +153,9 @@ def _score_sections_header(all_rows: list, idx: int) -> bool:
     return has_plan and has_fact and has_sub
 
 
-def detect_format_and_header(content: bytes, filename: str, sheet_name: Optional[str]) -> dict:
+def detect_format_and_header(
+    content: bytes, filename: str, sheet_name: Optional[str], header_row: Optional[int] = None,
+) -> dict:
     """Возвращает {format, header_row (1-based, строка С ДАННЫМИ начинается
     сразу после), rows: [[...]]} — все строки листа, уже прочитанные один раз
     (используются и для построения columns[], и дальше для rows.py)."""
@@ -177,6 +167,12 @@ def detect_format_and_header(content: bytes, filename: str, sheet_name: Optional
     # поведение.
     all_rows = read_full_sheet_rows(content, filename, sheet_name, fill_merged=True)
     all_rows = [list(r) for r in all_rows]
+
+    # Явно переданный header_row (1-based) имеет высший приоритет
+    if header_row is not None and header_row >= 1:
+        hdr_idx = header_row - 1
+        hdr = all_rows[hdr_idx] if hdr_idx < len(all_rows) else []
+        return {"format": "columns", "header_row": header_row, "rows": all_rows, "header": hdr}
 
     max_scan = min(15, len(all_rows))
     for idx in range(max_scan):
@@ -319,8 +315,22 @@ def _map_columns_format(header: list) -> list:
             field = "contract_number"
         elif "дата договора" in h:
             field = "contract_date"
-        elif "номер заказа" in h:
+        elif "номер заказа" in h or "№ заявки" in h or "номер заявки" in h or "заявка №" in h or "заявка" in h:
             field = "order_no"
+        elif "ответственн" in h:
+            field = "responsible_person"
+        elif "мероприят" in h:
+            field = "event_name"
+        elif "предмет договора" in h:
+            field = "subject"
+        elif "дата поставки" in h:
+            field = "delivery_date"
+        elif "документа платежного" in h or "номер платеж" in h or "платежное поручение" in h:
+            field = "payment_doc_number"
+        elif "дата платежа" in h:
+            field = "payment_doc_date"
+        elif "назначение платежа" in h:
+            field = "payment_purpose"
         cols.append({"index": i, "letter": _col_letter(i), "header": header[i], "field": field})
         i += 1
     return cols
@@ -369,6 +379,22 @@ def _map_sections_format(group_row: list, sub_row: list) -> list:
             field = "supplier"
         elif "коммент" in current_group:
             field = "comment"
+        elif "ответственн" in current_group or "ответственн" in s:
+            field = "responsible_person"
+        elif "мероприят" in current_group or "мероприят" in s:
+            field = "event_name"
+        elif "предмет договора" in current_group or "предмет договора" in s:
+            field = "subject"
+        elif "дата поставки" in current_group or "дата поставки" in s:
+            field = "delivery_date"
+        elif any(k in current_group or k in s for k in ("документа платежного", "номер платеж", "платежное поручение")):
+            field = "payment_doc_number"
+        elif "дата платежа" in current_group or "дата платежа" in s:
+            field = "payment_doc_date"
+        elif "назначение платежа" in current_group or "назначение платежа" in s:
+            field = "payment_purpose"
+        elif any(k in current_group or k in s for k in ("номер заказа", "№ заявки", "номер заявки", "заявка №", "заявка")):
+            field = "order_no"
         cols.append({"index": i, "letter": _col_letter(i), "header": header_text, "field": field})
     return cols
 

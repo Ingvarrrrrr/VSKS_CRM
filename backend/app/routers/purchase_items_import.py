@@ -22,7 +22,8 @@ _upsert_product_to_catalog переехал в app/services/items_import_catalog
 """
 import logging
 from urllib.parse import quote as _url_quote
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -389,232 +390,32 @@ async def import_items_excel(
     await db.commit()
     return {"added": added, "matched_catalog": matched_catalog, "new_in_catalog": new_in_catalog, "errors": errors_list}
 
+from app.services.purchase_items_url_loader import (
+    load_purchase_items_content,
+    extract_preview_sheets,
+)
+
 # ---------------------------------------------------------------------------
 # Excel import with column mapping (preview + mapped import)
 # ---------------------------------------------------------------------------
 
 @router.post("/items/import-preview")
 async def import_items_preview(
-    file: UploadFile = File(...),
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    source_url: Optional[str] = Form(None),
+    header_row: Optional[int] = Form(None),
     current_user: User = Depends(get_current_user),
 ):
-    """Read Excel/PDF/DOCX file and return sheets, headers, and sample rows for column mapping."""
-    fname = (file.filename or '').lower()
-    if not fname.endswith(('.xlsx', '.xls', '.pdf', '.docx', '.doc', '.html', '.htm')):
-        raise HTTPException(400, "Поддерживаются файлы .xlsx, .xls, .pdf, .docx, .html")
+    """Read Excel/PDF/DOCX file or cloud source_url and return sheets, headers, and sample rows for column mapping."""
+    if not source_url and "source_url" in request.query_params:
+        source_url = request.query_params.get("source_url")
+    if header_row is None and "header_row" in request.query_params:
+        try:
+            header_row = int(request.query_params.get("header_row"))
+        except (ValueError, TypeError):
+            pass
 
-    content = await file.read()
-
-    _NAME_HINTS = ('наименован', 'назван', 'товар', 'предмет', 'name', 'title', 'услуг', 'работ')
-    _ALL_HINTS = _NAME_HINTS + ('цена', 'описан', 'кол', 'тип', 'price', 'стоимост', 'ед.', 'единиц', 'катег', 'сумм', 'количеств', 'ед. изм')
-
-    def _detect_hdr(rows):
-        best_score, best_idx = 0, 0
-        for ri, row in enumerate(rows):
-            norm = [str(h).strip().lower() if h is not None else "" for h in row]
-            score = sum(1 for h in norm if h and any(x in h for x in _ALL_HINTS))
-            if score > best_score:
-                best_score = score; best_idx = ri
-        return best_idx
-
-    try:
-        # ── PDF ──
-        if fname.endswith('.pdf'):
-            try:
-                import pdfplumber
-            except ImportError:
-                raise HTTPException(500, "pdfplumber не установлен")
-            pdf = pdfplumber.open(BytesIO(content))
-            all_rows = []
-            text_lines = []
-            for page in pdf.pages:
-                # Try tables
-                for t in (page.extract_tables() or []):
-                    if t:
-                        all_rows.extend([[str(c).strip() if c else "" for c in row] for row in t])
-                # Also collect text lines as fallback
-                for line in (page.extract_text() or "").split('\n'):
-                    line = line.strip()
-                    if line:
-                        text_lines.append(line)
-            pdf.close()
-
-            # Heuristic: detect "garbage text layer" from scanner OCR.
-            # Sharp/Xerox scanners often embed a low-quality OCR layer that pdfplumber
-            # reads as text but the result is unparseable. Skip text_lines and force
-            # ocrmypdf if no line has ≥10 chars with a meaningful Russian/English word.
-            # This is the fallback path — kept as-is for when pdf-inspector classification
-            # is unavailable, but the classifier below takes priority when it succeeds.
-            import re
-            def _looks_like_real_text(lines: list[str]) -> bool:
-                for ln in lines:
-                    # Strip non-letter chars, count alphabetic runs of length ≥4
-                    words = re.findall(r"[А-Яа-яA-Za-z]{4,}", ln)
-                    if len(words) >= 2 and len(ln) >= 10:
-                        return True
-                return False
-
-            # Classify once per request (not once per fallback attempt — the
-            # subprocess isn't free) and let it decide "garbage text layer"
-            # when it's available; the home-grown heuristic above stays as the
-            # fallback for when classification itself is unavailable.
-            _insp = None
-            _ocr_pages: list[int] | None = None
-            try:
-                from app.utils.pdf_classify import inspect_pdf as _inspect_pdf_classify, needs_ocr as _needs_ocr_classify
-                _insp = _inspect_pdf_classify(content)
-            except Exception as e:
-                logger.warning("PDF preview: pdf classification unavailable, using legacy heuristic: %s", e)
-                _insp = None
-
-            if _insp is not None and _insp.ok:
-                text_layer_garbage = _needs_ocr_classify(_insp)
-                text_layer_usable = bool(all_rows) or not text_layer_garbage
-                _ocr_pages = _insp.ocr_pages or None
-                logger.info(
-                    "PDF preview: decision via classifier (pdf_type=%s, has_encoding_issues=%s, "
-                    "ocr_pages=%s) → text_layer_usable=%s",
-                    _insp.pdf_type, _insp.has_encoding_issues, _insp.ocr_pages, text_layer_usable,
-                )
-            else:
-                text_layer_usable = bool(all_rows) or _looks_like_real_text(text_lines)
-                logger.info(
-                    "PDF preview: decision via legacy heuristic (classifier %s) → text_layer_usable=%s",
-                    "unavailable" if _insp is None else f"failed: {_insp.error}", text_layer_usable,
-                )
-
-            if not all_rows and text_layer_usable and text_lines:
-                # Real text PDF without explicit tables — split lines by gaps
-                for line in text_lines:
-                    parts = re.split(r'\t|  +', line)
-                    all_rows.append([p.strip() for p in parts if p.strip()])
-
-            # If no tables AND text layer is missing or garbage → ocrmypdf
-            if not all_rows or not text_layer_usable:
-                if not all_rows:
-                    logger.info("PDF preview: pdfplumber found no tables, trying ocrmypdf")
-                else:
-                    logger.info("PDF preview: text layer looks like garbage, forcing ocrmypdf")
-                    all_rows = []  # discard garbage rows
-                ocr_tables = _ocrmypdf_then_extract_tables(content)
-                if ocr_tables:
-                    for tbl in ocr_tables:
-                        all_rows.extend(tbl)
-
-            if not all_rows:
-                # Last resort: raw OCR via image_to_data, with preprocessing +
-                # PSM auto-selection, restricted to pdf-inspector's flagged
-                # pages when classification succeeded (whole document otherwise).
-                logger.info("PDF preview: ocrmypdf returned nothing, trying raw pytesseract OCR (pages=%s)", _ocr_pages)
-                from app.utils.pdf_ocr import ocr_pdf_to_rows_enhanced
-                all_rows, ocr_error = ocr_pdf_to_rows_enhanced(content, pages=_ocr_pages)
-                if not all_rows:
-                    detail = ocr_error or "OCR не смог распознать таблицу."
-                    raise HTTPException(
-                        400,
-                        f"Этот PDF — скан (изображение). {detail} "
-                        "Попробуйте сохранить данные в Excel (.xlsx) или Word (.docx) "
-                        "или конвертировать PDF→HTML через Adobe Acrobat."
-                    )
-            hdr_idx = _detect_hdr(all_rows)
-            headers = [str(h).strip() if h else f"Столбец {j+1}" for j, h in enumerate(all_rows[hdr_idx])]
-            data = all_rows[hdr_idx + 1:]
-            sample = [[str(c) if c else "" for c in r] for r in data[:5]]
-            sheet = {"name": "PDF", "headers": headers, "sample": sample, "total_rows": len(data), "header_row_offset": hdr_idx}
-            # УПД (Правило №6, единый детектор — см. build_upd_sheet_extra):
-            # если документ — УПД, подменяем header_row_offset/sample на
-            # найденную строку кодов и отдаём готовый auto_mapping + preview,
-            # вместо того чтобы фронт заново искал колонки по ключевым словам.
-            _upd_extra = build_upd_sheet_extra(all_rows)
-            if _upd_extra:
-                sheet.update(_upd_extra)
-            return {"sheets": [sheet]}
-
-        # ── DOCX ──
-        if fname.endswith(('.docx', '.doc')):
-            try:
-                from docx import Document as _DDoc
-            except ImportError:
-                raise HTTPException(500, "python-docx не установлен")
-            doc = _DDoc(BytesIO(content))
-            all_rows = []
-            for table in doc.tables:
-                for row in table.rows:
-                    all_rows.append([cell.text.strip() for cell in row.cells])
-            if not all_rows:
-                for para in doc.paragraphs:
-                    text = para.text.strip()
-                    if text:
-                        all_rows.append([text])
-            if not all_rows:
-                raise HTTPException(400, "Не удалось извлечь данные из документа")
-            hdr_idx = _detect_hdr(all_rows)
-            headers = [str(h).strip() if h else f"Столбец {j+1}" for j, h in enumerate(all_rows[hdr_idx])]
-            data = all_rows[hdr_idx + 1:]
-            sample = [[str(c) if c else "" for c in r] for r in data[:5]]
-            sheet = {"name": "Document", "headers": headers, "sample": sample, "total_rows": len(data), "header_row_offset": hdr_idx}
-            _upd_extra = build_upd_sheet_extra(all_rows)
-            if _upd_extra:
-                sheet.update(_upd_extra)
-            return {"sheets": [sheet]}
-
-        # ── HTML ──
-        if fname.endswith(('.html', '.htm')):
-            raw_tables = _extract_html_tables(content, file.filename or fname)
-            if not raw_tables:
-                raise HTTPException(400, "В HTML-файле не найдено таблиц с данными.")
-            # Return ALL tables as separate "sheets" so user can pick which one to import.
-            # IMPORTANT: numbering MUST match _extract_html_tables — same helper is used
-            # in /items/import-mapped to look up the table by name "Таблица N".
-            sheets_html = []
-            for ti, tbl_rows in enumerate(raw_tables, start=1):
-                if len(tbl_rows) < 2:
-                    continue  # skip tables with no data
-                hdr_idx = _detect_hdr(tbl_rows)
-                headers = [str(h).strip() if h else f"Столбец {j+1}" for j, h in enumerate(tbl_rows[hdr_idx])]
-                data = tbl_rows[hdr_idx + 1:]
-                sample = [[str(c) if c else "" for c in r] for r in data[:5]]
-                sheet_html = {
-                    "name": f"Таблица {ti}",
-                    "headers": headers,
-                    "sample": sample,
-                    "total_rows": len(data),
-                    "header_row_offset": hdr_idx,
-                }
-                _upd_extra = build_upd_sheet_extra(tbl_rows)
-                if _upd_extra:
-                    sheet_html.update(_upd_extra)
-                sheets_html.append(sheet_html)
-            if not sheets_html:
-                raise HTTPException(400, "В HTML-файле не найдено таблиц с достаточным количеством строк.")
-            return {"sheets": sheets_html}
-
-        # ── Excel ──
-        raw_sheets = _read_excel_rows(content, fname)
-        sheets = []
-        for si, sheet_rows in enumerate(raw_sheets):
-            sheet_name = f"Лист{si+1}"
-            all_rows = sheet_rows
-            if not all_rows:
-                continue
-            hdr_idx = _detect_hdr(all_rows)
-            hdr_rows = all_rows[hdr_idx:]
-            if not hdr_rows:
-                continue
-            headers = [str(c).strip() if c else f"Столбец {j+1}" for j, c in enumerate(hdr_rows[0])]
-            sample = [[str(c).strip() if c is not None else "" for c in row] for row in hdr_rows[1:min(6, len(hdr_rows))]]
-            sheet_xl = {"name": sheet_name, "headers": headers, "sample": sample,
-                        "total_rows": len(all_rows) - hdr_idx - 1, "header_row_offset": hdr_idx}
-            _upd_extra = build_upd_sheet_extra(all_rows)
-            if _upd_extra:
-                sheet_xl.update(_upd_extra)
-            sheets.append(sheet_xl)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(400, f"Не удалось прочитать файл ({file.filename}): {e}")
-
-    if not sheets:
-        raise HTTPException(400, "Файл не содержит листов с данными")
-
+    content, fname, _ = await load_purchase_items_content(file, source_url)
+    sheets = extract_preview_sheets(content, fname, header_row=header_row)
     return {"sheets": sheets}

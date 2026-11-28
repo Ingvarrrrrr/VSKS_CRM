@@ -44,6 +44,9 @@ from app.services.feo_import_fact_summary import (
 )
 from app.services.feo_import_links import _relink_feo_category, _feo_category_load  # noqa: F401 (re-export)
 from app.services.feo_import_params import resolve_feo_import_mapped_params
+from app.services.feo_import_file_loader import (
+    find_header_col, detect_feo_columns_from_headers, load_feo_import_rows,
+)
 # Регистрация FeoImportRun в Base.metadata (журнал истории ФЭО, волна 1, 22.09)
 # — НЕ в app/models/__init__.py, см. докстринг app/models/feo_import_run.py
 # (файл занят параллельной сессией 152-ФЗ). Таблицу создаёт явная миграция
@@ -102,113 +105,19 @@ async def import_feo_from_excel(
 
     content = await file.read()
     wb = load_workbook(BytesIO(content), data_only=True)
-    ws = wb.active
+    valid_sheets = [s for s in wb.sheetnames if hasattr(wb[s], "iter_rows")]
+    if not valid_sheets:
+        wb.close()
+        raise HTTPException(400, "Файл не содержит листов с табличными данными")
+    ws = wb[valid_sheets[0]]
     rows = list(ws.iter_rows(values_only=True))
+    wb.close()
     if len(rows) < 2:
         raise HTTPException(400, "Файл пустой")
 
     # Определяем индексы столбцов по заголовку строки 1
     raw_headers = [str(h).strip().lower() if h is not None else "" for h in rows[0]]
-
-    # Каждая колонка достаётся ровно одному полю
-    _used_cols: set[int] = set()
-
-    def find_col(keywords: list[str]) -> int | None:
-        for kw in keywords:
-            for i, h in enumerate(raw_headers):
-                if i in _used_cols:
-                    continue
-                if kw in h:
-                    _used_cols.add(i)
-                    return i
-        return None
-
-    c_subsidy  = find_col(["субсидия"])
-    c_lvl2     = find_col(["уровень 2", "направление расходов", "level 2"])
-    c_lvl3     = find_col(["уровень 3", "тип расходов", "level 3"])
-    c_lvl4     = find_col(["уровень 4", "конкретизир", "level 4"])
-    # 🟡 Правка 16.10.2026 (задача 1, лист GoodsService владельца, колонка AH
-    # «Тип расходов конкретизированный (свой)») — 4-й настраиваемый уровень
-    # категории, МЕЖДУ Уровнем 4 и «Плановой позицией». find_col по заголовку
-    # ДОЛЖЕН идти ПОСЛЕ "уровень 4" выше (иначе "уровень 5" ниже перехватит
-    # колонку раньше своей очереди — тот же порядок, что у других per-level
-    # find_col в этом файле), и ПЕРЕД "уровень 5"/"плановая позиция" ниже —
-    # иначе слово «5» в заголовке этого нового уровня (если его назовут
-    # «Уровень 5») увело бы колонку в c_lvl5 (имя позиции), не в категорию.
-    c_lvl4b    = find_col(["уровень 5 (категория)", "уровень 4б", "конкретизированный (свой)"])
-    c_lvl5     = find_col(["наименование позиции", "плановая позиция", "уровень 5", "плановый товар", "level 5"])
-    c_qty      = find_col(["количество (ур.5)", "количество ур.5", "кол-во (ур.5)", "кол-во ур.5"])
-    # Новый шаблон: «кол-во по фэо» — feo_quantity
-    c_feo_qty_lvl2  = find_col(["кол-во по фэо (ур.2)", "кол-во по фэо ур.2"])
-    c_feo_qty_lvl3  = find_col(["кол-во по фэо (ур.3)", "кол-во по фэо ур.3"])
-    c_feo_qty_lvl4  = find_col(["кол-во по фэо (ур.4)", "кол-во по фэо ур.4"])
-    c_feo_unit_lvl2 = find_col(["ед. изм. по фэо (ур.2)", "ед. изм. по фэо ур.2"])
-    c_feo_unit_lvl3 = find_col(["ед. изм. по фэо (ур.3)", "ед. изм. по фэо ур.3"])
-    c_feo_unit_lvl4 = find_col(["ед. изм. по фэо (ур.4)", "ед. изм. по фэо ур.4"])
-    c_feo_amt_lvl2  = find_col(["стоимость по фэо (ур.2)", "стоимость по фэо ур.2"])
-    c_feo_amt_lvl3  = find_col(["стоимость по фэо (ур.3)", "стоимость по фэо ур.3"])
-    c_feo_amt_lvl4  = find_col(["стоимость по фэо (ур.4)", "стоимость по фэо ур.4"])
-    # Сумма по ФЭО (итог строки) — НОВЫЕ колонки; НЕ путать со стоимостью за ед.
-    c_feo_sum_lvl2  = find_col(["сумма по фэо (ур.2)", "сумма по фэо ур.2"])
-    c_feo_sum_lvl3  = find_col(["сумма по фэо (ур.3)", "сумма по фэо ур.3"])
-    c_feo_sum_lvl4  = find_col(["сумма по фэо (ур.4)", "сумма по фэо ур.4"])
-    # Плановое кол-во (CRM-план)
-    c_qty_lvl2 = find_col(["плановое кол-во (ур.2)", "плановое кол-во ур.2", "кол-во (ур.2)", "кол-во ур.2", "количество (ур.2)"])
-    c_qty_lvl3 = find_col(["плановое кол-во (ур.3)", "плановое кол-во ур.3", "кол-во (ур.3)", "кол-во ур.3", "количество (ур.3)"])
-    c_qty_lvl4 = find_col(["плановое кол-во (ур.4)", "плановое кол-во ур.4", "кол-во (ур.4)", "кол-во ур.4", "количество (ур.4)"])
-    c_unit_lvl2 = find_col(["ед. изм. плана (ур.2)", "ед. изм. плана ур.2", "ед. изм. (ур.2)", "ед.изм. ур.2", "единица ур.2"])
-    c_unit_lvl3 = find_col(["ед. изм. плана (ур.3)", "ед. изм. плана ур.3", "ед. изм. (ур.3)", "ед.изм. ур.3", "единица ур.3"])
-    c_unit_lvl4 = find_col(["ед. изм. плана (ур.4)", "ед. изм. плана ур.4", "ед. изм. (ур.4)", "ед.изм. ур.4", "единица ур.4"])
-    # Плановая стоимость за ед. — НЕ путать с «сумма плана»
-    c_amt_lvl2 = find_col(["плановая стоимость за ед. (ур.2)", "плановая стоимость (ур.2)", "стоимость за ед. (ур.2)", "стоимость ур.2"])
-    c_amt_lvl3 = find_col(["плановая стоимость за ед. (ур.3)", "плановая стоимость (ур.3)", "стоимость за ед. (ур.3)", "стоимость ур.3"])
-    c_amt_lvl4 = find_col(["плановая стоимость за ед. (ур.4)", "плановая стоимость (ур.4)", "стоимость за ед. (ур.4)", "стоимость ур.4"])
-    # Сумма плана — отдельные колонки; старые алиасы «плановая сумма / сумма ур.N» сюда, а НЕ в c_amt_lvl*
-    c_plan_sum_lvl2 = find_col(["сумма плана (ур.2)", "плановая сумма (ур.2)", "сумма ур.2"])
-    c_plan_sum_lvl3 = find_col(["сумма плана (ур.3)", "плановая сумма (ур.3)", "сумма ур.3"])
-    c_plan_sum_lvl4 = find_col(["сумма плана (ур.4)", "плановая сумма (ур.4)", "сумма ур.4"])
-    # Новый плоский 18-колоночный шаблон (2026-08-14): числа по ФЭО/плану — ОДНА
-    # пара колонок на всю строку (не по уровням), см. _do_feo_import, блок «плоские
-    # числа». Объявлены ПОСЛЕ всех per-level find_col выше и ДО generic-фолбэков
-    # ниже (c_qty/c_unit) — иначе более общие ключи перехватили бы эти колонки
-    # раньше специфичных. На старых 37-колоночных файлах колонки этих названий нет
-    # (там «Кол-во по ФЭО (Ур.N)» уже разобран per-level выше и помечен used) — эти
-    # find_col останутся None, старое поведение не меняется.
-    c_row_feo_qty    = find_col(["количество по фэо"])
-    c_row_feo_unit   = find_col(["ед. изм. по фэо"])
-    c_row_feo_price  = find_col(["цена за единицу по фэо", "цена за ед. по фэо"])
-    c_row_feo_sum    = find_col(["сумма по фэо"])
-    c_row_plan_qty   = find_col(["плановое количество"])
-    c_row_plan_unit  = find_col(["ед. изм. плана", "ед. изм."])
-    c_row_plan_price = find_col(["плановая цена за единицу", "плановая цена за ед."])
-    c_row_plan_sum   = find_col(["сумма плана", "плановая сумма"])
-    # Заголовок колонки — «Товар/услуга/работа» (владелец, 22.09: слово «тип»
-    # убрано из импорта совсем — в проекте «тип» это категория товара в
-    # каталоге, а колонка файла про другое: товар/услуга/работа). Старые
-    # заголовки шаблона («Тип (товар/услуга/работа)», «Товар/услуга», «Тип
-    # позиции») продолжают импортироваться (обратная совместимость). Голый
-    # алиас «тип» УБРАН (был здесь до 22.09) — он перехватывал чужие колонки
-    # пользовательских файлов (любую колонку со словом «тип» внутри), это и
-    # была причина «неправильно подтягивает название».
-    c_item_type      = find_col(["товар/услуга/работа", "тип (товар/услуга/работа)", "товар/услуга", "тип позиции"])
-    # Владелец, 22.09, 04.11: колонка «Комментарий» — уходит в ленту комментариев
-    # (feo_comments). Строго «комментарий»/«комментарии» (НЕ «примечание», т.к. в
-    # примечаниях файлов часто лежат сроки/даты, не относящиеся к чату).
-    c_comment        = find_col(["комментарий", "комментарии"])
-    # Владелец, 2026-10-04: колонка «Нужность» шаблона — насколько нужна
-    # плановая позиция ('likely'/'nice_to_have', см. app/services/
-    # plan_need_level.py, Правило №6 — единственный источник подписей/кодов).
-    c_need_level     = find_col(["нужность"])
-    # Fallback: generic qty column if no specific level columns present
-    if c_qty is None and c_qty_lvl2 is None and c_qty_lvl3 is None and c_qty_lvl4 is None and c_feo_qty_lvl2 is None and c_feo_qty_lvl3 is None and c_feo_qty_lvl4 is None:
-        c_qty = find_col(["количество", "кол-во", "qty"])
-    c_unit      = find_col(["ед. измерения (ур.5)", "ед. изм. (ур.5)", "единица ур.5", "ед. изм", "единица изм", "ед.изм"])
-    c_item_price = find_col(["цена за ед. (ур.5)", "цена за ед. ур.5"])
-    c_item_amt  = find_col(["сумма по позиции (ур.5)", "сумма (ур.5)", "сумма ур", "плановая стоимость за ед. (ур.5)", "плановая стоимость (ур.5)", "стоимость за ед. (ур.5)", "стоимость ур.5", "сумма плановая"])
-    c_code      = find_col(["код"])
-    c_appendix  = find_col(["приложение"])
-    c_budget    = find_col(["финансирование", "бюджет", "budget"])
-    c_active    = find_col(["активна", "активен", "active"])
+    cols = detect_feo_columns_from_headers(raw_headers)
 
     # Решение владельца 05.10.2026: опциональный блок «Факт» шаблона ФЭО
     # (см. feo_import_template.py) — НЕ резервирует колонки через find_col/
@@ -222,25 +131,27 @@ async def import_feo_from_excel(
 
     result = await _do_feo_import(
         rows=rows[1:],
-        c_subsidy=c_subsidy, c_lvl2=c_lvl2, c_lvl3=c_lvl3, c_lvl4=c_lvl4, c_lvl4b=c_lvl4b,
-        c_lvl5=c_lvl5, c_qty=c_qty, c_unit=c_unit, c_item_amt=c_item_amt,
-        c_code=c_code, c_appendix=c_appendix, c_budget=c_budget, c_active=c_active,
-        c_qty_lvl2=c_qty_lvl2, c_qty_lvl3=c_qty_lvl3, c_qty_lvl4=c_qty_lvl4,
-        c_unit_lvl2=c_unit_lvl2, c_unit_lvl3=c_unit_lvl3, c_unit_lvl4=c_unit_lvl4,
-        c_amt_lvl2=c_amt_lvl2, c_amt_lvl3=c_amt_lvl3, c_amt_lvl4=c_amt_lvl4,
-        c_feo_qty_lvl2=c_feo_qty_lvl2, c_feo_qty_lvl3=c_feo_qty_lvl3, c_feo_qty_lvl4=c_feo_qty_lvl4,
-        c_feo_unit_lvl2=c_feo_unit_lvl2, c_feo_unit_lvl3=c_feo_unit_lvl3, c_feo_unit_lvl4=c_feo_unit_lvl4,
-        c_feo_amt_lvl2=c_feo_amt_lvl2, c_feo_amt_lvl3=c_feo_amt_lvl3, c_feo_amt_lvl4=c_feo_amt_lvl4,
-        c_feo_sum_lvl2=c_feo_sum_lvl2, c_feo_sum_lvl3=c_feo_sum_lvl3, c_feo_sum_lvl4=c_feo_sum_lvl4,
-        c_plan_sum_lvl2=c_plan_sum_lvl2, c_plan_sum_lvl3=c_plan_sum_lvl3, c_plan_sum_lvl4=c_plan_sum_lvl4,
-        c_item_price=c_item_price,
-        c_row_feo_qty=c_row_feo_qty, c_row_feo_unit=c_row_feo_unit,
-        c_row_feo_price=c_row_feo_price, c_row_feo_sum=c_row_feo_sum,
-        c_row_plan_qty=c_row_plan_qty, c_row_plan_unit=c_row_plan_unit,
-        c_row_plan_price=c_row_plan_price, c_row_plan_sum=c_row_plan_sum,
-        c_item_type=c_item_type,
-        c_comment=c_comment,
-        c_need_level=c_need_level,
+        c_subsidy=cols["c_subsidy"], c_lvl2=cols["c_lvl2"], c_lvl3=cols["c_lvl3"],
+        c_lvl4=cols["c_lvl4"], c_lvl4b=cols["c_lvl4b"], c_lvl5=cols["c_lvl5"],
+        c_qty=cols["c_qty"], c_unit=cols["c_unit"], c_item_amt=cols["c_item_amt"],
+        c_code=cols["c_code"], c_appendix=cols["c_appendix"], c_budget=cols["c_budget"],
+        c_active=cols["c_active"],
+        c_qty_lvl2=cols["c_qty_lvl2"], c_qty_lvl3=cols["c_qty_lvl3"], c_qty_lvl4=cols["c_qty_lvl4"],
+        c_unit_lvl2=cols["c_unit_lvl2"], c_unit_lvl3=cols["c_unit_lvl3"], c_unit_lvl4=cols["c_unit_lvl4"],
+        c_amt_lvl2=cols["c_amt_lvl2"], c_amt_lvl3=cols["c_amt_lvl3"], c_amt_lvl4=cols["c_amt_lvl4"],
+        c_feo_qty_lvl2=cols["c_feo_qty_lvl2"], c_feo_qty_lvl3=cols["c_feo_qty_lvl3"], c_feo_qty_lvl4=cols["c_feo_qty_lvl4"],
+        c_feo_unit_lvl2=cols["c_feo_unit_lvl2"], c_feo_unit_lvl3=cols["c_feo_unit_lvl3"], c_feo_unit_lvl4=cols["c_feo_unit_lvl4"],
+        c_feo_amt_lvl2=cols["c_feo_amt_lvl2"], c_feo_amt_lvl3=cols["c_feo_amt_lvl3"], c_feo_amt_lvl4=cols["c_feo_amt_lvl4"],
+        c_feo_sum_lvl2=cols["c_feo_sum_lvl2"], c_feo_sum_lvl3=cols["c_feo_sum_lvl3"], c_feo_sum_lvl4=cols["c_feo_sum_lvl4"],
+        c_plan_sum_lvl2=cols["c_plan_sum_lvl2"], c_plan_sum_lvl3=cols["c_plan_sum_lvl3"], c_plan_sum_lvl4=cols["c_plan_sum_lvl4"],
+        c_item_price=cols["c_item_price"],
+        c_row_feo_qty=cols["c_row_feo_qty"], c_row_feo_unit=cols["c_row_feo_unit"],
+        c_row_feo_price=cols["c_row_feo_price"], c_row_feo_sum=cols["c_row_feo_sum"],
+        c_row_plan_qty=cols["c_row_plan_qty"], c_row_plan_unit=cols["c_row_plan_unit"],
+        c_row_plan_price=cols["c_row_plan_price"], c_row_plan_sum=cols["c_row_plan_sum"],
+        c_item_type=cols["c_item_type"],
+        c_comment=cols["c_comment"],
+        c_need_level=cols["c_need_level"],
         db=db, dry_run=dry_run,
         user=current_user, remap=remap, apply_remap=apply_remap,
         duplicate_resolutions=duplicate_resolutions,
@@ -433,62 +344,15 @@ async def import_feo_mapped(
     from app.services.subsidy_revision_guard import assert_direct_edit
     await assert_direct_edit(db, current_user, _gate_subsidy_id)
 
-    if source_url:
-        from app.services.cloud_spreadsheet import fetch_spreadsheet_from_url
-        content, raw_fname, _ = await fetch_spreadsheet_from_url(source_url)
-        fname = raw_fname.lower()
-    elif file is not None:
-        fname = (file.filename or "").lower()
-        content = await file.read()
-    else:
-        raise HTTPException(400, "Необходимо передать файл или публичную ссылку (source_url).")
+    all_rows, upload_filename, target_sheet = await load_feo_import_rows(
+        file=file, source_url=source_url, sheet_name=sheet_name,
+    )
 
-    try:
-        if fname.endswith(".xls"):
-            try:
-                import xlrd as _xlrd_mod
-            except ImportError:
-                raise HTTPException(500, "xlrd не установлен")
-            wb_xls = _xlrd_mod.open_workbook(file_contents=content)
-            ws_names = wb_xls.sheet_names()
-            target_sheet = sheet_name if sheet_name in ws_names else ws_names[0]
-            ws_xls = wb_xls.sheet_by_name(target_sheet)
-            all_rows = [list(ws_xls.row_values(i)) for i in range(ws_xls.nrows)]
-        elif fname.endswith(".pdf"):
-            try:
-                import pdfplumber
-            except ImportError:
-                raise HTTPException(500, "pdfplumber не установлен")
-            pdf = pdfplumber.open(BytesIO(content))
-            all_rows = []
-            for page in pdf.pages:
-                for t in (page.extract_tables() or []):
-                    if t:
-                        all_rows.extend([[str(c).strip() if c else "" for c in row] for row in t])
-            pdf.close()
-        elif fname.endswith((".docx", ".doc")):
-            try:
-                from docx import Document as _DDoc
-            except ImportError:
-                raise HTTPException(500, "python-docx не установлен")
-            doc = _DDoc(BytesIO(content))
-            all_rows = []
-            for table in doc.tables:
-                for row in table.rows:
-                    all_rows.append([cell.text.strip() for cell in row.cells])
-        else:
-            if load_workbook is None:
-                raise HTTPException(500, "openpyxl не установлен")
-            wb = load_workbook(BytesIO(content), data_only=True)
-            ws_names = wb.sheetnames
-            target_sheet = sheet_name if sheet_name in ws_names else ws_names[0]
-            ws = wb[target_sheet]
-            all_rows = list(ws.iter_rows(values_only=True))
-            wb.close()
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(400, f"Не удалось прочитать файл: {e}")
+    if header_row_offset < 0 or header_row_offset >= len(all_rows):
+        raise HTTPException(
+            400,
+            f"Строка заголовка (смещение {header_row_offset}) выходит за пределы файла ({len(all_rows)} строк)",
+        )
 
     if len(all_rows) <= header_row_offset + 1:
         raise HTTPException(400, "Файл пустой или не содержит данных после строки заголовка")
@@ -580,7 +444,7 @@ async def import_feo_mapped(
         user=current_user, remap=remap, apply_remap=apply_remap,
         duplicate_resolutions=duplicate_resolutions,
         item_type_decisions=item_type_decisions,
-        filename=file.filename, sheet_name=target_sheet,
+        filename=upload_filename, sheet_name=target_sheet,
     )
     result["has_fact_columns"] = _has_fact
     result["fact_rows"] = _fact_rows

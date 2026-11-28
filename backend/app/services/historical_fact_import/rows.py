@@ -340,6 +340,13 @@ def parse_rows(detected: dict, columns: list, header_row: int) -> list:
         order_no = _to_text(get(raw_row, "order_no"))
         contract_number = _to_text(get(raw_row, "contract_number"))
         contract_date = _to_date(get(raw_row, "contract_date"))
+        responsible_person = _to_text(get(raw_row, "responsible_person"))
+        event_name = _to_text(get(raw_row, "event_name"))
+        subject = _to_text(get(raw_row, "subject"))
+        delivery_date = _to_date(get(raw_row, "delivery_date"))
+        payment_doc_number = _to_text(get(raw_row, "payment_doc_number"))
+        payment_doc_date = _to_date(get(raw_row, "payment_doc_date"))
+        payment_purpose = _to_text(get(raw_row, "payment_purpose"))
 
         out.append({
             "row": excel_row,
@@ -363,5 +370,12 @@ def parse_rows(detected: dict, columns: list, header_row: int) -> list:
             "order_no": order_no,
             "contract_number": contract_number,
             "contract_date": contract_date,
+            "responsible_person": responsible_person,
+            "event_name": event_name,
+            "subject": subject,
+            "delivery_date": delivery_date,
+            "payment_doc_number": payment_doc_number,
+            "payment_doc_date": payment_doc_date,
+            "payment_purpose": payment_purpose,
         })
     return out

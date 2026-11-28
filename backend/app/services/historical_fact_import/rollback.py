@@ -259,6 +259,16 @@ async def execute_rollback(db: AsyncSession, run) -> dict:
             if fpi:
                 await db.delete(fpi)
 
+    for event_id in created_refs.get("event_ids") or []:
+        still_used_ev = (await db.execute(
+            select(Purchase.id).where(Purchase.event_id == event_id).limit(1)
+        )).scalar_one_or_none()
+        if not still_used_ev:
+            from app.models.event import Event
+            ev = await db.get(Event, event_id)
+            if ev:
+                await db.delete(ev)
+
     run.status = "rolled_back"
     run.rolled_back_at = datetime.now(timezone.utc)
     await db.flush()

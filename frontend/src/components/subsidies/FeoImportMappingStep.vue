@@ -98,12 +98,17 @@ const {
 
 const headerRowHint = computed(() => {
   const cur = feoCurrentSheet.value ? (feoCurrentSheet.value.header_row_offset ?? 0) + 1 : feoImport.detectedHeaderRow
+  if (feoImport.headerRow != null && cur != null && feoImport.headerRow !== cur) {
+    return `Строка изменена на ${feoImport.headerRow} (активна ${cur}). Нажмите «Применить» или «Проверить»`
+  }
   return cur ? `Сейчас строка заголовков: ${cur} (укажите другую, например 3)` : 'Оставьте пустым для автоопределения или укажите номер строки'
 })
 
 function onSheetSelected() {
-  feoImport.detectedHeaderRow = feoCurrentSheet.value ? (feoCurrentSheet.value.header_row_offset ?? 0) + 1 : null
-  feoAutoMap(feoCurrentSheet.value?.headers || [])
+  const sheet = feoCurrentSheet.value
+  feoImport.detectedHeaderRow = sheet ? ((sheet.header_row_offset ?? 0) + 1) : null
+  feoImport.headerRow = null
+  feoAutoMap(sheet?.headers || [])
 }
 
 function applyHeaderRow() {

@@ -45,7 +45,7 @@ _COL_INT_FIELDS = frozenset({
     "col_fact_paid", "col_fact_contracted", "col_fact_supplier", "col_fact_purchase_no",
 })
 
-INT_FIELDS = _COL_INT_FIELDS | {"header_row_offset", "default_subsidy_id"}
+INT_FIELDS = _COL_INT_FIELDS | {"header_row", "header_row_offset", "default_subsidy_id"}
 BOOL_FIELDS = frozenset({"dry_run", "apply_remap"})
 
 
@@ -53,7 +53,18 @@ async def resolve_feo_import_mapped_params(request: Request, **query_values) -> 
     """`query_values` — ВСЕ параметры `import_feo_mapped`, уже разобранные
     FastAPI из Query (значения по умолчанию, если фронт ничего не передал).
     Возвращает тот же набор ключей, с приоритетом значений из multipart-формы
-    текущего запроса (см. merge_form_over_query)."""
-    return await merge_form_over_query(
+    текущего запроса (см. merge_form_over_query).
+
+    Если header_row_offset не передан явно (или оставлен по умолчанию 0),
+    но передан header_row >= 1, вычисляется header_row_offset = header_row - 1.
+    """
+    merged = await merge_form_over_query(
         request, query_values, bool_fields=BOOL_FIELDS, int_fields=INT_FIELDS,
     )
+    # Согласование header_row (1-based) и header_row_offset (0-based)
+    hr = merged.get("header_row")
+    if hr is not None and hr >= 1:
+        # Если header_row_offset не был явно задан (>0) или если header_row задан явно
+        # проверяем, было ли поле header_row в форме или query
+        merged["header_row_offset"] = hr - 1
+    return merged

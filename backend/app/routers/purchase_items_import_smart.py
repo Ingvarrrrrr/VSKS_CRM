@@ -14,7 +14,7 @@ imports). Registered next to purchase_items_import.router for readability.
 """
 import logging
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File, Form
 from sqlalchemy.ext.asyncio import AsyncSession
 from decimal import Decimal
 
@@ -24,6 +24,7 @@ from app.auth.jwt import get_current_user, get_single_org_id
 from app.routers.purchases import _has_purchase_write_access
 from app.models.user import User
 from app.services.item_amounts import line_total
+from app.services.purchase_items_url_loader import load_purchase_items_content, slice_smart_workbook
 from app.services.items_import_parsing import (
     _try_decode_qr,
     _smart_import_image_ocr,
@@ -66,36 +67,46 @@ router = APIRouter(prefix="/api/purchases", tags=["purchase-items-import"])
 
 @router.post("/items/import-smart-nopid")
 async def import_items_smart_nopid(
-    file: UploadFile = File(...),
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    source_url: Optional[str] = Form(None),
+    sheet_name: Optional[str] = Form(None),
+    header_row: Optional[int] = Form(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """27.4-26b: XLSX preview БЕЗ purchaseId — для wish / новой закупки.
     Возвращает все позиции через direct openpyxl парсер (не sample-only)."""
-    fname = (file.filename or "").lower()
-    if not fname.endswith((".xlsx", ".xls")):
+    if not source_url and "source_url" in request.query_params:
+        source_url = request.query_params.get("source_url")
+    if not sheet_name and "sheet_name" in request.query_params:
+        sheet_name = request.query_params.get("sheet_name")
+    if header_row is None and "header_row" in request.query_params:
+        try:
+            header_row = int(request.query_params.get("header_row"))
+        except (ValueError, TypeError):
+            pass
+
+    content, fname, preferred_sheet = await load_purchase_items_content(file, source_url)
+    sheet_name = sheet_name or preferred_sheet
+    fname_lower = (fname or "").lower()
+    if not fname_lower.endswith((".xlsx", ".xls")):
         raise HTTPException(400, "Этот endpoint только для XLSX/XLS. Используйте /import-preview для других форматов.")
-    content = await file.read()
+
+    content, sheets_meta = slice_smart_workbook(content, fname, sheet_name=sheet_name, header_row=header_row)
+
     try:
         preview, columns, warnings = _smart_import_xlsx_direct(content, fname=fname)
     except Exception as e:
         logger.warning("import-smart-nopid failed: %s", e)
-        ext = '.xls' if fname.endswith('.xls') else '.xlsx'
+        ext = '.xls' if fname_lower.endswith('.xls') else '.xlsx'
         raise HTTPException(400, f"Не удалось распознать файл ({ext}): {e}. Если файл .xls — попробуйте сохранить его как .xlsx (Excel: Файл → Сохранить как → Книга Excel) и повторите.")
 
     # Владелец (2026-09-16): «для позиций, которые есть в БД, должны
     # подтягиваться картинки» — ТОЧНОЕ совпадение по нормализованному имени
-    # (find_products_by_normalized_names, Правило №6 — тот же exact-match, что
-    # и импорт позиций В закупку, второй матчер здесь не заводим). Только
-    # чтение, в каталог ничего не пишем (заявка ещё не одобрена).
     from app.services.product_catalog_match import (
         effective_photo_url, find_products_by_normalized_names, normalize_product_name,
     )
-    # ПРАВИЛО №6 (владелец, 14.10.2026, план item-tz-description.md): "description"
-    # здесь — ТЕКСТ ИЗ ФАЙЛА (колонка «Характеристики»/«ТЗ», см.
-    # _smart_import_xlsx_direct) — больше НЕ затирается каталожным описанием.
-    # Каталожное описание отдаётся ОТДЕЛЬНО как "catalog_description" — окно
-    # сравнения на фронте (Этап Б) решает, что показать/сохранить.
     _names = [r.get("item_name") for r in preview if r.get("item_name")]
     if _names:
         _matched_by_name = await find_products_by_normalized_names(db, _names)
@@ -114,10 +125,8 @@ async def import_items_smart_nopid(
             row["catalog_description"] = None
             row.setdefault("description", None)
 
-    # Лимит 200 (владелец, 14.10.2026): ОДНА константа на все пути импорта —
-    # см. app/services/items_import_limits.py.
     _limited_preview, _total_in_file, _truncated = apply_import_preview_limit(preview)
-    return {
+    res = {
         "preview": _limited_preview,
         "total_rows": len(preview),
         "total_in_file": _total_in_file,
@@ -126,12 +135,18 @@ async def import_items_smart_nopid(
         "columns_found": columns,
         "warnings": warnings,
     }
+    if sheets_meta:
+        res["sheets"] = sheets_meta
+    return res
 
 @router.post("/{pid}/items/import-smart")
 async def import_items_smart(
     request: Request,
     pid: int,
-    file: UploadFile = File(...),
+    file: Optional[UploadFile] = File(None),
+    source_url: Optional[str] = Form(None),
+    sheet_name: Optional[str] = Form(None),
+    header_row: Optional[int] = Form(None),
     confirm: bool = Query(default=False),
     skip_catalog: bool = Query(default=False, description="Не добавлять несматченные позиции в каталог"),
     resolutions: Optional[str] = Query(default=None, description='JSON {"<row_num>": "recalc_sum"|"recalc_price"|"keep"} — выбор пользователя по строкам с sum_mismatch'),
@@ -139,22 +154,23 @@ async def import_items_smart(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Smart import: extract items table from PDF / DOCX / XLSX.
-
-    Те же поля, что и раньше, но теперь приходят приоритетно из тела
-    multipart-формы (useItemsImport.ts, doSmartImport) — тот же дефект и
-    тот же общий парсер, что и у import-mapped/ФЭО-импорта (Правило №6,
-    app/services/request_params.py). Query(...) остаётся для обратной
-    совместимости со старым фронтом."""
+    """Smart import: extract items table from PDF / DOCX / XLSX."""
     _p = await merge_form_over_query(
         request,
-        dict(confirm=confirm, skip_catalog=skip_catalog, resolutions=resolutions, tz_choices=tz_choices),
+        dict(
+            confirm=confirm, skip_catalog=skip_catalog, resolutions=resolutions, tz_choices=tz_choices,
+            source_url=source_url, sheet_name=sheet_name, header_row=header_row,
+        ),
         bool_fields=frozenset({"confirm", "skip_catalog"}),
+        int_fields=frozenset({"header_row"}),
     )
     confirm = _p["confirm"]
     skip_catalog = _p["skip_catalog"]
     resolutions = _p["resolutions"]
     tz_choices = _p["tz_choices"]
+    source_url = _p.get("source_url") or source_url
+    sheet_name = _p.get("sheet_name") or sheet_name
+    header_row = _p.get("header_row") or header_row
     try:
         tz_choices_map = _json.loads(tz_choices) if tz_choices else {}
     except Exception:
@@ -163,12 +179,12 @@ async def import_items_smart(
     purchase = await db.get(Purchase, pid)
     if not purchase:
         raise HTTPException(404, "Закупка не найдена")
-    # Employees can import to any purchase they have access to
     if not await _has_purchase_write_access(current_user, db):
         raise HTTPException(403, "Нет прав импортировать позиции в эту закупку.")
 
-    content = await file.read()
-    filename = (file.filename or "").lower()
+    content, fname, preferred_sheet = await load_purchase_items_content(file, source_url)
+    sheet_name = sheet_name or preferred_sheet
+    filename = (fname or "").lower()
 
     IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".jtif", ".jfif", ".tif", ".tiff")
     allowed_ext = (".pdf", ".docx", ".doc", ".xlsx", ".xls", ".html", ".htm") + IMAGE_EXTS
@@ -177,7 +193,6 @@ async def import_items_smart(
 
     # ── Image pipeline ──────────────────────────────────────────────────────────
     if any(filename.endswith(ext) for ext in IMAGE_EXTS):
-        # HEIC: graceful error if pillow-heif not available
         if filename.endswith((".heic", ".heif")):
             try:
                 import pillow_heif  # noqa: F401
@@ -189,10 +204,8 @@ async def import_items_smart(
                     "Пожалуйста, конвертируйте изображение в JPG перед загрузкой."
                 )
 
-        # Stage 0: попробовать QR-декодирование (чек ФНС)
         qr_str = _try_decode_qr(content)
         if qr_str:
-            # Делегируем на proverkacheka pipeline (Правило №6: единый клиент)
             from app.routers.purchase_receipts import (
                 _create_receipt_with_items as _r_create_receipt,
                 _parse_fns_json_receipt,
@@ -220,7 +233,6 @@ async def import_items_smart(
                 "message": "Чек успешно импортирован по QR-коду ФНС. Позиции добавлены в закупку.",
             }
 
-        # Stage 1: OCR через tesseract
         return _smart_import_image_ocr(content, filename)
 
     if filename.endswith(".pdf"):
@@ -232,9 +244,9 @@ async def import_items_smart(
     else:
         file_type = "docx"
 
-    # 27.4-26: для XLSX обходим markitdown — direct openpyxl парсинг устойчивее
-    # к опечаткам в header'е (напр. "Количечество"), разделам-подзаголовкам и multi-line cells.
+    sheets_meta: list[dict] = []
     if file_type == "excel":
+        content, sheets_meta = slice_smart_workbook(content, fname, sheet_name=sheet_name, header_row=header_row)
         try:
             xlsx_preview, xlsx_columns, xlsx_warnings = _smart_import_xlsx_direct(content, fname=filename)
         except Exception as _e:
@@ -244,7 +256,7 @@ async def import_items_smart(
             if not confirm:
                 _limited_xlsx, _total_in_file_xlsx, _truncated_xlsx = apply_import_preview_limit(xlsx_preview)
                 await _annotate_catalog_description(db, current_user, _limited_xlsx)
-                return {
+                res_dict = {
                     "preview": _limited_xlsx,
                     "total_rows": len(xlsx_preview),
                     "total_in_file": _total_in_file_xlsx,
@@ -253,6 +265,9 @@ async def import_items_smart(
                     "columns_found": xlsx_columns,
                     "warnings": xlsx_warnings,
                 }
+                if sheets_meta:
+                    res_dict["sheets"] = sheets_meta
+                return res_dict
             try:
                 resolutions_map = _json.loads(resolutions) if resolutions else {}
             except Exception:
@@ -262,15 +277,13 @@ async def import_items_smart(
                 skip_catalog=skip_catalog, resolutions=resolutions_map,
                 tz_choices=tz_choices_map,
             )
-        # Если direct-parser не нашёл строк — fallback на markitdown (ниже)
 
-    # --- Stage 1: Convert to Markdown via markitdown ---
     from app.utils.document_to_markdown import (
         file_to_markdown, parse_markdown_tables, pick_best_table, detect_columns,
     )
 
     try:
-        md_text = file_to_markdown(content, file.filename or filename)
+        md_text = file_to_markdown(content, filename)
     except Exception as e:
         logger.warning("markitdown conversion failed: %s", e)
         raise HTTPException(400, f"Не удалось обработать файл: {e}")

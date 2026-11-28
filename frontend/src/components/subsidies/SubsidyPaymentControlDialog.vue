@@ -59,6 +59,13 @@
             </div>
           </v-sheet>
 
+          <!-- Панель аудита соответствия реквизитов таблицы и банковской выписки -->
+          <StatementTableAuditPanel
+            :audit="data.table_audit"
+            :subsidy-id="props.subsidyId"
+            :control="control"
+          />
+
           <!-- Контрольные суммы -->
           <v-sheet rounded="lg" border class="pa-3 mb-4">
             <div class="d-flex flex-wrap gap-x-6 gap-y-2 text-body-2 align-center">
@@ -314,6 +321,7 @@ import SubsidyPaymentControlRowsTab from '@/components/subsidies/SubsidyPaymentC
 import SubsidyPaymentControlCandidatesDialog from '@/components/subsidies/SubsidyPaymentControlCandidatesDialog.vue'
 import SubsidyPaymentControlCreatePurchaseDialog from '@/components/subsidies/SubsidyPaymentControlCreatePurchaseDialog.vue'
 import SubsidyPaymentControlBatchComboDialog from '@/components/subsidies/SubsidyPaymentControlBatchComboDialog.vue'
+import StatementTableAuditPanel from '@/components/subsidies/StatementTableAuditPanel.vue'
 import SubsidyStatementTab from '@/components/subsidies/SubsidyStatementTab.vue'
 import PaymentPurposeCell from '@/components/subsidies/PaymentPurposeCell.vue'
 

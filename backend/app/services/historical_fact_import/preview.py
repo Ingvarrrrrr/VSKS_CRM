@@ -137,7 +137,7 @@ def _parse_fact_workbook(content: bytes, filename: str, sheet: Optional[str], ma
     cols = columns_mod.build_columns(detected)
     cols = columns_mod.apply_mapping_override(cols, mapping)
     parsed_rows = rows_mod.parse_rows(detected, cols, detected["header_row"])
-    return detected, parsed_rows
+    return detected, cols, parsed_rows
 
 
 async def build_preview(
@@ -155,7 +155,7 @@ async def build_preview(
     over_plan_decisions = decisions.get("over_plan") or {}
     include_payroll = bool(decisions.get("include_payroll", False))
 
-    detected, parsed_rows = await asyncio.to_thread(
+    detected, cols, parsed_rows = await asyncio.to_thread(
         _parse_fact_workbook, content, filename, sheet, mapping, header_row
     )
 

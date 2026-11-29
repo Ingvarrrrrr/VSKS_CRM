@@ -66,3 +66,27 @@ def test_list_sheets_fast():
     assert res["sheets"][0]["rows"] is None
     assert res["sheets"][1]["name"] == "Second"
     assert res["sheets"][1]["rows"] is None
+
+
+def test_parse_fact_workbook_returns_triple():
+    from app.services.historical_fact_import.preview import _parse_fact_workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Факт"
+    ws["A1"] = "Наименование"
+    ws["B1"] = "Сумма"
+    ws["A2"] = "Тест"
+    ws["B2"] = 100
+
+    bio = BytesIO()
+    wb.save(bio)
+    content = bio.getvalue()
+
+    res = _parse_fact_workbook(content, "test.xlsx", None, None, None)
+    assert isinstance(res, tuple)
+    assert len(res) == 3
+    detected, cols, parsed_rows = res
+    assert isinstance(detected, dict)
+    assert isinstance(cols, (list, dict))
+    assert isinstance(parsed_rows, list)
+

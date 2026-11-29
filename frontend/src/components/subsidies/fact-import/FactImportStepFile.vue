@@ -30,12 +30,16 @@
   />
 
   <v-select
-    v-if="factImport.sheets.length > 1"
+    v-if="factImport.sheets.length > 0"
     :model-value="factImport.selectedSheet"
-    :items="factImport.sheets.map(s => ({ title: `${s.name} (${s.rows} строк)`, value: s.name }))"
+    :items="factImport.sheets.map(s => ({ title: (s.rows == null || s.rows <= 0) ? s.name : `${s.name} (${s.rows} строк)`, value: s.name }))"
     label="Лист" variant="outlined" density="compact" class="mt-2"
     @update:model-value="onSheetChange"
   />
+
+  <v-alert v-if="factImport.sheets.length > 1 && !factImport.selectedSheet" type="info" variant="tonal" density="compact" class="mt-3">
+    Выберите лист для загрузки факта
+  </v-alert>
 
   <v-alert v-if="factImport.preview?.warnings?.length" type="warning" variant="tonal" density="compact" class="mt-3">
     <div v-for="(w, i) in factImport.preview.warnings" :key="i">{{ w }}</div>

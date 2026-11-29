@@ -625,12 +625,15 @@ export function useFactImport() {
       })
       factImport.sheets = data.sheets || []
       const pref = data.preferred_sheet
-      if (pref && factImport.sheets.some(s => s.name === pref)) {
+      if (factImport.sheets.length === 1) {
+        factImport.selectedSheet = factImport.sheets[0].name
+        await loadPreview()
+      } else if (pref && factImport.sheets.some(s => s.name === pref)) {
         factImport.selectedSheet = pref
+        await loadPreview()
       } else {
-        factImport.selectedSheet = factImport.sheets[0]?.name ?? null
+        factImport.selectedSheet = null
       }
-      if (factImport.selectedSheet) await loadPreview()
     } catch (e: any) {
       showSnack(e?.payload?.message || `Ошибка чтения файла (${e?.status ?? '?'})`, 'error')
     } finally {
@@ -644,10 +647,12 @@ export function useFactImport() {
   // строки/группы: крутит ТОЛЬКО previewRefreshing (лёгкий оверлей таблицы),
   // не factImport.loading (тот блокирует кнопки «Далее»/«Назад» мастера
   // целиком — на серии быстрых кликов это дёргало бы их без нужды).
+  let _previewSeq = 0
   async function loadPreview(opts?: { quiet?: boolean }) {
     if (factImport.sourceMode === 'file' && !factImport.file) return
     if (factImport.sourceMode === 'url' && !factImport.sourceUrl) return
     if (!factImport.subsidyId) return
+    const seq = ++_previewSeq
     const quiet = !!opts?.quiet
     if (quiet) factImport.previewRefreshing = true
     else factImport.loading = true
@@ -657,6 +662,7 @@ export function useFactImport() {
       const data = await apiFetch<FactImportPreview>(`${basePath()}/preview`, {
         method: 'POST', body: fd, suppressErrorDialog: true,
       })
+      if (seq !== _previewSeq) return // игнорируем устаревший ответ при быстром переключении листов
       factImport.preview = data
       factImport.detectedHeaderRow = data.header_row ?? null
       if (!hasMapping) {
@@ -670,10 +676,13 @@ export function useFactImport() {
         factImport.mapping = m
       }
     } catch (e: any) {
+      if (seq !== _previewSeq) return
       showSnack(e?.payload?.message || `Ошибка предпросмотра (${e?.status ?? '?'})`, 'error')
     } finally {
-      if (quiet) factImport.previewRefreshing = false
-      else factImport.loading = false
+      if (seq === _previewSeq) {
+        if (quiet) factImport.previewRefreshing = false
+        else factImport.loading = false
+      }
     }
   }
 

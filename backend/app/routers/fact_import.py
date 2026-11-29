@@ -12,6 +12,7 @@ app/routes.py (его правит параллельная сессия, см. 
 from __future__ import annotations
 
 import json
+import asyncio
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -94,7 +95,7 @@ async def fact_import_sheets(
 
     if source_url:
         content, filename, preferred_sheet = await fetch_spreadsheet_from_url(source_url, force_refresh=force_refresh)
-        res = list_sheets(content, filename, header_row=header_row)
+        res = await asyncio.to_thread(list_sheets, content, filename, header_row=header_row)
         if isinstance(res, dict):
             res["source_filename"] = filename
             if preferred_sheet:
@@ -102,7 +103,7 @@ async def fact_import_sheets(
         return res
     elif file is not None:
         content = await file.read()
-        return list_sheets(content, file.filename or "", header_row=header_row)
+        return await asyncio.to_thread(list_sheets, content, file.filename or "", header_row=header_row)
     else:
         raise HTTPException(400, "Необходимо передать либо файл, либо публичную ссылку (source_url).")
 

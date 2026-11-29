@@ -23,7 +23,7 @@ from app.services.excel_column_names import (
     COL_UNIT,
     parse_feo_level_header,
 )
-from app.services.import_preview_sheets import read_preview_sheets, read_full_sheet_rows
+from app.services.import_preview_sheets import read_preview_sheets, read_full_sheet_rows, read_sheet_names
 
 # Хинты для detect_header_row/listing — общий словарь слов обоих форматов,
 # достаточно широкий, чтобы найти заголовок независимо от формата файла.
@@ -116,15 +116,15 @@ def _is_paid_header(h: str) -> bool:
 
 def list_sheets(content: bytes, filename: str, header_row: Optional[int] = None) -> dict:
     """POST /sheets — {sheets: [{name, rows, header_row_guess}]}."""
-    raw = read_preview_sheets(content, filename, _HEADER_HINTS, sample_rows=3, header_row=header_row)
+    names = read_sheet_names(content, filename)
     return {
         "sheets": [
             {
-                "name": s["name"],
-                "rows": s.get("total_rows", 0),
-                "header_row_guess": s.get("header_row_offset", 0) + 1,  # 1-based для фронта
+                "name": n,
+                "rows": None,
+                "header_row_guess": None,
             }
-            for s in raw["sheets"]
+            for n in names
         ]
     }
 

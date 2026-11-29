@@ -29,7 +29,7 @@
         </v-btn>
 
         <v-btn v-if="factImport.step === 1" color="primary" :loading="factImport.loading"
-          :disabled="!factImport.selectedSheet || !factImport.preview" @click="factImport.step = 2">
+          :disabled="!factImport.selectedSheet || (factImport.sheets.length > 1 && !factImport.selectedSheet)" @click="factImport.step = 2">
           Далее
         </v-btn>
         <v-btn v-else-if="factImport.step === 2" color="primary" :loading="factImport.loading"

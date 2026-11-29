@@ -7,6 +7,7 @@ warnings) — ровно то, что commit.py потом читает из dec
 """
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Optional
@@ -131,6 +132,14 @@ def paid_status_without_paid_predicate(target_status: Optional[str], paid) -> bo
     return bool(target_status == "paid" and not paid)
 
 
+def _parse_fact_workbook(content: bytes, filename: str, sheet: Optional[str], mapping: Optional[dict], header_row: Optional[int]):
+    detected = columns_mod.detect_format_and_header(content, filename, sheet, header_row=header_row)
+    cols = columns_mod.build_columns(detected)
+    cols = columns_mod.apply_mapping_override(cols, mapping)
+    parsed_rows = rows_mod.parse_rows(detected, cols, detected["header_row"])
+    return detected, parsed_rows
+
+
 async def build_preview(
     db: AsyncSession,
     subsidy_id: int,
@@ -146,10 +155,9 @@ async def build_preview(
     over_plan_decisions = decisions.get("over_plan") or {}
     include_payroll = bool(decisions.get("include_payroll", False))
 
-    detected = columns_mod.detect_format_and_header(content, filename, sheet, header_row=header_row)
-    cols = columns_mod.build_columns(detected)
-    cols = columns_mod.apply_mapping_override(cols, mapping)
-    parsed_rows = rows_mod.parse_rows(detected, cols, detected["header_row"])
+    detected, parsed_rows = await asyncio.to_thread(
+        _parse_fact_workbook, content, filename, sheet, mapping, header_row
+    )
 
     ctx = await matching_mod.build_matching_context(db, subsidy_id)
 

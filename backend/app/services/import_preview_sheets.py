@@ -1,38 +1,20 @@
-"""Общее чтение листов Excel/XLS/DOCX/PDF для мастеров ручного маппинга
-колонок — сначала показать заголовки + примеры строк, потом дать пользователю
-подтвердить/поправить соответствие колонок и только тогда импортировать.
-
-Вынесено дословно (без изменения поведения) из
-`routers/feo_import_preview.py:44-157` — план dreamy-booping-piglet.md,
-задача B, пункт 1 (ПРАВИЛО №6: чтение листов для предпросмотра — ОДНО место,
-а не копия на каждый мастер импорта). `feo_import_preview.py` теперь зовёт
-`read_preview_sheets()` отсюда со своими hints; импорт товаров
-(`routers/products_import.py`) — со своими.
-
-`read_full_sheet_rows()` — второй хелпер, для шага ПОСЛЕ подтверждения
-маппинга: читает ВСЕ строки ОДНОГО листа по имени (не `wb.active`/первый
-попавшийся — регрессия, которую чинит эта задача, см.
-`test_products_import_sheet_select.py`). Логика выбора листа по имени
-повторяет уже работающий `routers/feo_import.py` (target_sheet = sheet_name,
-если такое имя есть среди листов, иначе первый лист) — не третья копия, а
-тот же приём, оформленный как переиспользуемая функция для нового кода.
+"""Общее чтение листов Excel/XLS/DOCX/PDF для мастеров ручного маппинга колонок.
+ПРАВИЛО №6: единый модуль предпросмотра и потокового чтения листов без OOM и блокировки event loop.
 """
 from io import BytesIO
-from typing import Optional
+import zipfile
+import xml.etree.ElementTree as ET
+from typing import Optional, List, Dict, Any
 
 from fastapi import HTTPException
 
 try:
     from openpyxl import load_workbook
     from openpyxl.reader.excel import ExcelReader
-    # В openpyxl (включая 3.1+) метод ExcelReader.read_chartsheet падает с AttributeError
-    # при разборе drawings: drawings = rels.find(...) где rels — список, а не объект с find.
-    # Патчим его безопасно, чтобы загрузка книг с Chartsheet не падала.
     _orig_read_chartsheet = getattr(ExcelReader, "read_chartsheet", None)
     if _orig_read_chartsheet is not None:
         def _safe_read_chartsheet(self, sheet, rel):
             try:
-                from openpyxl.packaging.relationship import get_rels_path, get_dependents
                 from openpyxl.xml.functions import fromstring
                 from openpyxl.chartsheet.chartsheet import Chartsheet
                 sheet_path = rel.target
@@ -55,10 +37,76 @@ except ImportError:
     _xlrd = None
 
 
+def read_sheet_names(content: bytes, filename: str) -> List[str]:
+    fname = (filename or "").lower()
+    if fname.endswith((".xlsx", ".xlsm")):
+        try:
+            with zipfile.ZipFile(BytesIO(content)) as z:
+                rels_map = {}
+                if "xl/_rels/workbook.xml.rels" in z.namelist():
+                    rels_tree = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+                    for rel in rels_tree.findall(".//{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"):
+                        rid = rel.get("Id")
+                        target = rel.get("Target")
+                        type_ = rel.get("Type")
+                        if rid and target:
+                            rels_map[rid] = (target, type_)
+
+                if "xl/workbook.xml" in z.namelist():
+                    wb_tree = ET.fromstring(z.read("xl/workbook.xml"))
+                    sheets_elem = wb_tree.find(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheets")
+                    names = []
+                    if sheets_elem is not None:
+                        for sheet in sheets_elem.findall("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet"):
+                            name = sheet.get("name")
+                            r_id = sheet.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")
+                            if r_id and r_id in rels_map:
+                                target, type_ = rels_map[r_id]
+                                if "chartSheet" in type_ or "chartsheet" in target.lower():
+                                    continue
+                            if name:
+                                names.append(name)
+                        if names:
+                            return names
+        except Exception:
+            pass
+
+        if load_workbook is not None:
+            try:
+                wb = load_workbook(BytesIO(content), read_only=True, data_only=True)
+                names = [s for s in wb.sheetnames if not getattr(wb[s], '_chartsheet', False)]
+                wb.close()
+                if names:
+                    return names
+                return wb.sheetnames
+            except Exception:
+                pass
+
+    elif fname.endswith(".xls"):
+        if _xlrd is not None:
+            try:
+                wb = _xlrd.open_workbook(file_contents=content, on_demand=True)
+                names = wb.sheet_names()
+                wb.release_resources()
+                return names
+            except Exception:
+                pass
+
+    elif fname.endswith(".csv"):
+        return ["CSV"]
+
+    if load_workbook is not None:
+        try:
+            wb = load_workbook(BytesIO(content), read_only=True, data_only=True)
+            names = wb.sheetnames
+            wb.close()
+            return names
+        except Exception:
+            pass
+    return ["Лист1"]
+
+
 def detect_header_row(rows: list, hints: tuple, max_scan: int = 20) -> int:
-    """Строка-заголовок = строка с максимальным числом узнаваемых имён колонок
-    (по ключевым словам `hints`, регистронезависимо, среди первых `max_scan`
-    строк листа)."""
     best_score, best_idx = 0, 0
     for ri, row in enumerate(rows[:max_scan]):
         norm = [str(h).strip().lower() if h is not None else "" for h in row]
@@ -76,15 +124,7 @@ def read_preview_sheets(
     sample_rows: int = 5,
     header_row: Optional[int] = None,
 ) -> dict:
-    """Читает файл целиком, возвращает
-    {"sheets": [{name, headers, sample, total_rows, header_row_offset}, ...]}
-    по КАЖДОМУ листу/таблице/странице (в зависимости от формата). Заголовки
-    определяются `detect_header_row()` с переданными `hints` (или берутся
-    строго из 1-based строки `header_row`, если она указана пользователем).
-    """
     fname = (filename or "").lower()
-    if not fname.endswith((".xlsx", ".xls", ".docx", ".doc", ".pdf")):
-        raise HTTPException(400, "Поддерживаются файлы .xlsx, .xls, .docx, .pdf")
 
     def _detect_hdr(rows):
         if header_row is not None and header_row >= 1:
@@ -93,7 +133,6 @@ def read_preview_sheets(
 
     sheets: list = []
     try:
-        # ── PDF ──
         if fname.endswith(".pdf"):
             try:
                 import pdfplumber
@@ -114,7 +153,6 @@ def read_preview_sheets(
             sample = [[str(c) if c else "" for c in r] for r in data[:sample_rows]]
             return {"sheets": [{"name": "PDF", "headers": headers, "sample": sample, "total_rows": len(data), "header_row_offset": hdr_idx}]}
 
-        # ── DOCX ──
         if fname.endswith((".docx", ".doc")):
             try:
                 from docx import Document as _DDoc
@@ -138,14 +176,13 @@ def read_preview_sheets(
             sample = [[str(c) if c else "" for c in r] for r in data[:sample_rows]]
             return {"sheets": [{"name": "Document", "headers": headers, "sample": sample, "total_rows": len(data), "header_row_offset": hdr_idx}]}
 
-        # ── XLS ──
         if fname.endswith(".xls"):
             if _xlrd is None:
                 raise HTTPException(500, "xlrd не установлен")
-            wb_xls = _xlrd.open_workbook(file_contents=content)
+            wb_xls = _xlrd.open_workbook(file_contents=content, on_demand=True)
             for sheet_name in wb_xls.sheet_names():
                 ws_xls = wb_xls.sheet_by_name(sheet_name)
-                all_rows = [list(ws_xls.row_values(i)) for i in range(ws_xls.nrows)]
+                all_rows = [list(ws_xls.row_values(i)) for i in range(min(ws_xls.nrows, 200))]
                 if not all_rows:
                     continue
                 hdr_idx = _detect_hdr(all_rows)
@@ -155,29 +192,34 @@ def read_preview_sheets(
                 headers = [str(c).strip() if c else f"Столбец {j+1}" for j, c in enumerate(hdr_rows[0])]
                 sample = [[str(c).strip() if c is not None else "" for c in row] for row in hdr_rows[1:min(sample_rows + 1, len(hdr_rows))]]
                 sheets.append({"name": sheet_name, "headers": headers, "sample": sample,
-                               "total_rows": ws_xls.nrows - hdr_idx - 1, "header_row_offset": hdr_idx})
+                               "total_rows": max(0, ws_xls.nrows - hdr_idx - 1), "header_row_offset": hdr_idx})
+            wb_xls.release_resources()
 
-        # ── XLSX ──
         else:
             if load_workbook is None:
                 raise HTTPException(500, "openpyxl не установлен")
             wb = load_workbook(BytesIO(content), read_only=True, data_only=True)
-            for sheet_name in wb.sheetnames:
-                ws = wb[sheet_name]
-                if not hasattr(ws, "iter_rows"):
-                    continue
-                all_rows = list(ws.iter_rows(values_only=True))
-                if not all_rows:
-                    continue
-                hdr_idx = _detect_hdr(all_rows)
-                hdr_rows = all_rows[hdr_idx:]
-                if not hdr_rows:
-                    continue
-                headers = [str(c).strip() if c else f"Столбец {j+1}" for j, c in enumerate(hdr_rows[0])]
-                sample = [[str(c).strip() if c is not None else "" for c in row] for row in hdr_rows[1:min(sample_rows + 1, len(hdr_rows))]]
-                sheets.append({"name": sheet_name, "headers": headers, "sample": sample,
-                               "total_rows": len(all_rows) - hdr_idx - 1, "header_row_offset": hdr_idx})
-            wb.close()
+            try:
+                for sheet_name in wb.sheetnames:
+                    ws = wb[sheet_name]
+                    if not hasattr(ws, "iter_rows"):
+                        continue
+                    all_rows = []
+                    for r in ws.iter_rows(values_only=True, max_row=200):
+                        all_rows.append(list(r))
+                    if not all_rows:
+                        continue
+                    hdr_idx = _detect_hdr(all_rows)
+                    hdr_rows = all_rows[hdr_idx:]
+                    if not hdr_rows:
+                        continue
+                    headers = [str(c).strip() if c else f"Столбец {j+1}" for j, c in enumerate(hdr_rows[0])]
+                    sample = [[str(c).strip() if c is not None else "" for c in row] for row in hdr_rows[1:min(sample_rows + 1, len(hdr_rows))]]
+                    total_approx = (ws.max_row - hdr_idx - 1) if ws.max_row else len(all_rows)
+                    sheets.append({"name": sheet_name, "headers": headers, "sample": sample,
+                                   "total_rows": max(0, total_approx), "header_row_offset": hdr_idx})
+            finally:
+                wb.close()
 
     except HTTPException:
         raise
@@ -193,64 +235,104 @@ def read_preview_sheets(
 def read_full_sheet_rows(
     content: bytes, filename: str, sheet_name: Optional[str], fill_merged: bool = False,
 ) -> list:
-    """Все строки ОДНОГО листа (.xlsx/.xls) по точному имени; если `sheet_name`
-    не задан или не найден среди листов файла — берётся первый лист (НЕ
-    `wb.active`, который может отличаться от первого листа по порядку —
-    см. test_products_import_sheet_select.py).
-
-    `fill_merged=True` (задача импорта факта, план lazy-swimming-hollerith.md,
-    п.2) — единственное законное «размножение» значения по строкам: ячейка,
-    объединённая в Excel на несколько строк/столбцов, физически хранит
-    значение только в своей верхней-левой ячейке (`ws.merged_cells.ranges`),
-    openpyxl во всех остальных ячейках диапазона отдаёт `None`. Без этого
-    параметра поведение не меняется для существующих вызывающих (products_
-    import.py, feo_import.py, historical_fact_import без явного запроса) —
-    Правило №6: это НЕ перенос значения из строки выше произвольной ячейки
-    (`carry`, который мы убираем из historical_fact_import/rows.py), а просто
-    честное прочтение одной и той же Excel-ячейки, которая физически
-    занимает несколько строк.
-    .xls (xlrd) не поддерживает этот параметр здесь — xlrd отдаёт объединения
-    через `ws.merged_cells` отдельным списком диапазонов, но старые .xls-файлы
-    исторического импорта факта на практике объединённых ячеек уровня не
-    используют; при необходимости это отдельная доработка (не блокирует эту
-    задачу)."""
+    """Потоковое чтение ОДНОГО листа (.xlsx/.xls) через read_only=True без OOM.
+    При fill_merged=True парсит XML mergedCells из zipfile без отключения read_only."""
     fname = (filename or "").lower()
     if fname.endswith(".xls"):
         if _xlrd is None:
             raise HTTPException(500, "xlrd не установлен")
-        wb = _xlrd.open_workbook(file_contents=content)
+        wb = _xlrd.open_workbook(file_contents=content, on_demand=True)
         ws_names = wb.sheet_names()
         target = sheet_name if sheet_name in ws_names else ws_names[0]
         ws = wb.sheet_by_name(target)
-        return [tuple(ws.row_values(i)) for i in range(ws.nrows)]
+        rows = [tuple(ws.row_values(i)) for i in range(ws.nrows)]
+        wb.release_resources()
+        return rows
 
     if load_workbook is None:
         raise HTTPException(500, "openpyxl не установлен")
-    # Как и раньше (read_only не указан => False) — `ws.merged_cells.ranges`
-    # нужен только в режиме НЕ read_only, поведение для остальных вызывающих
-    # (products_import.py, feo_import.py) не меняется: они и раньше грузили
-    # книгу без read_only.
-    wb = load_workbook(BytesIO(content), data_only=True)
-    ws_names = wb.sheetnames
-    target = sheet_name if sheet_name in ws_names else ws_names[0]
-    ws = wb[target]
-    rows = [list(r) for r in ws.iter_rows(values_only=True)]
-    if fill_merged:
-        for merged_range in ws.merged_cells.ranges:
-            top_value = ws.cell(row=merged_range.min_row, column=merged_range.min_col).value
-            if top_value is None:
-                continue
-            for r in range(merged_range.min_row, merged_range.max_row + 1):
-                row_idx = r - 1
-                if row_idx >= len(rows):
-                    continue
-                row = rows[row_idx]
-                for c in range(merged_range.min_col, merged_range.max_col + 1):
-                    col_idx = c - 1
-                    while len(row) <= col_idx:
-                        row.append(None)
-                    row[col_idx] = top_value
+
+    wb = load_workbook(BytesIO(content), read_only=True, data_only=True)
+    try:
+        ws_names = wb.sheetnames
+        target = sheet_name if sheet_name in ws_names else (ws_names[0] if ws_names else None)
+        if not target:
+            return []
+        ws = wb[target]
+
+        raw_rows = []
+        for row in ws.iter_rows(values_only=True):
+            r_list = list(row)
+            while r_list and (r_list[-1] is None or str(r_list[-1]).strip() == ""):
+                r_list.pop()
+            raw_rows.append(r_list)
+
+        while raw_rows and not any(r for r in raw_rows[-1]):
+            raw_rows.pop()
+
+        merged_ranges = []
+        if fill_merged:
+            try:
+                with zipfile.ZipFile(BytesIO(content)) as z:
+                    rels_map = {}
+                    if "xl/_rels/workbook.xml.rels" in z.namelist():
+                        rels_tree = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+                        for rel in rels_tree.findall(".//{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"):
+                            rid = rel.get("Id")
+                            target_path = rel.get("Target")
+                            if rid and target_path:
+                                rels_map[rid] = target_path
+
+                    sheet_path = None
+                    if "xl/workbook.xml" in z.namelist():
+                        wb_tree = ET.fromstring(z.read("xl/workbook.xml"))
+                        sheets_elem = wb_tree.find(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheets")
+                        if sheets_elem is not None:
+                            for s in sheets_elem.findall("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet"):
+                                if s.get("name") == target:
+                                    r_id = s.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")
+                                    if r_id and r_id in rels_map:
+                                        tp = rels_map[r_id].lstrip("/")
+                                        sheet_path = tp if tp.startswith("xl/") else f"xl/{tp}"
+                                        break
+                    if not sheet_path:
+                        sheet_idx = ws_names.index(target) if target in ws_names else 0
+                        sheet_path = f"xl/worksheets/sheet{sheet_idx+1}.xml"
+
+                    if sheet_path in z.namelist():
+                        sheet_tree = ET.fromstring(z.read(sheet_path))
+                        merge_elems = sheet_tree.find(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}mergeCells")
+                        if merge_elems is not None:
+                            for mc in merge_elems.findall("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}mergeCell"):
+                                ref = mc.get("ref")
+                                if ref:
+                                    parts = ref.split(":")
+                                    if len(parts) == 2:
+                                        from openpyxl.utils import coordinate_to_tuple
+                                        min_row, min_col = coordinate_to_tuple(parts[0])
+                                        max_row, max_col = coordinate_to_tuple(parts[1])
+                                        merged_ranges.append((min_row, min_col, max_row, max_col))
+            except Exception:
+                pass
+
+    finally:
         wb.close()
-        return rows
-    wb.close()
-    return rows
+
+    if fill_merged and merged_ranges:
+        for min_row, min_col, max_row, max_col in merged_ranges:
+            top_r_idx = min_row - 1
+            top_c_idx = min_col - 1
+            if top_r_idx < len(raw_rows) and top_c_idx < len(raw_rows[top_r_idx]):
+                top_val = raw_rows[top_r_idx][top_c_idx]
+                if top_val is not None:
+                    for r in range(min_row, max_row + 1):
+                        r_idx = r - 1
+                        while len(raw_rows) <= r_idx:
+                            raw_rows.append([])
+                        for c in range(min_col, max_col + 1):
+                            c_idx = c - 1
+                            while len(raw_rows[r_idx]) <= c_idx:
+                                raw_rows[r_idx].append(None)
+                            raw_rows[r_idx][c_idx] = top_val
+
+    return raw_rows

@@ -86,6 +86,7 @@
                  дерево ФЭО панелью SubsidyCategoryPanel.vue — см. её докстринг
                  и переключатель «Позиции» в FeoTreeToolbar.vue. -->
             <SubsidyCategoryPanel v-if="feoTreePrefs.feoItemsGroupBy.value === 'category_subsidy'" :subsidy-id="selectedId" />
+            <SubsidyPurchasesPanel v-else-if="feoTreePrefs.feoItemsGroupBy.value === 'by_purchases'" :subsidy-id="selectedId" />
             <FeoTreeTable v-else />
 
             <!-- Волна 3B: плашка корректировки — только когда субсидия сейчас
@@ -167,6 +168,7 @@ import SubsidyPaymentControlBanner from '@/components/subsidies/SubsidyPaymentCo
 import FeoTreeToolbar from '@/components/subsidies/FeoTreeToolbar.vue'
 import FeoTreeTable from '@/components/subsidies/FeoTreeTable.vue'
 import SubsidyCategoryPanel from '@/components/subsidies/SubsidyCategoryPanel.vue'
+import SubsidyPurchasesPanel from '@/components/subsidies/SubsidyPurchasesPanel.vue'
 import { useSubsidyList } from '@/composables/subsidies/useSubsidyList'
 import { useKpiDrilldown } from '@/composables/subsidies/useKpiDrilldown'
 import { pickSubsidyMoneyFields } from '@/composables/subsidies/subsidyMoneyFields'
@@ -602,12 +604,13 @@ async function loadAll() {
       status: 'approved', // fallback, перезаписывается ниже реальным значением
     }))
     try {
-      const statusRows = await apiFetch<Array<{ id: number; status?: string; created_by?: number | null; approved_by?: number | null; approved_at?: string | null }>>('/subsidies/')
+      const statusRows = await apiFetch<Array<{ id: number; status?: string; ceiling_block_mode?: string; created_by?: number | null; approved_by?: number | null; approved_at?: string | null }>>('/subsidies/')
       const byId = new Map(statusRows.map(r => [r.id, r]))
       for (const row of allSubsidies.value) {
         const found = byId.get(row.id)
         if (found) {
           row.status = found.status ?? 'approved'
+          row.ceiling_block_mode = found.ceiling_block_mode ?? 'culprits_only'
           row.created_by = found.created_by ?? null
           row.approved_by = found.approved_by ?? null
           row.approved_at = found.approved_at ?? null
@@ -671,7 +674,7 @@ async function silentRefreshSubsidies(guardToken?: number) {
     if (guardToken !== undefined && !kpiRecalc.isCurrent(guardToken)) return
     kpiPrefs.payrollVisible.value = charts.payroll_visible ?? false
     const rows: any[] = charts.subsidy_stats || []
-    let statusRows: Array<{ id: number; status?: string; created_by?: number | null; approved_by?: number | null; approved_at?: string | null }> = []
+    let statusRows: Array<{ id: number; status?: string; ceiling_block_mode?: string; created_by?: number | null; approved_by?: number | null; approved_at?: string | null }> = []
     try {
       statusRows = await apiFetch<typeof statusRows>('/subsidies/')
     } catch (e) {
@@ -723,7 +726,7 @@ async function silentRefreshSubsidies(guardToken?: number) {
       }
       const foundStatus = statusById.get(s.id)
       const statusFields = foundStatus
-        ? { status: foundStatus.status ?? 'approved', created_by: foundStatus.created_by ?? null, approved_by: foundStatus.approved_by ?? null, approved_at: foundStatus.approved_at ?? null }
+        ? { status: foundStatus.status ?? 'approved', ceiling_block_mode: foundStatus.ceiling_block_mode ?? 'culprits_only', created_by: foundStatus.created_by ?? null, approved_by: foundStatus.approved_by ?? null, approved_at: foundStatus.approved_at ?? null }
         : {}
       const existing = existingById.get(s.id)
       if (existing) {

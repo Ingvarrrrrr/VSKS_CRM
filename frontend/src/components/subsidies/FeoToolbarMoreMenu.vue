@@ -156,7 +156,9 @@ async function exportFeoPdf() {
   const targetEl =
     ctx.feoItemsGroupBy.value === 'category_subsidy'
       ? (document.querySelector<HTMLElement>('.subsidy-category-panel') ?? ctx.feoTableArea.value)
-      : (ctx.feoTableArea.value ?? document.querySelector<HTMLElement>('.feo-table-wrap'))
+      : ctx.feoItemsGroupBy.value === 'by_purchases'
+        ? (document.querySelector<HTMLElement>('.subsidy-purchases-panel') ?? ctx.feoTableArea.value)
+        : (ctx.feoTableArea.value ?? document.querySelector<HTMLElement>('.feo-table-wrap'))
   if (!targetEl) { emit('snack', 'Таблица ФЭО не готова', 'error'); return }
   try {
     const name = `ФЭО_${ctx.selectedSubsidy.value?.name ?? ''}`.trim()

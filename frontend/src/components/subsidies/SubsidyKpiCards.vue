@@ -51,6 +51,8 @@
     </span>
   </v-alert>
 
+  <NotStartedPlanBanner />
+
   <!-- KPI mini-cards for selected subsidy. Оборачиваем в KpiRecalcOverlay
        (владелец, 23.10.2026, доп.) — во время смены ФОТ/типа-разбивки
        (silentRefreshSubsidies в SubsidiesView.vue не трогает loading, чтобы
@@ -773,6 +775,7 @@ import { useKpiRecalc } from '@/composables/useKpiRecalc'
 import KpiRecalcOverlay from '@/components/KpiRecalcOverlay.vue'
 import KpiRecalcBadge from '@/components/KpiRecalcBadge.vue'
 import KpiPayrollViewToggle from '@/components/subsidies/KpiPayrollViewToggle.vue'
+import NotStartedPlanBanner from '@/components/subsidies/NotStartedPlanBanner.vue'
 import { payrollOnlyFromByKind, payrollOnlyFree } from '@/utils/kpiPayrollOnly'
 import {
   KIND_LABELS, KIND_SHORT_LABELS, KPI_STAGE_CUMULATIVE_STATUSES, KPI_STAGE_LABELS, hasStageDrill,

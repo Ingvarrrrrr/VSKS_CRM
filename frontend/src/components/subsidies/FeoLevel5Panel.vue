@@ -609,6 +609,12 @@
                         />
                       </v-list>
                     </v-menu>
+                    <v-btn
+                      v-if="canAppendToPurchase(planned)"
+                      icon="mdi-cart-arrow-down" size="x-small" variant="text" color="teal"
+                      title="Добавить в закупку"
+                      @click.stop="openAppendToPurchaseFor(planned)"
+                    />
                     <v-btn icon="mdi-pencil" size="x-small" variant="text" color="blue"
                       title="Редактировать плановую позицию"
                       @click="ctx.openEditPlannedItem(planned)"
@@ -620,6 +626,12 @@
                     />
                   </template>
                   <template v-else>
+                    <v-btn
+                      v-if="canAppendToPurchase(planned)"
+                      icon="mdi-cart-arrow-down" size="x-small" variant="text" color="teal"
+                      title="Добавить в закупку"
+                      @click.stop="openAppendToPurchaseFor(planned)"
+                    />
                     <v-btn icon="mdi-pencil" size="x-small" variant="text" color="blue"
                       title="Редактировать план категории — количество, цена за единицу, единица измерения"
                       @click="ctx.openEditCategoryPlan(node)"
@@ -1008,6 +1020,7 @@ import RevisionCellBadge from './RevisionCellBadge.vue'
 // диалог сам смонтирован ОДИН раз в FeoTreeTable.vue (см. её докстринг и
 // FeoPlannedItemPartEditDialog.vue), здесь — только открытие по клику на карандаш.
 import { useFeoPlannedItemPartEditDialog } from '@/composables/subsidies/useFeoPlannedItemPartEditDialog'
+import { useAppendToPurchaseDialog, hasUnpurchasedResidual } from '@/composables/subsidies/useAppendToPurchaseDialog'
 import { excessHitTooltip } from '@/composables/subsidies/useFeoTreeExcess'
 import { useFeoMarksContext } from '@/composables/subsidies/useFeoMarksContext'
 import type { ContextMenuItem } from '@/composables/useGalaContextMenu'
@@ -1089,6 +1102,25 @@ function focusItemTypeSelect(plannedId: number) {
 // «Создать закупку на основе плана» (задача 2) — только для видимости чекбокса
 // у ручных планов (isManual), см. докстринг в шаблоне выше.
 const planToRequest = usePlanToRequest()
+const appendToPurchase = useAppendToPurchaseDialog()
+
+function canAppendToPurchase(planned: FeoPlannedItem & { isManual?: boolean }): boolean {
+  if (planned.isManual) return false
+  return hasUnpurchasedResidual(planToRequest.residualRowFor(planned.id))
+}
+function openAppendToPurchaseFor(planned: FeoPlannedItem) {
+  const row = planToRequest.residualRowFor(planned.id)
+  const rq = row && Number(row.residual_quantity) > 0
+    ? Number(row.residual_quantity)
+    : (planned.quantity != null ? Number(planned.quantity) : null)
+  appendToPurchase.openWithItems([{
+    feo_planned_item_id: planned.id,
+    name: planned.name,
+    residual_quantity: rq,
+    unit: planned.unit ?? null,
+    unit_price: planned.unit_price != null ? Number(planned.unit_price) : null,
+  }])
+}
 
 // «Закуплено полностью» ВНЕ режима подбора (владелец, 30.09.2026, п.1) —
 // остаток плановой позиции/ручного плана категории по согласованным закупкам
@@ -1110,7 +1142,9 @@ function plannedGroupEntriesFor(node: FeoNode): FeoPlannedGroupEntry[] {
   // (useFeoTreePrefs.ts), поэтому страхуемся фолбэком на 'category_type'
   // вместо расширения buildPlannedGroupEntries() под значение, которое сюда
   // не долетает по построению экрана.
-  const mode = ctx.feoItemsGroupBy.value === 'category_subsidy' ? 'category_type' : ctx.feoItemsGroupBy.value
+  const mode = (ctx.feoItemsGroupBy.value === 'category_subsidy' || ctx.feoItemsGroupBy.value === 'by_purchases')
+    ? 'category_type'
+    : ctx.feoItemsGroupBy.value
   return buildPlannedGroupEntries(
     ctx.displayPlannedRowsFor(node).filter(p => matchesItemTypeFilter(p.item_type_effective, ctx.feoItemTypeFilter.value)),
     mode,

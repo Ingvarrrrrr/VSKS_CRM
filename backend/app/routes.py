@@ -129,6 +129,7 @@ from app.routers import feo_row_contracted_reads
 # card-drill" не пересекается ни с "/{subsidy_id}" (subsidies.router), ни с
 # catch-all "/{cat_id}" (feo_categories.router, другой префикс)).
 from app.routers import feo_card_drill
+from app.routers import subsidy_not_started
 from app.routers import feo_import
 # Разрезание feo_import.py (Правило №5, сессия 2026-09-08): файл разросся до
 # 1088 строк — feo_import_template (/import/template), feo_import_preview
@@ -165,6 +166,7 @@ from app.routers import purchase_lists
 from app.routers import purchase_payment_matching
 from app.routers import purchase_ops
 from app.routers import purchase_items_edit
+from app.routers import purchase_append_from_plan
 from app.routers import purchase_split_columns
 from app.routers import purchase_comments
 # purchase_import_template / purchase_import: разрезаны из purchase_export.py
@@ -409,6 +411,7 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(purchase_ops.router)
     app.include_router(purchases.router)
     app.include_router(purchase_items_edit.router)
+    app.include_router(purchase_append_from_plan.router)
     app.include_router(purchase_split_columns.router)
     app.include_router(purchase_comments.router)
     app.include_router(purchase_receipts_recompute.router)
@@ -464,6 +467,7 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(subsidy_finance.router)
     app.include_router(subsidies.router)
     app.include_router(feo_card_drill.router)
+    app.include_router(subsidy_not_started.router)
     app.include_router(subsidy_members_router.router)
     # Разрезание products.py (Правило №5, 2026-09-08) — см. комментарий у
     # импортов выше про порядок: products_summary ДО products.router (catch-all

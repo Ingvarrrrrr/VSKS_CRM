@@ -8,7 +8,7 @@
 // в этом же проекте) — SubsidiesView.vue вызывает useFeoTreePrefs() один раз и
 // прокидывает результат в остальные composables дерева ФЭО через их ctx-параметры.
 import { ref, watch } from 'vue'
-import type { FeoDisplayPrefs, PlannedBase } from './types'
+import type { FeoDisplayPrefs, FeoItemsGroupBy, PlannedBase } from './types'
 
 const FEO_DISPLAY_PREFS_KEY = 'subsidies_feo_display_prefs'
 
@@ -42,7 +42,7 @@ function buildFeoTreePrefs() {
   // единственный признак с приоритетом над дефолтом.
   const expandedPlannedItems = ref<Set<number>>(new Set(feoDisplayPrefs.expandedPlannedItems || []))
   const collapsedPlannedItems = ref<Set<number>>(new Set(feoDisplayPrefs.collapsedPlannedItems || []))
-  const feoItemsGroupBy = ref<'none' | 'category' | 'category_type' | 'category_subsidy'>(feoDisplayPrefs.feoItemsGroupBy || 'none')
+  const feoItemsGroupBy = ref<FeoItemsGroupBy>(feoDisplayPrefs.feoItemsGroupBy || 'none')
   // Фильтр «Все/Товары/Услуги» (задача владельца, 28.10.2026) — см. докстринг
   // FeoDisplayPrefs.feoItemTypeFilter (types.ts).
   const feoItemTypeFilter = ref<'all' | 'goods' | 'services'>(feoDisplayPrefs.feoItemTypeFilter || 'all')

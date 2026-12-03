@@ -17,6 +17,10 @@
       @click="feoLevel5.openBulkMoveDialogGlobal()">
       Перенести в категорию…
     </v-btn>
+    <v-btn size="small" variant="tonal" color="teal" prepend-icon="mdi-cart-arrow-down"
+      @click="openBulkAppendToPurchase">
+      В закупку…
+    </v-btn>
     <v-btn size="small" variant="text" color="grey-darken-1"
       @click="feoLevel5.clearAllPlannedSelection()">
       Снять выделение
@@ -72,9 +76,21 @@
 // Состояние/операции — целиком useFeoLevel5.ts (singleton, тот же экземпляр,
 // что и у FeoLevel5Panel.vue), здесь только вёрстка.
 import { useFeoLevel5Api } from '@/composables/subsidies/useFeoLevel5'
+import { usePlanToRequest } from '@/composables/subsidies/usePlanToRequest'
+import { useAppendToPurchaseDialog } from '@/composables/subsidies/useAppendToPurchaseDialog'
 import FeoTreeSelect from '@/components/items/FeoTreeSelect.vue'
 
 const feoLevel5 = useFeoLevel5Api()
+const planToRequest = usePlanToRequest()
+const appendToPurchase = useAppendToPurchaseDialog()
+
+function openBulkAppendToPurchase() {
+  appendToPurchase.openFromSelection(
+    feoLevel5.selectedPlannedItemIds.value,
+    planToRequest.residualRowFor,
+    feoLevel5.comparisonData.value,
+  )
+}
 </script>
 
 <style scoped>

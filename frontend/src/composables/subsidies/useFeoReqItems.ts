@@ -12,7 +12,7 @@ import { PURCHASE_STATUS_META, PURCHASE_STATUS_ORDER } from '@/constants/purchas
 import { makeCtxSingleton } from './ctxSingleton'
 import type {
   FeoActualItem, FeoNode, FeoPlannedItem, FeoPurchaseFolder, FeoReqItem, FeoReqRow, FeoStage,
-  FeoVirtualGroup, PlannedBase,
+  FeoVirtualGroup, FeoItemsGroupBy, PlannedBase,
 } from './types'
 
 interface FeoReqItemsCtx {
@@ -23,7 +23,7 @@ interface FeoReqItemsCtx {
   isNodeVisible: (node: FeoNode) => boolean
   plannedItemsByCat: Ref<Record<number, FeoReqItem[]>>
   plannedBase: Ref<PlannedBase>
-  feoItemsGroupBy: Ref<'none' | 'category' | 'category_type'>
+  feoItemsGroupBy: Ref<FeoItemsGroupBy>
   expandedIds: Ref<number[]>
   expandedReqItems: Ref<Set<number>>
   comparisonData: Ref<Record<number, { planned: FeoPlannedItem[]; actual: FeoActualItem[] }>>
@@ -219,9 +219,12 @@ function buildFeoReqItems(ctx: FeoReqItemsCtx) {
   // по имени на входе, как раньше.
   function reqItemRowsFor(node: FeoNode): FeoReqRow[] {
     const sortedGroups = [...virtualGroupsFor(node)].sort((a, b) => a.name.localeCompare(b.name, 'ru'))
+    const mode = (feoItemsGroupBy.value === 'category_subsidy' || feoItemsGroupBy.value === 'by_purchases')
+      ? 'category_type'
+      : feoItemsGroupBy.value
     const rows = buildCategoryGroupedRows<FeoVirtualGroup, FeoReqItem>(
       sortedGroups,
-      feoItemsGroupBy.value,
+      mode,
       g => g.category,
       g => g.product_type,
       g => g.name,

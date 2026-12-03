@@ -12,7 +12,7 @@
 import { inject, provide, type ComputedRef, type InjectionKey, type Ref } from 'vue'
 import type { Router } from 'vue-router'
 import type {
-  ExcessPlanItem, ExcessPlanItemPurchase, ExcessCulprit, FeoActualItem, FeoCategory, FeoNode,
+  ExcessPlanItem, ExcessPlanItemPurchase, ExcessCulprit, FeoActualItem, FeoCategory, FeoItemsGroupBy, FeoNode,
   FeoPlannedItem, FeoPurchaseFolder, FeoReqItem, FeoReqRow, FeoStage, FeoStageRow, FeoVirtualGroup,
   PlanExcessApprovalDto, PlanExcessStep, PlannedBase, PlanTreeEntry, SubsidyRow,
 } from './types'
@@ -90,7 +90,7 @@ export interface SubsidyDetailContext {
   feoTableArea: Ref<HTMLElement | null>
   // 'category_subsidy' (задача владельца, 28.10.2026) — см. докстринг
   // FeoDisplayPrefs.feoItemsGroupBy (types.ts) и SubsidyCategoryPanel.vue.
-  feoItemsGroupBy: Ref<'none' | 'category' | 'category_type' | 'category_subsidy'>
+  feoItemsGroupBy: Ref<FeoItemsGroupBy>
   // Фильтр «Все/Товары/Услуги» (задача владельца, 28.10.2026) — см. докстринг
   // FeoDisplayPrefs.feoItemTypeFilter (types.ts).
   feoItemTypeFilter: Ref<'all' | 'goods' | 'services'>

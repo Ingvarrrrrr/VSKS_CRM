@@ -1018,5 +1018,6 @@ export function usePlanToRequest() {
     // Раскраска по стадии закупки (владелец, 16.10.2026) — FeoLevel5Panel.vue/
     // FeoTreeRow.vue, см. @/utils/planStageBackground.ts.
     plannedItemStageSegments, categoryPlanStageSegments, categoryStageSegments,
+    residualRowFor,
   }
 }

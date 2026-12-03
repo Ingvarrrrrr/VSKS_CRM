@@ -82,6 +82,7 @@ export interface SubsidyRow {
   // Владелец (2026-08-30): предупреждение «сумма заказанного приближается к
   // потолку субсидии» — см. app/services/feo_plan.py calculate_ceiling_forecast*.
   ceiling_warn_percent?: number | null
+  ceiling_block_mode?: 'culprits_only' | 'all' | string
   ceiling_total?: number | null
   ceiling_committed_total?: number | null
   ceiling_committed_percent?: number | null
@@ -786,6 +787,8 @@ export interface SubsidyTypeTotals {
 export type SubsidyTypeExcess = Record<TypeExcessKind, { amount: number; pending: boolean; approved: boolean }>
 
 // ── Дерево ФЭО: настройки отображения (localStorage), персистятся useFeoTreePrefs.ts ──
+export type FeoItemsGroupBy = 'none' | 'category' | 'category_type' | 'category_subsidy' | 'by_purchases'
+
 export interface FeoDisplayPrefs {
   plannedBase?: PlannedBase
   // 'category_subsidy' (задача владельца, 28.10.2026) — «По категориям — вся
@@ -793,7 +796,7 @@ export interface FeoDisplayPrefs {
   // ВСЕ плановые позиции субсидии по категории каталога независимо от статьи ФЭО
   // (см. docstring SubsidyCategoryPanel.vue). Остальные три значения — прежний
   // режим (группировка внутри категории ФЭО, дерево остаётся на экране).
-  feoItemsGroupBy?: 'none' | 'category' | 'category_type' | 'category_subsidy'
+  feoItemsGroupBy?: FeoItemsGroupBy
   // Фильтр «Все / Товары / Услуги» (задача владельца, 28.10.2026) — работает и в
   // обычном дереве (FeoLevel5Panel.vue), и в SubsidyCategoryPanel.vue; единственный
   // источник классификации — kindOf() (@/utils/itemTypeKind.ts, ПРАВИЛО №6,

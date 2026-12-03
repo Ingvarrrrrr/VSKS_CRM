@@ -28,7 +28,7 @@
     <span class="chart-card-title">Направления ФЭО</span>
     <div class="d-flex align-center ml-4" style="gap:6px" title="Группировка позиций «из заявок» при раскрытии направления">
       <span class="text-caption text-medium-emphasis">Позиции:</span>
-      <v-btn-toggle v-model="ctx.feoItemsGroupBy.value" density="compact" mandatory variant="outlined" color="teal" style="height:26px" :disabled="ctx.plannedBase.value === 'purchases'">
+      <v-btn-toggle v-model="ctx.feoItemsGroupBy.value" density="compact" mandatory variant="outlined" color="teal" style="height:26px">
         <v-btn size="x-small" value="none">Нет</v-btn>
         <v-btn size="x-small" value="category">По категориям</v-btn>
         <v-btn size="x-small" value="category_type">Категории + виды</v-btn>
@@ -37,6 +37,7 @@
              ФЭО одним списком — заменяет дерево на SubsidyCategoryPanel.vue
              (см. её докстринг и SubsidiesView.vue). -->
         <v-btn size="x-small" value="category_subsidy" title="Вся субсидия одним списком по категориям товара, независимо от статьи ФЭО">Вся субсидия</v-btn>
+        <v-btn size="x-small" value="by_purchases" prepend-icon="mdi-cart-outline" title="Закупки субсидии сверху, внутри — категории, плюс группа «Вне закупок (остаток плана)»">По закупкам</v-btn>
       </v-btn-toggle>
     </div>
     <!-- Фильтр «Все / Товары / Услуги» (владелец, 28.10.2026) — работает и в

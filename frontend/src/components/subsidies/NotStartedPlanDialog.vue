@@ -75,15 +75,23 @@
                 <thead>
                   <tr>
                     <th style="width: 36px">
-                      <v-checkbox-btn
-                        v-if="filteredPlannedItems.length"
-                        density="compact"
-                        color="teal"
-                        :model-value="allFilteredSelected"
-                        :indeterminate="!allFilteredSelected && someFilteredSelected"
-                        title="Выбрать все показанные позиции"
-                        @update:model-value="toggleSelectAll"
-                      />
+                      <v-tooltip location="top" :disabled="selectableFilteredItems.length > 0">
+                        <template #activator="{ props: selectAllTip }">
+                          <span v-bind="selectAllTip" style="display:inline-flex">
+                            <v-checkbox-btn
+                              v-if="filteredPlannedItems.length"
+                              density="compact"
+                              color="teal"
+                              :model-value="allFilteredSelected"
+                              :indeterminate="!allFilteredSelected && someFilteredSelected"
+                              :disabled="selectableFilteredItems.length === 0"
+                              title="Выбрать все показанные позиции, доступные для закупки"
+                              @update:model-value="toggleSelectAll"
+                            />
+                          </span>
+                        </template>
+                        <span>{{ APPEND_BLOCKED_TOOLTIP }}</span>
+                      </v-tooltip>
                     </th>
                     <th>Позиция</th>
                     <th>Направление ФЭО</th>
@@ -94,12 +102,20 @@
                 <tbody>
                   <tr v-for="row in filteredPlannedItems" :key="row.feo_planned_item_id">
                     <td>
-                      <v-checkbox-btn
-                        density="compact"
-                        color="teal"
-                        :model-value="selectedIds.has(row.feo_planned_item_id)"
-                        @update:model-value="toggleRow(row.feo_planned_item_id)"
-                      />
+                      <v-tooltip location="top" :disabled="canAppendNotStartedItem(row)">
+                        <template #activator="{ props: cbTip }">
+                          <span v-bind="cbTip" style="display:inline-flex">
+                            <v-checkbox-btn
+                              density="compact"
+                              color="teal"
+                              :model-value="canAppendNotStartedItem(row) && selectedIds.has(row.feo_planned_item_id)"
+                              :disabled="!canAppendNotStartedItem(row)"
+                              @update:model-value="toggleRow(row.feo_planned_item_id)"
+                            />
+                          </span>
+                        </template>
+                        <span>{{ APPEND_BLOCKED_TOOLTIP }}</span>
+                      </v-tooltip>
                     </td>
                     <td>
                       <div class="font-weight-medium">{{ row.name }}</div>
@@ -112,8 +128,11 @@
                     </td>
                     <td class="text-right">
                       <div class="font-weight-medium">{{ formatCurrency(row.residual_amount) }}</div>
-                      <div v-if="row.residual_quantity != null" class="text-caption text-medium-emphasis">
-                        {{ row.residual_quantity }} {{ row.unit || '' }}
+                      <div v-if="row.residual_quantity != null && Number(row.residual_quantity) > 0" class="text-caption text-medium-emphasis">
+                        {{ row.residual_quantity }} {{ row.unit || 'шт' }}
+                      </div>
+                      <div v-else-if="Number(row.residual_amount) > 0" class="text-caption text-medium-emphasis">
+                        по сумме
                       </div>
                     </td>
                     <td class="text-right">
@@ -126,15 +145,24 @@
                           title="Перейти к позиции в дереве ФЭО"
                           @click="goToTree(row)"
                         />
-                        <v-btn
-                          size="x-small"
-                          variant="tonal"
-                          color="teal"
-                          prepend-icon="mdi-cart-arrow-down"
-                          @click="addOneToPurchase(row)"
-                        >
-                          Добавить в закупку…
-                        </v-btn>
+                        <v-tooltip location="top" :disabled="canAppendNotStartedItem(row)">
+                          <template #activator="{ props: btnTip }">
+                            <span v-bind="btnTip" style="display:inline-flex">
+                              <v-btn
+                                size="x-small"
+                                variant="tonal"
+                                color="teal"
+                                prepend-icon="mdi-cart-arrow-down"
+                                :disabled="!canAppendNotStartedItem(row)"
+                                :title="canAppendNotStartedItem(row) ? (selectedIds.size > 1 && selectedIds.has(row.feo_planned_item_id) ? `Добавить выбранные (${selectedIds.size} поз.) в закупку` : 'Добавить позицию в закупку') : undefined"
+                                @click="addOneToPurchase(row)"
+                              >
+                                Добавить в закупку…
+                              </v-btn>
+                            </span>
+                          </template>
+                          <span>{{ APPEND_BLOCKED_TOOLTIP }}</span>
+                        </v-tooltip>
                       </div>
                     </td>
                   </tr>
@@ -229,6 +257,8 @@ import {
   type NotStartedPlannedItem,
 } from '@/composables/subsidies/useNotStartedPlan'
 import {
+  APPEND_BLOCKED_TOOLTIP,
+  canAppendNotStartedItem,
   useAppendToPurchaseDialog,
   type AppendPlanItemInput,
 } from '@/composables/subsidies/useAppendToPurchaseDialog'
@@ -276,7 +306,7 @@ watch(() => props.modelValue, (open) => {
 })
 
 watch(plannedItems, (list) => {
-  const valid = new Set(list.map(x => x.feo_planned_item_id))
+  const valid = new Set(list.filter(canAppendNotStartedItem).map(x => x.feo_planned_item_id))
   const next = new Set<number>()
   for (const id of selectedIds.value) {
     if (valid.has(id)) next.add(id)
@@ -286,13 +316,17 @@ watch(plannedItems, (list) => {
 
 const selectedCount = computed(() => selectedIds.value.size)
 
+const selectableFilteredItems = computed(() =>
+  filteredPlannedItems.value.filter(canAppendNotStartedItem),
+)
+
 const allFilteredSelected = computed(() =>
-  filteredPlannedItems.value.length > 0
-  && filteredPlannedItems.value.every(r => selectedIds.value.has(r.feo_planned_item_id)),
+  selectableFilteredItems.value.length > 0
+  && selectableFilteredItems.value.every(r => selectedIds.value.has(r.feo_planned_item_id)),
 )
 
 const someFilteredSelected = computed(() =>
-  filteredPlannedItems.value.some(r => selectedIds.value.has(r.feo_planned_item_id)),
+  selectableFilteredItems.value.some(r => selectedIds.value.has(r.feo_planned_item_id)),
 )
 
 function toggleRow(id: number) {
@@ -305,7 +339,7 @@ function toggleRow(id: number) {
 function toggleSelectAll() {
   const next = new Set(selectedIds.value)
   const selectAll = !allFilteredSelected.value
-  for (const r of filteredPlannedItems.value) {
+  for (const r of selectableFilteredItems.value) {
     if (selectAll) next.add(r.feo_planned_item_id)
     else next.delete(r.feo_planned_item_id)
   }
@@ -316,19 +350,25 @@ function toAppendInput(row: NotStartedPlannedItem): AppendPlanItemInput {
   return {
     feo_planned_item_id: row.feo_planned_item_id,
     name: row.name,
-    residual_quantity: row.residual_quantity,
+    residual_quantity: Number(row.residual_quantity),
+    residual_amount: Number(row.residual_amount) > 0 ? Number(row.residual_amount) : null,
     unit: row.unit,
-    unit_price: row.unit_price,
+    unit_price: Number(row.unit_price),
   }
 }
 
 function addOneToPurchase(row: NotStartedPlannedItem) {
+  if (!canAppendNotStartedItem(row)) return
+  if (selectedIds.value.size > 1 && selectedIds.value.has(row.feo_planned_item_id)) {
+    addSelectedToPurchase()
+    return
+  }
   appendDlg.openWithItems([toAppendInput(row)])
 }
 
 function addSelectedToPurchase() {
   const list = plannedItems.value
-    .filter(r => selectedIds.value.has(r.feo_planned_item_id))
+    .filter(r => selectedIds.value.has(r.feo_planned_item_id) && canAppendNotStartedItem(r))
     .map(toAppendInput)
   appendDlg.openWithItems(list)
 }

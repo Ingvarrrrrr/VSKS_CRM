@@ -9,224 +9,25 @@ from httpx import ASGITransport, AsyncClient
 from app.auth.jwt import get_current_user
 from app.database import get_db
 from app.main import app
-from app.models.feo_category import FeoCategory
 from app.models.feo_planned_item import FeoPlannedItem
 from app.models.purchase import Purchase
 from app.models.purchase_approval import PurchaseApproval
 from app.models.purchase_comment import PurchaseComment
 from app.models.purchase_event import PurchaseEvent
 from app.models.purchase_item import PurchaseItem
-from app.models.subsidy import Subsidy
 from app.models.subsidy_approver import SubsidyApprover
-from app.models.task import Task
-from app.models.user import User
 from app.models.wish import Wish
 from app.models.wish_approval import WishApproval
 from app.models.wish_item import WishItem
 from app.services.plan_to_wish import PlanToWishItemInput
 from app.services.purchase_append_from_plan import append_items_from_plan_to_purchase
 from app.services.subsidy_not_started import get_subsidy_not_started
-
-
-class _FakeResult:
-    def __init__(self, rows):
-        self._rows = list(rows)
-
-    def scalars(self):
-        return self
-
-    def all(self):
-        return list(self._rows)
-
-    def first(self):
-        return self._rows[0] if self._rows else None
-
-    def one(self):
-        return self._rows[0]
-
-    def scalar(self):
-        if not self._rows:
-            return None
-        row = self._rows[0]
-        return row[0] if isinstance(row, tuple) else row
-
-    def scalar_one_or_none(self):
-        return self.scalar()
-
-
-class _FakeAsyncSession:
-    """In-memory AsyncSession для прогона реальных сервисов без внешней БД."""
-
-    def __init__(self):
-        self._store: dict[type, dict[int, object]] = {}
-        self._seq: dict[type, int] = {}
-
-    def add(self, obj):
-        cls = type(obj)
-        self._store.setdefault(cls, {})
-        if getattr(obj, "id", None) is None:
-            nxt = self._seq.get(cls, 0) + 1
-            self._seq[cls] = nxt
-            obj.id = nxt
-        self._store[cls][obj.id] = obj
-
-    def add_all(self, objs):
-        for o in objs:
-            self.add(o)
-
-    async def flush(self):
-        pass
-
-    async def commit(self):
-        pass
-
-    async def refresh(self, obj):
-        return obj
-
-    async def delete(self, obj):
-        cls = type(obj)
-        if cls in self._store and getattr(obj, "id", None) in self._store[cls]:
-            del self._store[cls][obj.id]
-
-    def all_of(self, cls) -> list:
-        return list(self._store.get(cls, {}).values())
-
-    async def get(self, model, ident):
-        return self._store.get(model, {}).get(ident) if ident is not None else None
-
-    async def execute(self, stmt):
-        descs = getattr(stmt, "column_descriptions", []) or []
-        entities = [d.get("entity") for d in descs if d.get("entity") is not None]
-        sql_text = str(stmt)
-        params = stmt.compile().params
-
-        if entities == [Purchase]:
-            rows = self.all_of(Purchase)
-            for k, v in params.items():
-                if "subsidy_id" in k:
-                    rows = [r for r in rows if r.subsidy_id == v]
-                elif "status" in k:
-                    rows = [r for r in rows if r.status == v]
-            if "stopped_at IS NULL" in sql_text:
-                rows = [r for r in rows if r.stopped_at is None]
-            return _FakeResult(rows)
-
-        if entities == [PurchaseItem]:
-            items = self.all_of(PurchaseItem)
-            pid_vals = [v for k, v in params.items() if "purchase_id" in k]
-            if pid_vals:
-                target = pid_vals[0]
-                items = [
-                    pi for pi in items
-                    if (pi.purchase_id in target if isinstance(target, (list, tuple, set)) else pi.purchase_id == target)
-                ]
-            return _FakeResult(items)
-
-        if entities == [WishItem]:
-            items = self.all_of(WishItem)
-            wid_vals = [v for k, v in params.items() if "wish_id" in k]
-            if wid_vals:
-                items = [wi for wi in items if wi.wish_id == wid_vals[0]]
-            return _FakeResult(items)
-
-        if entities == [PurchaseApproval]:
-            rows = self.all_of(PurchaseApproval)
-            pid_vals = [v for k, v in params.items() if "purchase_id" in k]
-            if pid_vals:
-                rows = [r for r in rows if r.purchase_id == pid_vals[0]]
-            return _FakeResult(sorted(rows, key=lambda r: r.order_num))
-
-        if entities == [WishApproval]:
-            rows = self.all_of(WishApproval)
-            wid_vals = [v for k, v in params.items() if "wish_id" in k]
-            if wid_vals:
-                rows = [r for r in rows if r.wish_id == wid_vals[0]]
-            return _FakeResult(sorted(rows, key=lambda r: r.order_num))
-
-        if entities == [SubsidyApprover]:
-            rows = [r for r in self.all_of(SubsidyApprover) if getattr(r, "is_default", True)]
-            sid_vals = [v for k, v in params.items() if "subsidy_id" in k]
-            if sid_vals:
-                rows = [r for r in rows if r.subsidy_id == sid_vals[0]]
-            return _FakeResult(sorted(rows, key=lambda r: r.order_num))
-
-        if entities == [FeoCategory]:
-            rows = self.all_of(FeoCategory)
-            sid_vals = [v for k, v in params.items() if "subsidy_id" in k]
-            if sid_vals:
-                rows = [r for r in rows if r.subsidy_id == sid_vals[0]]
-            return _FakeResult(rows)
-
-        if entities == [FeoPlannedItem]:
-            return _FakeResult([r for r in self.all_of(FeoPlannedItem) if getattr(r, "is_active", True)])
-
-        if entities == [User]:
-            return _FakeResult(self.all_of(User))
-
-        if "FROM purchase_items" in sql_text and "count(" in sql_text.lower():
-            pid = next((v for k, v in params.items() if "purchase_id" in k), None)
-            pis = [pi for pi in self.all_of(PurchaseItem) if pi.purchase_id == pid]
-            total = sum((Decimal(str(pi.total_price or 0)) for pi in pis), Decimal("0"))
-            return _FakeResult([(len(pis), total)])
-
-        if "FROM contract_items" in sql_text and "count(" in sql_text.lower():
-            return _FakeResult([(0, Decimal("0"))])
-
-        if "FROM feo_categories" in sql_text and "is_payroll" in sql_text:
-            return _FakeResult([
-                SimpleNamespace(id=c.id, parent_id=c.parent_id, is_payroll=bool(getattr(c, "is_payroll", False)))
-                for c in self.all_of(FeoCategory)
-            ])
-
-        if "purchase_items.feo_planned_item_id" in sql_text and "purchase_items.total_price" in sql_text:
-            pids, fpi_ids = set(), set()
-            for k, v in params.items():
-                if "purchase_id" in k:
-                    pids.update(v if isinstance(v, (list, tuple, set)) else [v])
-                if "feo_planned_item_id" in k:
-                    fpi_ids.update(v if isinstance(v, (list, tuple, set)) else [v])
-            return _FakeResult([
-                (pi.feo_planned_item_id, pi.total_price)
-                for pi in self.all_of(PurchaseItem)
-                if pi.purchase_id in pids and pi.feo_planned_item_id in fpi_ids
-            ])
-
-        return _FakeResult([])
-
-
-def _seed_base(db: _FakeAsyncSession):
-    user = User(id=1, username="admin", full_name="Админ Тестовый", role="superadmin", org_id=1)
-    approver = User(id=2, username="approver1", full_name="Согласующий Первый", role="manager", org_id=1)
-    subsidy = Subsidy(id=10, name="Субсидия Тест", year=2026, budget=1000000, status="approved", org_id=1)
-    cat_root = FeoCategory(id=100, subsidy_id=10, parent_id=None, level=1, name="Оборудование", is_payroll=False)
-    cat_leaf = FeoCategory(id=101, subsidy_id=10, parent_id=100, level=2, name="Электроинструмент", is_payroll=False)
-    fpi = FeoPlannedItem(
-        id=501, feo_category_id=101, name="Болгарка УШМ 125",
-        quantity=Decimal("5"), unit="шт", unit_price=Decimal("5500.00"), amount=Decimal("27500.00"),
-        is_active=True, payment_mode="one_time",
-    )
-    db.add_all([user, approver, subsidy, cat_root, cat_leaf, fpi])
-    return user, approver, subsidy, cat_leaf, fpi
-
-
-def _patch_build(monkeypatch, subsidy, cat_leaf, fpi, unit_price="5500.00"):
-    async def _fake_build(_db, _sid, items):
-        assert _sid == subsidy.id
-        qty = items[0].quantity
-        up = Decimal(unit_price)
-        return (
-            [{
-                "product_id": None, "item_name": fpi.name, "item_type": "товар",
-                "quantity": qty, "unit": "шт", "unit_price": up, "total_price": up * qty,
-                "feo_category_id": cat_leaf.id, "feo_planned_item_id": fpi.id, "from_plan": True,
-            }],
-            [], {cat_leaf.id}, subsidy,
-        )
-    monkeypatch.setattr("app.services.purchase_append_from_plan.build_items_from_plan", _fake_build)
-
-
-async def _async_val(val):
-    return val
+from tests._append_from_plan_fakes import (
+    _FakeAsyncSession,
+    _async_val,
+    _patch_build,
+    _seed_base,
+)
 
 
 @pytest.mark.asyncio
@@ -364,6 +165,147 @@ async def test_append_work_in_progress_creates_subsidy_approvals_and_planned_ski
 
 
 @pytest.mark.asyncio
+async def test_append_autofills_item_name_without_product_id_real_build():
+    """Без item_name и product_id автоподставляет FeoPlannedItem.name и проходит реальный build_items_from_plan."""
+    db = _FakeAsyncSession()
+    user, _a, subsidy, cat_leaf, fpi = _seed_base(db)
+    purchase = Purchase(id=310, subsidy_id=subsidy.id, feo_category_id=cat_leaf.id, status="plan_schedule")
+    db.add(purchase)
+
+    res = await append_items_from_plan_to_purchase(
+        db=db, current_user=user, purchase_id=purchase.id,
+        items=[PlanToWishItemInput(feo_planned_item_id=fpi.id, quantity=Decimal("2"))],
+        subsidy_id=subsidy.id,
+    )
+    assert res["added_count"] == 1
+    pis = db.all_of(PurchaseItem)
+    assert len(pis) == 1
+    assert pis[0].item_name == "Болгарка УШМ 125"
+    assert pis[0].quantity == Decimal("2")
+    assert pis[0].unit_price == Decimal("5500.00")
+    assert pis[0].total_price == Decimal("11000.00")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_qty,bad_up,bad_amt",
+    [
+        (None, None, Decimal("50000.00")),
+        (Decimal("0"), Decimal("1000.00"), Decimal("50000.00")),
+        (Decimal("5"), Decimal("0"), Decimal("0")),
+        (Decimal("5"), None, None),
+        (Decimal("5"), None, Decimal("0")),
+    ],
+)
+async def test_append_rejects_sum_based_or_incomplete_plan_items_with_400(bad_qty, bad_up, bad_amt):
+    """Запрет 400 для суммовых позиций без quantity или без цены за единицу в плане ФЭО."""
+    db = _FakeAsyncSession()
+    user, _a, subsidy, cat_leaf, _fpi = _seed_base(db)
+    bad_fpi = FeoPlannedItem(
+        id=15995, feo_category_id=cat_leaf.id,
+        name="ГСМ / Приобретение билетов",
+        quantity=bad_qty, unit="усл. ед.", unit_price=bad_up, amount=bad_amt,
+        item_type="услуга", is_active=True, payment_mode="one_time",
+    )
+    target = Purchase(id=312, subsidy_id=subsidy.id, feo_category_id=cat_leaf.id, status="plan_schedule")
+    db.add_all([bad_fpi, target])
+
+    with pytest.raises(HTTPException) as exc_info:
+        await append_items_from_plan_to_purchase(
+            db=db, current_user=user, purchase_id=target.id,
+            items=[PlanToWishItemInput(feo_planned_item_id=15995, quantity=Decimal("1"), unit_price=Decimal("12000.00"))],
+            subsidy_id=subsidy.id,
+        )
+    assert exc_info.value.status_code == 400
+    assert "количество и цена за единицу" in exc_info.value.detail
+
+
+@pytest.mark.asyncio
+async def test_append_partial_quantity_and_multiple_items_keeps_remainder_free():
+    """Частичный перенос (3 из 10 шт) + несколько позиций за раз; остаток 7 шт свободен для других закупок."""
+    db = _FakeAsyncSession()
+    user, _a, subsidy, cat_leaf, fpi = _seed_base(db)
+    fpi_ten = FeoPlannedItem(
+        id=15997, feo_category_id=cat_leaf.id,
+        name="Перфоратор SDS-Plus",
+        quantity=Decimal("10"), unit="шт", unit_price=None, amount=Decimal("80000.00"),
+        item_type="товар", is_active=True, payment_mode="one_time",
+    )
+    p1 = Purchase(id=313, subsidy_id=subsidy.id, feo_category_id=cat_leaf.id, status="work_in_progress")
+    p2 = Purchase(id=314, subsidy_id=subsidy.id, feo_category_id=cat_leaf.id, status="plan_schedule")
+    p3 = Purchase(id=315, subsidy_id=subsidy.id, feo_category_id=cat_leaf.id, status="plan_schedule")
+    db.add_all([fpi_ten, p1, p2, p3])
+
+    res1 = await append_items_from_plan_to_purchase(
+        db=db, current_user=user, purchase_id=p1.id,
+        items=[
+            PlanToWishItemInput(feo_planned_item_id=fpi.id, quantity=Decimal("2")),
+            PlanToWishItemInput(feo_planned_item_id=fpi_ten.id, quantity=Decimal("3")),
+        ],
+        subsidy_id=subsidy.id,
+    )
+    assert res1["added_count"] == 2
+    added_p1 = {pi.feo_planned_item_id: pi for pi in db.all_of(PurchaseItem) if pi.purchase_id == p1.id}
+    assert added_p1[fpi.id].item_name == "Болгарка УШМ 125"
+    assert added_p1[fpi.id].total_price == Decimal("11000.00")
+    assert added_p1[fpi_ten.id].item_name == "Перфоратор SDS-Plus"
+    assert added_p1[fpi_ten.id].quantity == Decimal("3")
+    assert added_p1[fpi_ten.id].unit_price == Decimal("8000.00")
+    assert added_p1[fpi_ten.id].total_price == Decimal("24000.00")
+    assert p1.planned_total_price == Decimal("35000.00")
+
+    res2 = await append_items_from_plan_to_purchase(
+        db=db, current_user=user, purchase_id=p2.id,
+        items=[PlanToWishItemInput(feo_planned_item_id=fpi_ten.id, quantity=Decimal("4"))],
+        subsidy_id=subsidy.id,
+    )
+    assert res2["added_count"] == 1
+    assert p2.planned_total_price == Decimal("32000.00")
+
+    with pytest.raises(HTTPException) as exc_over:
+        await append_items_from_plan_to_purchase(
+            db=db, current_user=user, purchase_id=p3.id,
+            items=[PlanToWishItemInput(feo_planned_item_id=fpi_ten.id, quantity=Decimal("4"))],
+            subsidy_id=subsidy.id,
+        )
+    assert exc_over.value.status_code == 409
+    assert "остаток 3" in exc_over.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("contract_type", ["framework_cumulative", "framework_with_amount"])
+async def test_append_rejects_framework_head_with_400_and_allows_child(contract_type):
+    """Головной рамочный договор отклоняется с 400; дочерний заказ по рамочному — разрешён."""
+    db = _FakeAsyncSession()
+    user, _a, subsidy, cat_leaf, fpi = _seed_base(db)
+    head = Purchase(
+        id=320, subsidy_id=subsidy.id, feo_category_id=cat_leaf.id,
+        status="work_in_progress", purchase_contract_type=contract_type, parent_purchase_id=None,
+    )
+    child = Purchase(
+        id=321, subsidy_id=subsidy.id, feo_category_id=cat_leaf.id,
+        status="work_in_progress", purchase_contract_type=contract_type, parent_purchase_id=320,
+    )
+    db.add_all([head, child])
+
+    with pytest.raises(HTTPException) as exc_info:
+        await append_items_from_plan_to_purchase(
+            db=db, current_user=user, purchase_id=head.id,
+            items=[PlanToWishItemInput(feo_planned_item_id=fpi.id, quantity=Decimal("1"))],
+            subsidy_id=subsidy.id,
+        )
+    assert exc_info.value.status_code == 400
+    assert "рамочный договор" in exc_info.value.detail.lower()
+
+    res_child = await append_items_from_plan_to_purchase(
+        db=db, current_user=user, purchase_id=child.id,
+        items=[PlanToWishItemInput(feo_planned_item_id=fpi.id, quantity=Decimal("1"))],
+        subsidy_id=subsidy.id,
+    )
+    assert res_child["added_count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_subsidy_not_started_returns_residuals_and_planned_without_double_count(monkeypatch):
     """GET /api/subsidies/{id}/not-started: остатки > 0.5 ₽ + закупки 'planned' без двойного счёта."""
     db = _FakeAsyncSession()
@@ -419,7 +361,7 @@ async def test_subsidy_not_started_returns_residuals_and_planned_without_double_
 
 @pytest.mark.asyncio
 async def test_http_endpoints_smoke_and_auth_check(monkeypatch):
-    """HTTP-проверка роутеров: без авторизации 401, с зависимостями — 200 по обоим путям."""
+    """HTTP-проверка роутеров: без авторизации 401; quantity<=0/None -> 422; с авторизацией и quantity>0 -> 200."""
     db = _FakeAsyncSession()
     user, _a, subsidy, cat_leaf, fpi = _seed_base(db)
     db.add(Purchase(id=800, subsidy_id=subsidy.id, feo_category_id=cat_leaf.id, status="work_in_progress"))
@@ -446,7 +388,11 @@ async def test_http_endpoints_smoke_and_auth_check(monkeypatch):
         app.dependency_overrides[get_db] = lambda: db
         app.dependency_overrides[get_current_user] = lambda: user
         try:
-            r_post = await ac.post("/api/purchases/800/append-from-plan", json={"subsidy_id": subsidy.id, "items": [{"feo_planned_item_id": fpi.id, "quantity": 2}]})
+            r_zero = await ac.post("/api/purchases/800/append-from-plan", json={"subsidy_id": subsidy.id, "items": [{"feo_planned_item_id": fpi.id, "quantity": 0}]})
+            assert r_zero.status_code == 422
+            r_none = await ac.post("/api/purchases/800/append-from-plan", json={"subsidy_id": subsidy.id, "items": [{"feo_planned_item_id": fpi.id, "quantity": None}]})
+            assert r_none.status_code == 422
+            r_post = await ac.post("/api/purchases/800/append-from-plan", json={"subsidy_id": subsidy.id, "items": [{"feo_planned_item_id": fpi.id, "quantity": 1}]})
             assert r_post.status_code == 200 and r_post.json()["reapproval_triggered"] is True
             r_get = await ac.get(f"/api/subsidies/{subsidy.id}/not-started")
             assert r_get.status_code == 200 and r_get.json()["total_amount"] == 27500.0

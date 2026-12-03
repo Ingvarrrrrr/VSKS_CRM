@@ -8,16 +8,24 @@
         color="orange-darken-2"
         @click.stop="emit('update:expanded', !expanded)"
       />
-      <v-checkbox-btn
-        v-if="filteredItems.length"
-        density="compact"
-        color="teal"
-        :model-value="allSelected"
-        :indeterminate="!allSelected && someSelected"
-        title="Выбрать все позиции вне закупок"
-        @click.stop
-        @update:model-value="toggleSelectAll"
-      />
+      <v-tooltip location="top" :disabled="selectableItems.length > 0">
+        <template #activator="{ props: selectAllTip }">
+          <span v-bind="selectAllTip" style="display:inline-flex" @click.stop>
+            <v-checkbox-btn
+              v-if="filteredItems.length"
+              density="compact"
+              color="teal"
+              :model-value="allSelected"
+              :indeterminate="!allSelected && someSelected"
+              :disabled="selectableItems.length === 0"
+              title="Выбрать все доступные для закупки позиции"
+              @click.stop
+              @update:model-value="toggleSelectAll"
+            />
+          </span>
+        </template>
+        <span>{{ APPEND_BLOCKED_TOOLTIP }}</span>
+      </v-tooltip>
       <v-icon icon="mdi-clock-alert-outline" size="18" color="orange-darken-2" />
       <span class="font-weight-bold text-body-2" style="color: #9a3412">
         Вне закупок (остаток плана)
@@ -56,12 +64,20 @@
             </tr>
             <tr v-for="it in grp.items" :key="`ns-${it.feo_planned_item_id}`" class="spp-item-row">
               <td style="width: 36px">
-                <v-checkbox-btn
-                  density="compact"
-                  color="teal"
-                  :model-value="selectedIds.has(it.feo_planned_item_id)"
-                  @update:model-value="toggleItemSelected(it.feo_planned_item_id)"
-                />
+                <v-tooltip location="top" :disabled="canAppendNotStartedItem(it)">
+                  <template #activator="{ props: cbTip }">
+                    <span v-bind="cbTip" style="display:inline-flex">
+                      <v-checkbox-btn
+                        density="compact"
+                        color="teal"
+                        :model-value="canAppendNotStartedItem(it) && selectedIds.has(it.feo_planned_item_id)"
+                        :disabled="!canAppendNotStartedItem(it)"
+                        @update:model-value="toggleItemSelected(it.feo_planned_item_id)"
+                      />
+                    </span>
+                  </template>
+                  <span>{{ APPEND_BLOCKED_TOOLTIP }}</span>
+                </v-tooltip>
               </td>
               <td>
                 <div class="font-weight-medium">{{ it.name }}</div>
@@ -70,22 +86,32 @@
                 </div>
               </td>
               <td class="text-right text-medium-emphasis" style="width: 110px">
-                <template v-if="it.residual_quantity != null">{{ it.residual_quantity }} {{ it.unit || '' }}</template>
+                <template v-if="it.residual_quantity != null && Number(it.residual_quantity) > 0">{{ it.residual_quantity }} {{ it.unit || 'шт' }}</template>
+                <template v-else-if="Number(it.residual_amount) > 0">по сумме</template>
                 <template v-else>—</template>
               </td>
               <td class="text-right font-weight-medium" style="width: 120px">
                 {{ formatCurrency(it.residual_amount) }}
               </td>
               <td class="text-right" style="width: 140px">
-                <v-btn
-                  size="x-small"
-                  variant="tonal"
-                  color="teal"
-                  prepend-icon="mdi-cart-arrow-down"
-                  @click="openAppendOne(it)"
-                >
-                  В закупку…
-                </v-btn>
+                <v-tooltip location="top" :disabled="canAppendNotStartedItem(it)">
+                  <template #activator="{ props: btnTip }">
+                    <span v-bind="btnTip" style="display:inline-flex">
+                      <v-btn
+                        size="x-small"
+                        variant="tonal"
+                        color="teal"
+                        prepend-icon="mdi-cart-arrow-down"
+                        :disabled="!canAppendNotStartedItem(it)"
+                        :title="canAppendNotStartedItem(it) ? (selectedIds.size > 1 && selectedIds.has(it.feo_planned_item_id) ? `Перенести выбранные (${selectedIds.size} поз.) в закупку` : 'Перенести позицию в закупку') : undefined"
+                        @click="openAppendOne(it)"
+                      >
+                        В закупку…
+                      </v-btn>
+                    </span>
+                  </template>
+                  <span>{{ APPEND_BLOCKED_TOOLTIP }}</span>
+                </v-tooltip>
               </td>
             </tr>
           </template>
@@ -99,7 +125,12 @@
 import { computed, ref, watch } from 'vue'
 import { formatCurrency } from '@/composables/subsidies/format'
 import type { NotStartedPlannedItem } from '@/composables/subsidies/useNotStartedPlan'
-import { useAppendToPurchaseDialog, type AppendPlanItemInput } from '@/composables/subsidies/useAppendToPurchaseDialog'
+import {
+  APPEND_BLOCKED_TOOLTIP,
+  canAppendNotStartedItem,
+  useAppendToPurchaseDialog,
+  type AppendPlanItemInput,
+} from '@/composables/subsidies/useAppendToPurchaseDialog'
 
 const props = defineProps<{
   items: NotStartedPlannedItem[]
@@ -113,7 +144,7 @@ const appendDlg = useAppendToPurchaseDialog()
 const selectedIds = ref<Set<number>>(new Set())
 
 watch(() => props.items, (list) => {
-  const valid = new Set(list.map(x => x.feo_planned_item_id))
+  const valid = new Set(list.filter(canAppendNotStartedItem).map(x => x.feo_planned_item_id))
   const next = new Set<number>()
   for (const id of selectedIds.value) if (valid.has(id)) next.add(id)
   selectedIds.value = next
@@ -135,12 +166,16 @@ const groups = computed(() => {
   return [...byCat.values()].sort((a, b) => a.category.localeCompare(b.category, 'ru'))
 })
 
+const selectableItems = computed(() =>
+  props.filteredItems.filter(canAppendNotStartedItem),
+)
+
 const allSelected = computed(() =>
-  props.filteredItems.length > 0
-  && props.filteredItems.every(it => selectedIds.value.has(it.feo_planned_item_id)),
+  selectableItems.value.length > 0
+  && selectableItems.value.every(it => selectedIds.value.has(it.feo_planned_item_id)),
 )
 const someSelected = computed(() =>
-  props.filteredItems.some(it => selectedIds.value.has(it.feo_planned_item_id)),
+  selectableItems.value.some(it => selectedIds.value.has(it.feo_planned_item_id)),
 )
 
 function toggleItemSelected(id: number) {
@@ -153,7 +188,7 @@ function toggleItemSelected(id: number) {
 function toggleSelectAll() {
   const next = new Set(selectedIds.value)
   const selectAll = !allSelected.value
-  for (const it of props.filteredItems) {
+  for (const it of selectableItems.value) {
     if (selectAll) next.add(it.feo_planned_item_id)
     else next.delete(it.feo_planned_item_id)
   }
@@ -164,19 +199,25 @@ function toAppendInput(it: NotStartedPlannedItem): AppendPlanItemInput {
   return {
     feo_planned_item_id: it.feo_planned_item_id,
     name: it.name,
-    residual_quantity: it.residual_quantity,
+    residual_quantity: Number(it.residual_quantity),
+    residual_amount: Number(it.residual_amount) > 0 ? Number(it.residual_amount) : null,
     unit: it.unit,
-    unit_price: it.unit_price,
+    unit_price: Number(it.unit_price),
   }
 }
 
 function openAppendOne(it: NotStartedPlannedItem) {
+  if (!canAppendNotStartedItem(it)) return
+  if (selectedIds.value.size > 1 && selectedIds.value.has(it.feo_planned_item_id)) {
+    openAppendSelected()
+    return
+  }
   appendDlg.openWithItems([toAppendInput(it)])
 }
 
 function openAppendSelected() {
   const list = props.items
-    .filter(it => selectedIds.value.has(it.feo_planned_item_id))
+    .filter(it => selectedIds.value.has(it.feo_planned_item_id) && canAppendNotStartedItem(it))
     .map(toAppendInput)
   appendDlg.openWithItems(list)
 }

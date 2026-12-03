@@ -42,6 +42,7 @@ from app.services.payroll_category_guard import (
     default_wish_item_type,
 )
 from app.services.plan_to_wish import PlanToWishItemInput, build_items_from_plan
+from app.services.purchase_append_prepare import prepare_append_items
 from app.services.purchase_money_writer import recalc_purchase_money
 from app.services.responsible_role import RESPONSIBLE_PLACEHOLDER, is_responsible_role
 from app.services.wish_access import _eff_date, _notify_pending_approvers
@@ -284,7 +285,7 @@ async def append_items_from_plan_to_purchase(
     subsidy_id: Optional[int] = None,
 ) -> dict:
     """POST /api/purchases/{purchase_id}/append-from-plan — основной сервис."""
-    from app.routers.purchases import _has_purchase_write_access
+    from app.routers.purchases import _has_purchase_write_access, is_framework_head
 
     purchase = await ensure_purchase_visible(current_user, purchase_id, db)
     if not await _has_purchase_write_access(current_user, db):
@@ -292,6 +293,12 @@ async def append_items_from_plan_to_purchase(
 
     if purchase.stopped_at is not None:
         raise HTTPException(400, "Закупка остановлена — добавить позиции из плана нельзя")
+
+    if is_framework_head(purchase):
+        raise HTTPException(
+            400,
+            "Нельзя добавить позиции из плана в головной рамочный договор — выберите конкретную закупку (заказ) по этому договору",
+        )
 
     if purchase.status in FORBIDDEN_PURCHASE_STATUSES:
         label = _EXTRA_STATUS_LABELS.get(purchase.status, purchase.status)
@@ -309,8 +316,9 @@ async def append_items_from_plan_to_purchase(
     if not purchase.subsidy_id:
         raise HTTPException(400, "Закупка не привязана к субсидии — добавить позиции из плана нельзя")
 
+    prepared_items = await prepare_append_items(db, items)
     item_dicts, _warnings, _categories_used, _subsidy = await build_items_from_plan(
-        db, purchase.subsidy_id, items,
+        db, purchase.subsidy_id, prepared_items,
     )
 
     wish: Optional[Wish] = None

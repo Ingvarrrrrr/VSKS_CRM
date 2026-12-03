@@ -10,6 +10,7 @@ export interface AppendPlanItemInput {
   feo_planned_item_id: number
   name: string
   residual_quantity: number | null
+  residual_amount?: number | null
   unit?: string | null
   unit_price?: number | null
 }
@@ -24,31 +25,105 @@ export interface AppendFromPlanResponse {
   message?: string | null
 }
 
+export const APPEND_BLOCKED_TOOLTIP =
+  'Нельзя добавить в закупку: в плане не указаны количество и цена за единицу'
+
+export function formatAppendSkippedMessage(skippedCount: number): string {
+  return `Пропущено ${skippedCount} поз. (для переноса в закупку в плане должны быть указаны количество и цена за единицу, а также остаток > 0)`
+}
+
 export function hasUnpurchasedResidual(row: FeoPlanPosition | null | undefined): boolean {
   if (!row) return false
-  if (Number(row.residual_quantity) > 0) return true
-  if (row.planned_quantity == null && Number(row.residual) > 0) return true
-  return false
+  return (
+    Number(row.planned_quantity) > 0
+    && Number(row.residual_quantity) > 0
+    && Number(row.unit_price) > 0
+  )
+}
+
+export function canAppendNotStartedItem(
+  item: { planned_quantity?: number | null; residual_quantity?: number | null; unit_price?: number | null } | null | undefined,
+): boolean {
+  if (!item) return false
+  if (item.planned_quantity != null && Number(item.planned_quantity) <= 0) return false
+  return Number(item.residual_quantity) > 0 && Number(item.unit_price) > 0
 }
 
 const open = ref(false)
 const items = ref<AppendPlanItemInput[]>([])
 const fromBulkSelection = ref(false)
+const skippedCount = ref(0)
 
-function openWithItems(list: AppendPlanItemInput[], opts?: { fromBulk?: boolean }) {
+function openWithItems(
+  list: AppendPlanItemInput[],
+  opts?: { fromBulk?: boolean; skippedCount?: number },
+) {
   if (!list.length) return
   items.value = list
   fromBulkSelection.value = !!opts?.fromBulk
+  skippedCount.value = opts?.skippedCount ?? 0
   open.value = true
 }
 
 function setOpen(v: boolean) {
   open.value = v
-  if (!v) fromBulkSelection.value = false
+  if (!v) {
+    fromBulkSelection.value = false
+    skippedCount.value = 0
+  }
 }
 
 function close() {
   setOpen(false)
+}
+
+export function buildAppendItemsFromSelection(
+  selectedIds: Iterable<number>,
+  residualRowFor: (id: number) => FeoPlanPosition | null,
+  comparisonData: Record<number, { planned: FeoPlannedItem[] }>,
+): { items: AppendPlanItemInput[]; skippedCount: number } {
+  const byCompId = new Map<number, FeoPlannedItem>()
+  for (const data of Object.values(comparisonData)) {
+    for (const p of data.planned) byCompId.set(p.id, p)
+  }
+  const result: AppendPlanItemInput[] = []
+  let skipped = 0
+  for (const id of selectedIds) {
+    if (!(id > 0)) {
+      skipped++
+      continue
+    }
+    const resRow = residualRowFor(id)
+    const compItem = byCompId.get(id)
+    if (resRow) {
+      if (!hasUnpurchasedResidual(resRow)) {
+        skipped++
+        continue
+      }
+    } else if (compItem) {
+      if (!(Number(compItem.quantity) > 0 && Number(compItem.unit_price) > 0)) {
+        skipped++
+        continue
+      }
+    } else {
+      skipped++
+      continue
+    }
+    const rq = resRow ? Number(resRow.residual_quantity) : Number(compItem!.quantity)
+    const unitPrice = resRow ? Number(resRow.unit_price) : Number(compItem!.unit_price)
+    const ra = resRow
+      ? (Number(resRow.residual) > 0 ? Number(resRow.residual) : null)
+      : (compItem?.amount != null && Number(compItem.amount) > 0 ? Number(compItem.amount) : null)
+    result.push({
+      feo_planned_item_id: id,
+      name: resRow?.name || compItem?.name || `Позиция #${id}`,
+      residual_quantity: rq,
+      residual_amount: ra,
+      unit: resRow?.unit || compItem?.unit || null,
+      unit_price: unitPrice,
+    })
+  }
+  return { items: result, skippedCount: skipped }
 }
 
 function openFromSelection(
@@ -57,33 +132,22 @@ function openFromSelection(
   comparisonData: Record<number, { planned: FeoPlannedItem[] }>,
 ) {
   const toast = useToast()
-  const byCompId = new Map<number, FeoPlannedItem>()
-  for (const data of Object.values(comparisonData)) {
-    for (const p of data.planned) byCompId.set(p.id, p)
-  }
-  const result: AppendPlanItemInput[] = []
-  for (const id of selectedIds) {
-    if (!(id > 0)) continue
-    const resRow = residualRowFor(id)
-    if (resRow && !hasUnpurchasedResidual(resRow)) continue
-    const compItem = byCompId.get(id)
-    if (!resRow && !compItem) continue
-    const rq = resRow
-      ? (Number(resRow.residual_quantity) > 0 ? Number(resRow.residual_quantity) : null)
-      : (compItem?.quantity != null ? Number(compItem.quantity) : null)
-    result.push({
-      feo_planned_item_id: id,
-      name: resRow?.name || compItem?.name || `Позиция #${id}`,
-      residual_quantity: rq,
-      unit: resRow?.unit || compItem?.unit || null,
-      unit_price: resRow?.unit_price ?? (compItem?.unit_price != null ? Number(compItem.unit_price) : null),
-    })
-  }
+  const { items: result, skippedCount: skipped } = buildAppendItemsFromSelection(
+    selectedIds,
+    residualRowFor,
+    comparisonData,
+  )
   if (!result.length) {
-    toast.addToast('У выбранных позиций нет незакупленного остатка', 'warning')
+    toast.addToast(
+      'Нет доступных для переноса позиций (для переноса в закупку в плане должны быть указаны количество и цена за единицу, а также остаток > 0)',
+      'warning',
+    )
     return
   }
-  openWithItems(result, { fromBulk: true })
+  if (skipped > 0) {
+    toast.addToast(formatAppendSkippedMessage(skipped), 'warning')
+  }
+  openWithItems(result, { fromBulk: true, skippedCount: skipped })
 }
 
 export function useAppendToPurchaseDialog() {
@@ -91,6 +155,7 @@ export function useAppendToPurchaseDialog() {
     open,
     items,
     fromBulkSelection,
+    skippedCount,
     openWithItems,
     openFromSelection,
     setOpen,

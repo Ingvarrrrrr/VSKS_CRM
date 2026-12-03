@@ -20,6 +20,7 @@
     :model-value="appendDlg.open.value"
     :subsidy-id="ctx.selectedId.value"
     :items="appendDlg.items.value"
+    :skipped-count="appendDlg.skippedCount.value"
     @update:model-value="appendDlg.setOpen($event)"
     @appended="onAppended"
   />

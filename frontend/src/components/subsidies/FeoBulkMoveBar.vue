@@ -17,10 +17,18 @@
       @click="feoLevel5.openBulkMoveDialogGlobal()">
       Перенести в категорию…
     </v-btn>
-    <v-btn size="small" variant="tonal" color="teal" prepend-icon="mdi-cart-arrow-down"
-      @click="openBulkAppendToPurchase">
-      В закупку…
-    </v-btn>
+    <v-tooltip location="top" :disabled="appendSelection.items.length > 0">
+      <template #activator="{ props: bulkAppendTip }">
+        <span v-bind="bulkAppendTip" style="display:inline-flex">
+          <v-btn size="small" variant="flat" color="teal" prepend-icon="mdi-cart-arrow-down"
+            :disabled="appendSelection.items.length === 0"
+            @click="openBulkAppendToPurchase">
+            В закупку ({{ feoLevel5.selectedPlannedItemIds.value.size }})
+          </v-btn>
+        </span>
+      </template>
+      <span>{{ APPEND_BLOCKED_TOOLTIP }}</span>
+    </v-tooltip>
     <v-btn size="small" variant="text" color="grey-darken-1"
       @click="feoLevel5.clearAllPlannedSelection()">
       Снять выделение
@@ -75,14 +83,27 @@
 // Прилипающая панель массового переноса — см. докстринг в <template> выше.
 // Состояние/операции — целиком useFeoLevel5.ts (singleton, тот же экземпляр,
 // что и у FeoLevel5Panel.vue), здесь только вёрстка.
+import { computed } from 'vue'
 import { useFeoLevel5Api } from '@/composables/subsidies/useFeoLevel5'
 import { usePlanToRequest } from '@/composables/subsidies/usePlanToRequest'
-import { useAppendToPurchaseDialog } from '@/composables/subsidies/useAppendToPurchaseDialog'
+import {
+  APPEND_BLOCKED_TOOLTIP,
+  buildAppendItemsFromSelection,
+  useAppendToPurchaseDialog,
+} from '@/composables/subsidies/useAppendToPurchaseDialog'
 import FeoTreeSelect from '@/components/items/FeoTreeSelect.vue'
 
 const feoLevel5 = useFeoLevel5Api()
 const planToRequest = usePlanToRequest()
 const appendToPurchase = useAppendToPurchaseDialog()
+
+const appendSelection = computed(() =>
+  buildAppendItemsFromSelection(
+    feoLevel5.selectedPlannedItemIds.value,
+    planToRequest.residualRowFor,
+    feoLevel5.comparisonData.value,
+  ),
+)
 
 function openBulkAppendToPurchase() {
   appendToPurchase.openFromSelection(

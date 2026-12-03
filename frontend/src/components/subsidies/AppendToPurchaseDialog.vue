@@ -16,8 +16,12 @@
       </v-card-title>
 
       <v-card-text class="px-4 pb-4" style="max-height: 75vh">
-        <v-alert type="warning" variant="tonal" density="compact" class="mb-3" icon="mdi-alert-outline">
-          После добавления позиций связанная заявка и/или закупка будут автоматически отправлены на пересогласование
+        <v-alert type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-information-outline">
+          Выберите закупку — выбранные позиции из плана добавятся в её состав, а сумма закупки пересчитается. Можно перенести часть количества — остаток останется в плане для других закупок. Если закупка уже в работе, она автоматически отправится на пересогласование.
+        </v-alert>
+
+        <v-alert v-if="skippedCount && skippedCount > 0" type="warning" variant="tonal" density="compact" class="mb-3">
+          {{ formatAppendSkippedMessage(skippedCount) }}
         </v-alert>
 
         <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-3">
@@ -27,6 +31,7 @@
           </template>
         </v-alert>
 
+        <div class="text-caption font-weight-medium mb-1">Целевая закупка</div>
         <v-autocomplete
           v-model="selectedPurchaseId"
           :items="purchaseOptions"
@@ -34,18 +39,18 @@
           :custom-filter="filterPurchase"
           item-title="displayTitle"
           item-value="id"
-          label="Целевая закупка (по названию, номеру или контрагенту)"
-          placeholder="Начните вводить номер РЕЕ, предмет или контрагента…"
+          placeholder="Поиск по номеру, названию или контрагенту…"
           variant="outlined"
           density="compact"
           clearable
+          hide-details
           no-data-text="Нет доступных закупок для добавления"
-          class="mb-3"
+          class="mb-3 append-purchase-select"
         >
           <template #selection="{ item }">
-            <div class="d-flex align-center flex-wrap" style="gap: 6px; min-width: 0">
-              <span class="text-body-2 font-weight-medium text-truncate">{{ item.raw.displayTitle }}</span>
-              <v-chip size="x-small" variant="flat" :color="purchaseStatusColor(item.raw.status)">
+            <div class="d-flex align-center justify-space-between append-selection-row">
+              <span class="text-body-2 font-weight-medium text-truncate" style="min-width: 0; flex: 1">{{ item.raw.displayTitle }}</span>
+              <v-chip size="x-small" variant="flat" :color="purchaseStatusColor(item.raw.status)" style="flex-shrink: 0">
                 {{ item.raw.status === 'planned' ? 'Запланирована' : (purchaseStatusLabel(item.raw.status) || item.raw.status) }}
               </v-chip>
             </div>
@@ -69,7 +74,7 @@
         </v-autocomplete>
 
         <div class="text-caption font-weight-medium text-medium-emphasis mb-2">
-          Выбранные плановые позиции:
+          Выбранные плановые позиции (можно указать часть количества — остаток останется в плане для других закупок):
         </div>
 
         <div class="append-items-wrap">
@@ -77,9 +82,9 @@
             <thead>
               <tr>
                 <th>Позиция</th>
-                <th class="text-right" style="width: 110px">Остаток плана</th>
-                <th class="text-right" style="width: 140px">Перенести кол-во</th>
-                <th class="text-right" style="width: 115px">Цена / Сумма</th>
+                <th class="text-right" style="width: 145px">Остаток плана</th>
+                <th class="text-right" style="width: 150px">Перенести кол-во</th>
+                <th class="text-right" style="width: 135px">Цена / Сумма</th>
               </tr>
             </thead>
             <tbody>
@@ -88,10 +93,10 @@
                   <div class="font-weight-medium">{{ row.name }}</div>
                 </td>
                 <td class="text-right text-medium-emphasis">
-                  <template v-if="row.residual_quantity != null">
-                    {{ row.residual_quantity }} {{ row.unit || '' }}
-                  </template>
-                  <template v-else>—</template>
+                  <div>{{ row.residual_quantity }} {{ row.unit || 'шт' }}</div>
+                  <div v-if="row.residual_amount != null && Number(row.residual_amount) > 0" class="text-caption">
+                    {{ formatCurrency(row.residual_amount) }}
+                  </div>
                 </td>
                 <td class="text-right">
                   <v-text-field
@@ -99,19 +104,23 @@
                     type="number"
                     step="any"
                     min="0.0001"
+                    :max="row.residual_quantity ?? undefined"
                     density="compact"
                     variant="outlined"
-                    hide-details
+                    hide-details="auto"
+                    :error="Boolean(qtyError(row))"
+                    :error-messages="qtyError(row)"
                     :suffix="row.unit || undefined"
                     class="append-qty-input"
                   />
                 </td>
                 <td class="text-right">
-                  <template v-if="row.unit_price != null">
-                    <div class="text-caption text-medium-emphasis">{{ formatCurrency(row.unit_price) }}</div>
-                    <div class="font-weight-medium">{{ formatCurrency((Number(row.quantity) || 0) * row.unit_price) }}</div>
-                  </template>
-                  <template v-else>—</template>
+                  <div class="text-caption text-medium-emphasis">
+                    {{ formatCurrency(Number(row.unit_price || 0)) }} / {{ row.unit || 'шт' }}
+                  </div>
+                  <div class="font-weight-medium">
+                    {{ formatCurrency((Number(row.quantity) || 0) * Number(row.unit_price || 0)) }}
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -150,7 +159,11 @@ import { formatCurrency } from '@/composables/subsidies/format'
 import { purchaseStatusColor, purchaseStatusLabel } from '@/constants/purchaseStatus'
 import { describeApiError } from '@/utils/apiErrorMessage'
 import { matchesAllWords, searchWords } from '@/utils/textSearch'
-import type { AppendFromPlanResponse, AppendPlanItemInput } from '@/composables/subsidies/useAppendToPurchaseDialog'
+import {
+  formatAppendSkippedMessage,
+  type AppendFromPlanResponse,
+  type AppendPlanItemInput,
+} from '@/composables/subsidies/useAppendToPurchaseDialog'
 
 const EXCLUDED_PURCHASE_STATUSES = new Set([
   'delivered', 'paid', 'completed', 'closed', 'cancelled', 'split',
@@ -173,6 +186,7 @@ const props = defineProps<{
   modelValue: boolean
   subsidyId: number | null | undefined
   items: AppendPlanItemInput[]
+  skippedCount?: number
 }>()
 
 const emit = defineEmits<{
@@ -192,10 +206,12 @@ const submitting = ref(false)
 const submitError = ref<string | null>(null)
 
 function syncRowsFromProps() {
-  editableRows.value = (props.items || []).map(it => ({
-    ...it,
-    quantity: it.residual_quantity != null && Number(it.residual_quantity) > 0 ? Number(it.residual_quantity) : 1,
-  }))
+  editableRows.value = (props.items || [])
+    .filter(it => Number(it.residual_quantity) > 0 && Number(it.unit_price) > 0)
+    .map(it => ({
+      ...it,
+      quantity: Number(it.residual_quantity),
+    }))
 }
 
 async function loadPurchases() {
@@ -256,11 +272,19 @@ function filterPurchase(_value: string, query: string, item: any): boolean {
   return matchesAllWords(item?.raw?.searchText || '', words)
 }
 
+function qtyError(row: EditableRow): string | undefined {
+  const q = Number(row.quantity)
+  if (!Number.isFinite(q) || q <= 0) return 'Укажите > 0'
+  const maxQ = Number(row.residual_quantity)
+  if (Number.isFinite(maxQ) && maxQ > 0 && q > maxQ) return `Макс. ${maxQ}`
+  return undefined
+}
+
 const canSubmit = computed(() =>
   !submitting.value
   && selectedPurchaseId.value != null
   && editableRows.value.length > 0
-  && editableRows.value.every(r => Number(r.quantity) > 0),
+  && editableRows.value.every(r => !qtyError(r) && Number(r.unit_price) > 0),
 )
 
 function close() {
@@ -278,6 +302,8 @@ async function submit() {
       items: editableRows.value.map(r => ({
         feo_planned_item_id: r.feo_planned_item_id,
         quantity: Number(r.quantity),
+        item_name: r.name?.trim() || `Позиция #${r.feo_planned_item_id}`,
+        ...(r.unit_price != null ? { unit_price: Number(r.unit_price) } : {}),
       })),
     }
     const res = await apiFetch<AppendFromPlanResponse>(
@@ -332,6 +358,16 @@ async function submit() {
 }
 .append-items-table tr:last-child td {
   border-bottom: none;
+}
+.append-purchase-select :deep(.v-autocomplete__selection) {
+  max-width: 100%;
+  min-width: 0;
+}
+.append-selection-row {
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
 }
 .append-qty-input :deep(input) {
   text-align: right;

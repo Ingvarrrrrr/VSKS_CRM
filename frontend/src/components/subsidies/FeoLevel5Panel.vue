@@ -25,6 +25,18 @@
               @click="feoLevel5.openBulkMoveDialog(node)">
               Перенести в категорию
             </v-btn>
+            <v-tooltip location="top" :disabled="appendableForNode(node).items.length > 0">
+              <template #activator="{ props: bulkAppendTip }">
+                <span v-bind="bulkAppendTip" style="display:inline-flex">
+                  <v-btn size="x-small" variant="flat" color="teal" prepend-icon="mdi-cart-arrow-down"
+                    :disabled="appendableForNode(node).items.length === 0"
+                    @click="openBulkAppendForNode(node)">
+                    В закупку ({{ feoLevel5.selectedIdsForNode(node).length }})
+                  </v-btn>
+                </span>
+              </template>
+              <span>{{ APPEND_BLOCKED_TOOLTIP }}</span>
+            </v-tooltip>
             <v-btn size="x-small" variant="text" color="grey-darken-1"
               @click="feoLevel5.clearSelectionForNode(node)">
               Снять выбор
@@ -612,9 +624,20 @@
                     <v-btn
                       v-if="canAppendToPurchase(planned)"
                       icon="mdi-cart-arrow-down" size="x-small" variant="text" color="teal"
-                      title="Добавить в закупку"
+                      :title="feoLevel5.selectedPlannedItemIds.value.size > 1 && feoLevel5.isPlannedItemSelected(planned.id) ? `Добавить выбранные (${feoLevel5.selectedPlannedItemIds.value.size} поз.) в закупку` : 'Добавить в закупку'"
                       @click.stop="openAppendToPurchaseFor(planned)"
                     />
+                    <v-tooltip v-else-if="isBlockedFromAppendByPlanFields(planned)" location="top">
+                      <template #activator="{ props: blockedAppendTip }">
+                        <span v-bind="blockedAppendTip" style="display:inline-flex">
+                          <v-btn
+                            icon="mdi-cart-arrow-down" size="x-small" variant="text" color="grey"
+                            disabled
+                          />
+                        </span>
+                      </template>
+                      <span>{{ APPEND_BLOCKED_TOOLTIP }}</span>
+                    </v-tooltip>
                     <v-btn icon="mdi-pencil" size="x-small" variant="text" color="blue"
                       title="Редактировать плановую позицию"
                       @click="ctx.openEditPlannedItem(planned)"
@@ -629,9 +652,20 @@
                     <v-btn
                       v-if="canAppendToPurchase(planned)"
                       icon="mdi-cart-arrow-down" size="x-small" variant="text" color="teal"
-                      title="Добавить в закупку"
+                      :title="feoLevel5.selectedPlannedItemIds.value.size > 1 && feoLevel5.isPlannedItemSelected(planned.id) ? `Добавить выбранные (${feoLevel5.selectedPlannedItemIds.value.size} поз.) в закупку` : 'Добавить в закупку'"
                       @click.stop="openAppendToPurchaseFor(planned)"
                     />
+                    <v-tooltip v-else-if="isBlockedFromAppendByPlanFields(planned)" location="top">
+                      <template #activator="{ props: blockedAppendTip }">
+                        <span v-bind="blockedAppendTip" style="display:inline-flex">
+                          <v-btn
+                            icon="mdi-cart-arrow-down" size="x-small" variant="text" color="grey"
+                            disabled
+                          />
+                        </span>
+                      </template>
+                      <span>{{ APPEND_BLOCKED_TOOLTIP }}</span>
+                    </v-tooltip>
                     <v-btn icon="mdi-pencil" size="x-small" variant="text" color="blue"
                       title="Редактировать план категории — количество, цена за единицу, единица измерения"
                       @click="ctx.openEditCategoryPlan(node)"
@@ -1020,7 +1054,12 @@ import RevisionCellBadge from './RevisionCellBadge.vue'
 // диалог сам смонтирован ОДИН раз в FeoTreeTable.vue (см. её докстринг и
 // FeoPlannedItemPartEditDialog.vue), здесь — только открытие по клику на карандаш.
 import { useFeoPlannedItemPartEditDialog } from '@/composables/subsidies/useFeoPlannedItemPartEditDialog'
-import { useAppendToPurchaseDialog, hasUnpurchasedResidual } from '@/composables/subsidies/useAppendToPurchaseDialog'
+import {
+  APPEND_BLOCKED_TOOLTIP,
+  buildAppendItemsFromSelection,
+  hasUnpurchasedResidual,
+  useAppendToPurchaseDialog,
+} from '@/composables/subsidies/useAppendToPurchaseDialog'
 import { excessHitTooltip } from '@/composables/subsidies/useFeoTreeExcess'
 import { useFeoMarksContext } from '@/composables/subsidies/useFeoMarksContext'
 import type { ContextMenuItem } from '@/composables/useGalaContextMenu'
@@ -1108,17 +1147,48 @@ function canAppendToPurchase(planned: FeoPlannedItem & { isManual?: boolean }): 
   if (planned.isManual) return false
   return hasUnpurchasedResidual(planToRequest.residualRowFor(planned.id))
 }
-function openAppendToPurchaseFor(planned: FeoPlannedItem) {
+function isBlockedFromAppendByPlanFields(planned: FeoPlannedItem & { isManual?: boolean }): boolean {
+  if (planned.isManual) return false
   const row = planToRequest.residualRowFor(planned.id)
-  const rq = row && Number(row.residual_quantity) > 0
-    ? Number(row.residual_quantity)
-    : (planned.quantity != null ? Number(planned.quantity) : null)
+  if (!row || hasUnpurchasedResidual(row)) return false
+  const missingQtyOrPrice = !(Number(row.planned_quantity) > 0 && Number(row.unit_price) > 0)
+  const hasUnspentResidual = Number(row.residual) > 0 || Number(row.residual_quantity) > 0
+  return missingQtyOrPrice && hasUnspentResidual
+}
+function appendableForNode(n: FeoNode) {
+  return buildAppendItemsFromSelection(
+    feoLevel5.selectedIdsForNode(n),
+    planToRequest.residualRowFor,
+    feoLevel5.comparisonData.value,
+  )
+}
+function openBulkAppendForNode(n: FeoNode) {
+  const ids = feoLevel5.selectedIdsForNode(n)
+  if (!ids.length) return
+  appendToPurchase.openFromSelection(
+    new Set(ids),
+    planToRequest.residualRowFor,
+    feoLevel5.comparisonData.value,
+  )
+}
+function openAppendToPurchaseFor(planned: FeoPlannedItem) {
+  if (feoLevel5.selectedPlannedItemIds.value.size > 1 && feoLevel5.isPlannedItemSelected(planned.id)) {
+    appendToPurchase.openFromSelection(
+      feoLevel5.selectedPlannedItemIds.value,
+      planToRequest.residualRowFor,
+      feoLevel5.comparisonData.value,
+    )
+    return
+  }
+  const row = planToRequest.residualRowFor(planned.id)
+  if (!hasUnpurchasedResidual(row)) return
   appendToPurchase.openWithItems([{
     feo_planned_item_id: planned.id,
     name: planned.name,
-    residual_quantity: rq,
-    unit: planned.unit ?? null,
-    unit_price: planned.unit_price != null ? Number(planned.unit_price) : null,
+    residual_quantity: Number(row!.residual_quantity),
+    residual_amount: Number(row!.residual) > 0 ? Number(row!.residual) : null,
+    unit: row!.unit || planned.unit || null,
+    unit_price: Number(row!.unit_price),
   }])
 }
 

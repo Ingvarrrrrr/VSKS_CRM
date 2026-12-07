@@ -5278,6 +5278,13 @@ const {
   purchaseId, formMode, isEdit, form, showSnack, guideArrowTo,
   () => save(), () => loadPurchase(), openManualReceiptDialog,
   () => console.log(`[advance] items refetched: ${items.value.length}, acceptance_docs: ${acceptanceDocs.value.length}`),
+  (deletedReceiptId: number) => {
+    for (const item of items.value) {
+      if (item.receipt_id === deletedReceiptId) {
+        item.receipt_id = null
+      }
+    }
+  },
 )
 
 // Владелец (п.8, 2026-09-17): нераспознанный чек — открыть тем же общим

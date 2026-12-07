@@ -63,6 +63,70 @@ from sqlalchemy.exc import DBAPIError
 
 logger = logging.getLogger(__name__)
 
+# Человекочитаемые названия технических имён FK-ограничений и колонок для
+# 422 FK_NOT_FOUND — вместо «поле «fk_purchase_items_receipt_id»» пользователь
+# видит понятную подсказку (purchase_items / purchases / базовые ссылки).
+_FK_LABELS: dict[str, str] = {
+    # purchase_items
+    "fk_purchase_items_receipt_id": "привязанный чек",
+    "purchase_items_receipt_id_fkey": "привязанный чек",
+    "receipt_id": "привязанный чек",
+    "purchase_items_purchase_id_fkey": "закупка",
+    "fk_purchase_items_purchase_id": "закупка",
+    "purchase_id": "закупка",
+    "purchase_items_product_id_fkey": "товар из каталога",
+    "fk_purchase_items_product_id": "товар из каталога",
+    "product_id": "товар из каталога",
+    "purchase_items_feo_planned_item_id_fkey": "плановая позиция ФЭО",
+    "fk_purchase_items_feo_planned_item_id": "плановая позиция ФЭО",
+    "feo_planned_item_id": "плановая позиция ФЭО",
+    "purchase_items_feo_category_id_fkey": "категория ФЭО",
+    "fk_purchase_items_feo_category_id": "категория ФЭО",
+    "feo_category_id": "категория ФЭО",
+    "purchase_items_contractor_id_fkey": "контрагент",
+    "fk_purchase_items_contractor_id": "контрагент",
+    "contractor_id": "контрагент",
+    "purchase_items_wish_item_id_fkey": "позиция заявки",
+    "fk_purchase_items_wish_item_id": "позиция заявки",
+    "wish_item_id": "позиция заявки",
+    # purchases
+    "purchases_subsidy_id_fkey": "субсидия",
+    "fk_purchases_subsidy_id": "субсидия",
+    "subsidy_id": "субсидия",
+    "purchases_feo_category_id_fkey": "категория ФЭО",
+    "fk_purchases_feo_category_id": "категория ФЭО",
+    "purchases_contractor_id_fkey": "контрагент",
+    "fk_purchases_contractor_id": "контрагент",
+    "purchases_contract_id_fkey": "договор",
+    "fk_purchases_contract_id": "договор",
+    "contract_id": "договор",
+    "purchases_event_id_fkey": "мероприятие",
+    "fk_purchases_event_id": "мероприятие",
+    "event_id": "мероприятие",
+    "purchases_wish_id_fkey": "заявка",
+    "fk_purchases_wish_id": "заявка",
+    "wish_id": "заявка",
+    "purchases_vehicle_id_fkey": "транспортное средство",
+    "fk_purchases_vehicle_id": "транспортное средство",
+    "vehicle_id": "транспортное средство",
+    "purchases_assigned_user_id_fkey": "ответственный исполнитель",
+    "assigned_user_id": "ответственный исполнитель",
+    "purchases_reimbursement_user_id_fkey": "сотрудник для возмещения",
+    "reimbursement_user_id": "сотрудник для возмещения",
+    "purchases_service_note_to_user_id_fkey": "адресат служебной записки",
+    "service_note_to_user_id": "адресат служебной записки",
+    "fk_purchases_tz_waived_by_user_id_users": "пользователь (снятие ТЗ)",
+    "tz_waived_by_user_id": "пользователь (снятие ТЗ)",
+    "fk_purchases_copied_from_purchase_id": "исходная закупка",
+    "copied_from_purchase_id": "исходная закупка",
+    "purchases_parent_purchase_id_fkey": "родительская закупка",
+    "parent_purchase_id": "родительская закупка",
+    "purchases_import_run_id_fkey": "запуск импорта",
+    "import_run_id": "запуск импорта",
+    "purchases_created_from_bank_payment_id_fkey": "банковский платёж",
+    "created_from_bank_payment_id": "банковский платёж",
+}
+
 
 def _classify(exc: Exception) -> tuple[int, str, str] | None:
     """Возвращает (status_code, code, message) для известных классов
@@ -89,11 +153,24 @@ def _classify(exc: Exception) -> tuple[int, str, str] | None:
     # Порядок важен: сообщение о int32-переполнении само содержит "out of
     # range", поэтому проверяем конкретные случаи ДО общего numeric-overflow.
     if "foreignkeyviolationerror" in low or "violates foreign key constraint" in low:
-        field = None
-        m = re.search(r'column "([^"]+)"', text) or re.search(r'constraint "([^"]+)"', text)
-        if m:
-            field = m.group(1)
-        message = "Указанный объект не найден" + (f" (поле «{field}»)" if field else "")
+        m_col = re.search(r'column "([^"]+)"', text)
+        m_con = re.search(r'constraint "([^"]+)"', text)
+        m_key = re.search(r'Key \(([^)]+)\)=', text)
+        label = None
+        for candidate in (
+            m_col.group(1) if m_col else None,
+            m_con.group(1) if m_con else None,
+            m_key.group(1).strip() if m_key else None,
+        ):
+            if candidate and candidate in _FK_LABELS:
+                label = _FK_LABELS[candidate]
+                break
+        if label:
+            message = f"Указанный объект не найден ({label}) — возможно, он был удалён, обновите страницу"
+        else:
+            m = m_col or m_con
+            field = m.group(1) if m else None
+            message = "Указанный объект не найден" + (f" (поле «{field}»)" if field else "")
         return 422, "FK_NOT_FOUND", message
 
     if "limit must not be negative" in low or "offset must not be negative" in low or \

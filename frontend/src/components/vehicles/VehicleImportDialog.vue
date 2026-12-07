@@ -229,22 +229,29 @@
             </v-list>
           </div>
 
-          <!-- Error copy -->
-          <div v-if="errorInfo.show" class="mt-4 pa-3 border rounded bg-red-lighten-5">
-            <div class="d-flex align-center mb-1">
-              <span class="text-caption font-weight-bold text-error">Ошибка</span>
-              <v-spacer />
-              <v-btn size="x-small" variant="text" prepend-icon="mdi-content-copy" @click="copyErrorInfo">Скопировать</v-btn>
-            </div>
-            <div class="text-body-2">{{ errorInfo.message }}</div>
-            <div v-if="errorInfo.code" class="text-caption text-medium-emphasis mt-1">Код: {{ errorInfo.code }}</div>
-            <div v-if="errorInfo.correlationId" class="text-caption text-medium-emphasis">ID: {{ errorInfo.correlationId }}</div>
-          </div>
         </template>
+
+        <!-- Error copy -->
+        <div v-if="errorInfo.show" class="mt-4 pa-3 border rounded bg-red-lighten-5">
+          <div class="d-flex align-center mb-1">
+            <span class="text-caption font-weight-bold text-error">Ошибка</span>
+            <v-spacer />
+            <v-btn size="x-small" variant="text" prepend-icon="mdi-content-copy" @click="copyErrorInfo">Скопировать</v-btn>
+          </div>
+          <div class="text-body-2">{{ errorInfo.message }}</div>
+          <div v-if="errorInfo.code" class="text-caption text-medium-emphasis mt-1">Код: {{ errorInfo.code }}</div>
+          <div v-if="errorInfo.correlationId" class="text-caption text-medium-emphasis">ID: {{ errorInfo.correlationId }}</div>
+        </div>
 
       </v-card-text>
 
       <v-card-actions class="pa-5 pt-0">
+        <v-btn
+          v-if="step === 2 && errorInfo.show && errorInfo.code === 'session_not_found'"
+          variant="text"
+          @click="reset">
+          Загрузить файл заново
+        </v-btn>
         <v-spacer />
         <v-btn variant="text" @click="close">
           {{ step === 3 ? 'Закрыть' : 'Отмена' }}
@@ -253,7 +260,7 @@
           v-if="step === 1"
           color="blue" variant="flat"
           :loading="loadingPreview"
-          :disabled="!selectedFile"
+          :disabled="!selectedFile || loadingPreview"
           @click="doPreview">
           Загрузить
         </v-btn>
@@ -261,6 +268,7 @@
           v-else-if="step === 2"
           color="primary" variant="flat"
           :loading="loadingCommit"
+          :disabled="loadingCommit || !preview.session_id"
           @click="doCommit">
           Подтвердить импорт
         </v-btn>
@@ -467,7 +475,8 @@ function skipAllOwners() {
 
 function showErr(err: any) {
   const payload = err?.payload ?? err?.detail ?? err
-  errorInfo.message = payload?.message ?? payload?.detail ?? String(err)
+  const msg = payload?.message ?? payload?.msg ?? payload?.detail ?? err?.message
+  errorInfo.message = typeof msg === 'string' && msg ? msg : 'Ошибка запроса'
   errorInfo.code = payload?.code ?? ''
   errorInfo.correlationId = payload?.correlation_id ?? ''
   errorInfo.show = true
@@ -529,7 +538,7 @@ async function downloadTemplate() {
 }
 
 async function doPreview() {
-  if (!selectedFile.value) return
+  if (!selectedFile.value || loadingPreview.value) return
   loadingPreview.value = true
   errorInfo.show = false
   try {
@@ -571,6 +580,7 @@ async function doPreview() {
 }
 
 async function doCommit() {
+  if (loadingCommit.value || !preview.session_id) return
   loadingCommit.value = true
   errorInfo.show = false
   try {
@@ -611,7 +621,6 @@ async function doCommit() {
     emit('imported')
   } catch (err: any) {
     showErr(err)
-    step.value = 3
   } finally {
     loadingCommit.value = false
   }

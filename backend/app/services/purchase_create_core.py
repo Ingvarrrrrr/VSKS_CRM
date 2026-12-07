@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.purchase import Purchase
 from app.models.purchase_item import PurchaseItem
+from app.models.purchase_receipt import PurchaseReceipt
 from app.models.contractor import Contractor
 from app.models.product import Product
 from app.models.user import User
@@ -44,6 +45,28 @@ from app.services.item_forms import item_form_for_purchase_item
 from app.services.item_amounts import apply_item_amounts
 from app.services.item_types import normalize_item_type
 from app.services.item_contractor import set_item_contractor
+
+
+async def sanitize_item_receipt_ids(db: AsyncSession, item_dumps: list[dict]) -> None:
+    """Сбрасывает несуществующие receipt_id в None одним batch-запросом (ПРАВИЛО №6).
+
+    Если чек уже удалён из БД, но форма/клиент отправил старый receipt_id в
+    строках позиций, PUT/POST пересоздают PurchaseItem и падали бы с 422
+    FK_NOT_FOUND (fk_purchase_items_receipt_id). Вместо падения отвязываем.
+    """
+    raw_ids = {d.get("receipt_id") for d in item_dumps if d.get("receipt_id") is not None}
+    if not raw_ids:
+        return
+    query_ids = {rid for rid in raw_ids if 0 < rid <= 2147483647}
+    valid_ids: set[int] = set()
+    if query_ids:
+        valid_ids = set(
+            (await db.execute(select(PurchaseReceipt.id).where(PurchaseReceipt.id.in_(query_ids)))).scalars().all()
+        )
+    for d in item_dumps:
+        rid = d.get("receipt_id")
+        if rid is not None and rid not in valid_ids:
+            d["receipt_id"] = None
 
 
 async def insert_purchase_with_items(
@@ -137,6 +160,7 @@ async def insert_purchase_with_items(
     # рядом с FK при обычном сохранении из UI. Карта контрагентов — один SELECT
     # на ВСЕ позиции запроса (без N+1), как в wish_distribution.py.
     _item_dumps = [item_d.model_dump() for item_d in items_data]
+    await sanitize_item_receipt_ids(db, _item_dumps)
     # Владелец (29.10.2026): единица измерения позиции — приведение к
     # каноничному названию ОКЕИ (units_okei.normalize_unit, ПРАВИЛО №6 —
     # тот же справочник, что у фронта и сборки лота Росэлторга). Неизвестное

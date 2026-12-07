@@ -1481,7 +1481,7 @@ async def update_purchase(
         if not _gate_cat_ids and p.feo_category_id:
             _gate_cat_ids.add(p.feo_category_id)
         for _cid in _gate_cat_ids:
-            _excess_warnings.extend(await assert_no_unapproved_excess(db, _cid))
+            _excess_warnings.extend(await assert_no_unapproved_excess(db, _cid, purchase_id=p.id))
         # Владелец (2026-09-02): тот же момент («Договор» — превентивная точка
         # контроля) обязан видеть и item-level превышение ТЗ над плановой позицией
         # (см. app.services.tz_excess_approval — assert_no_unapproved_excess из
@@ -1568,6 +1568,8 @@ async def update_purchase(
     # тот же обход set_item_contractor через PurchaseItem(**d) есть и на PUT.
     # Карта контрагентов — один SELECT на ВСЕ позиции запроса (без N+1).
     _item_dumps_put = [item_d.model_dump() for item_d in items_data]
+    from app.services.purchase_create_core import sanitize_item_receipt_ids as _sanitize_item_receipt_ids
+    await _sanitize_item_receipt_ids(db, _item_dumps_put)
     # Владелец (29.10.2026): единица измерения позиции — приведение к
     # каноничному названию ОКЕИ (units_okei.normalize_unit, ПРАВИЛО №6 — тот
     # же справочник, что у фронта и create_purchase_core.py). Неизвестное

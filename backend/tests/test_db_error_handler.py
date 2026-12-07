@@ -192,3 +192,113 @@ async def test_period_days_extreme_overflow_returns_422(client, superadmin_heade
     )
     assert resp.status_code == 422, resp.text
     assert resp.json()["code"] == "INVALID_PARAM_VALUE"
+
+
+def test_classify_fk_purchase_items_receipt_id_human_label():
+    """fk_purchase_items_receipt_id / receipt_id должен форматироваться
+    человекочитаемо («привязанный чек»), без технического имени ограничения."""
+    exc = _FakeDBAPIError(
+        'insert or update on table "purchase_items" violates foreign key constraint '
+        '"fk_purchase_items_receipt_id"\nDETAIL:  Key (receipt_id)=(4958) is not '
+        'present in table "purchase_receipts".'
+    )
+    status_code, code, message = _classify(exc)
+    assert status_code == 422
+    assert code == "FK_NOT_FOUND"
+    assert "привязанный чек" in message
+    assert "fk_purchase_items_receipt_id" not in message
+
+    # Неизвестное FK-ограничение сохраняет прежний fallback с именем поля
+    exc_unknown = _FakeDBAPIError(
+        'insert or update on table "custom_tbl" violates foreign key constraint '
+        '"fk_custom_unknown_col"\nDETAIL:  Key (unknown_col)=(1) is not present.'
+    )
+    st2, c2, msg2 = _classify(exc_unknown)
+    assert st2 == 422
+    assert c2 == "FK_NOT_FOUND"
+    assert "fk_custom_unknown_col" in msg2
+
+
+@pytest.mark.asyncio
+async def test_purchase_post_and_put_sanitize_nonexistent_receipt_id(
+    client, superadmin_headers, db_session, test_org,
+):
+    """POST/PUT /api/purchases с несуществующим (или уже удалённым) receipt_id
+    автоматически сбрасывают его в None вместо 422 FK_NOT_FOUND, сохраняя
+    валидный receipt_id у соседних позиций."""
+    from app.models.purchase_receipt import PurchaseReceipt
+    from app.models.subsidy import Subsidy
+
+    subsidy = Subsidy(name="Субсидия тест receipt sanitize", year=2026, org_id=test_org.id, budget=100000, status="approved")
+    db_session.add(subsidy)
+    await db_session.commit()
+    await db_session.refresh(subsidy)
+
+    # 1. POST с несуществующим receipt_id=99999999 -> сбрасывается в None, не падает
+    create_payload = {
+        "purchase_method": "advance",
+        "subsidy_id": subsidy.id,
+        "subject": "Авансовый с битым receipt_id",
+        "items": [
+            {
+                "item_name": "Канцтовары",
+                "item_type": "товар",
+                "quantity": 1,
+                "unit": "шт",
+                "unit_price": 100,
+                "total_price": 100,
+                "receipt_id": 99999999,
+            }
+        ],
+    }
+    resp_post = await client.post("/api/purchases/", json=create_payload, headers=superadmin_headers)
+    assert resp_post.status_code in (200, 201), resp_post.text
+    created = resp_post.json()
+    pid = created["id"]
+    assert created["items"][0]["receipt_id"] is None
+
+    # 2. Создаём два чека, один из них удаляем, и шлём PUT с обоими receipt_id
+    kept_receipt = PurchaseReceipt(purchase_id=pid, seller_name="ООО Ромашка", total_sum=100, source="manual")
+    deleted_receipt = PurchaseReceipt(purchase_id=pid, seller_name="ООО Лютик", total_sum=200, source="manual")
+    db_session.add_all([kept_receipt, deleted_receipt])
+    await db_session.commit()
+    await db_session.refresh(kept_receipt)
+    await db_session.refresh(deleted_receipt)
+    stale_id = deleted_receipt.id
+
+    del_resp = await client.delete(f"/api/purchases/{pid}/receipts/{stale_id}", headers=superadmin_headers)
+    assert del_resp.status_code == 200, del_resp.text
+
+    put_payload = {
+        "purchase_method": "advance",
+        "subsidy_id": subsidy.id,
+        "subject": "Авансовый после удаления чека",
+        "items": [
+            {
+                "item_name": "Позиция из удалённого чека",
+                "item_type": "товар",
+                "quantity": 1,
+                "unit": "шт",
+                "unit_price": 200,
+                "total_price": 200,
+                "receipt_id": stale_id,
+            },
+            {
+                "item_name": "Позиция из живого чека",
+                "item_type": "товар",
+                "quantity": 1,
+                "unit": "шт",
+                "unit_price": 100,
+                "total_price": 100,
+                "receipt_id": kept_receipt.id,
+            },
+        ],
+    }
+    resp_put = await client.put(f"/api/purchases/{pid}", json=put_payload, headers=superadmin_headers)
+    assert resp_put.status_code == 200, resp_put.text
+
+    get_resp = await client.get(f"/api/purchases/{pid}", headers=superadmin_headers)
+    assert get_resp.status_code == 200, get_resp.text
+    items_by_name = {it["item_name"]: it for it in get_resp.json()["items"]}
+    assert items_by_name["Позиция из удалённого чека"]["receipt_id"] is None
+    assert items_by_name["Позиция из живого чека"]["receipt_id"] == kept_receipt.id

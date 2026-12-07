@@ -23,10 +23,7 @@ preview-ответа вынесены в app/services/fleet_import_*.py — эт
 жил в app/services/vehicle_import_template.py до этого разрезания — не тронут.
 """
 import logging
-import os
-import tempfile
 import uuid
-from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, Optional
 from urllib.parse import quote as _url_quote
 
@@ -49,29 +46,38 @@ from app.services.fleet_import_matching import (
     _build_preview_payload,
 )
 from app.services.fleet_import_parser import _parse_xlsx_to_rows
+from app.services.fleet_import_sessions import (
+    cleanup_expired_sessions,
+    delete_session,
+    get_session,
+    save_session,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/vehicles-import", tags=["vehicles-import"])
 
-# ─────────────────────────── In-memory session store ────────────────────────
 
-_IMPORT_SESSIONS: Dict[str, dict] = {}
-_SESSION_TTL = timedelta(minutes=30)
-
-
-def _cleanup_old_sessions() -> None:
-    """Remove sessions older than TTL and delete their tmp files."""
-    cutoff = datetime.now(timezone.utc) - _SESSION_TTL
-    expired = [sid for sid, s in _IMPORT_SESSIONS.items() if s["created_at"] < cutoff]
-    for sid in expired:
-        tmp = _IMPORT_SESSIONS[sid].get("tmp_path")
-        if tmp and os.path.exists(tmp):
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-        del _IMPORT_SESSIONS[sid]
+def _load_owned_session(session_id: str, current_user: User) -> dict[str, Any]:
+    """Load persisted preview session and verify ownership / admin access."""
+    session = get_session(session_id)
+    if not session:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "message": "Сессия импорта не найдена или истекла (2 часа)",
+                "code": "session_not_found",
+            },
+        )
+    if session.get("user_id") != current_user.id and current_user.role not in ("superadmin", "admin"):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "message": "Сессия принадлежит другому пользователю",
+                "code": "session_forbidden",
+            },
+        )
+    return session
 
 
 @router.post("/preview")
@@ -81,40 +87,26 @@ async def preview_import(
     db: AsyncSession = Depends(get_db),
 ):
     """Parse uploaded xlsx, return preview + unmapped region list."""
-    _cleanup_old_sessions()
+    cleanup_expired_sessions()
 
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(
             status_code=422,
-            detail={"msg": "Ожидается файл .xlsx", "code": "bad_extension"},
+            detail={"message": "Ожидается файл .xlsx", "code": "bad_extension"},
         )
 
     raw_bytes = await file.read()
     if len(raw_bytes) == 0:
         raise HTTPException(
             status_code=422,
-            detail={"msg": "Файл пустой", "code": "empty_file"},
+            detail={"message": "Файл пустой", "code": "empty_file"},
         )
-
-    # Save to temp file (needed for commit step)
-    tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
-    try:
-        tmp_file.write(raw_bytes)
-        tmp_file.flush()
-        tmp_path = tmp_file.name
-    finally:
-        tmp_file.close()
 
     parsed_rows, warnings = _parse_xlsx_to_rows(raw_bytes)
     inn_index, name_index = await _build_org_indexes(db)
 
     session_id = str(uuid.uuid4())
-    _IMPORT_SESSIONS[session_id] = {
-        "tmp_path": tmp_path,
-        "created_at": datetime.now(timezone.utc),
-        "parsed_rows": parsed_rows,
-        "user_id": current_user.id,
-    }
+    save_session(session_id=session_id, user_id=current_user.id, parsed_rows=parsed_rows)
 
     payload = _build_preview_payload(parsed_rows, inn_index, name_index)
     payload["session_id"] = session_id
@@ -131,18 +123,7 @@ async def get_preview(
     db: AsyncSession = Depends(get_db),
 ):
     """Re-fetch preview data for an existing session."""
-    _cleanup_old_sessions()
-    session = _IMPORT_SESSIONS.get(session_id)
-    if not session:
-        raise HTTPException(
-            status_code=404,
-            detail={"msg": "Сессия не найдена или истекла (30 мин)", "code": "session_not_found"},
-        )
-    if session["user_id"] != current_user.id and current_user.role not in ("superadmin", "admin"):
-        raise HTTPException(
-            status_code=403,
-            detail={"msg": "Сессия принадлежит другому пользователю", "code": "session_forbidden"},
-        )
+    session = _load_owned_session(session_id, current_user)
 
     inn_index, name_index = await _build_org_indexes(db)
     parsed_rows = session["parsed_rows"]
@@ -169,24 +150,12 @@ async def commit_import(
     db: AsyncSession = Depends(get_db),
 ):
     """Apply region_mapping and insert/update vehicles from session."""
-    _cleanup_old_sessions()
-
-    session = _IMPORT_SESSIONS.get(body.session_id)
-    if not session:
-        raise HTTPException(
-            status_code=404,
-            detail={"msg": "Сессия не найдена или истекла (30 мин)", "code": "session_not_found"},
-        )
-    if session["user_id"] != current_user.id and current_user.role not in ("superadmin", "admin"):
-        raise HTTPException(
-            status_code=403,
-            detail={"msg": "Сессия принадлежит другому пользователю", "code": "session_forbidden"},
-        )
+    session = _load_owned_session(body.session_id, current_user)
 
     if body.conflict_strategy not in ("skip", "update"):
         raise HTTPException(
             status_code=422,
-            detail={"msg": "conflict_strategy должна быть 'skip' или 'update'", "code": "bad_strategy"},
+            detail={"message": "conflict_strategy должна быть 'skip' или 'update'", "code": "bad_strategy"},
         )
 
     inn_index, name_index = await _build_org_indexes(db)
@@ -375,14 +344,7 @@ async def commit_import(
 
     await db.commit()
 
-    # Cleanup
-    tmp_path = session.get("tmp_path")
-    if tmp_path and os.path.exists(tmp_path):
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-    _IMPORT_SESSIONS.pop(body.session_id, None)
+    delete_session(body.session_id)
 
     return {
         "inserted": inserted,

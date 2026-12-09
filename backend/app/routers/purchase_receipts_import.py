@@ -18,7 +18,11 @@ from app.models.purchase import Purchase
 from app.models.purchase_receipt import PurchaseReceipt
 from app.models.user import User
 from app.schemas.schemas import ReceiptOut
-from app.services.receipt_identity import find_duplicate_receipt
+from app.services.receipt_identity import (
+    active_purchase_duplicate_filter,
+    find_duplicate_receipt,
+    find_soft_duplicate_receipt,
+)
 from app.services.receipts_creation import _create_receipt_with_items, _raise_receipt_duplicate_detail
 from app.services.receipts_parsing import (
     _parse_fns_json_receipt,
@@ -178,21 +182,26 @@ async def _fetch_and_create_receipt_from_qr(
     async def _find_existing_by_qr():
         """Найти существующий чек по любым доступным полям из QR.
         Чем больше совпало — тем выше уверенность."""
+        dup_filter = active_purchase_duplicate_filter(current_purchase_id=purchase_id)
         # 1) Точная фискальная тройка — receipt_identity.find_duplicate_receipt,
         # единственный поиск дублей (ПРАВИЛО №6): ищет и по колонкам, и по
         # raw_json['qr'] у копий субсидии, где колонки обнулены (см. docstring
         # app/services/receipt_identity.py).
         if fn and fd and fp:
-            row = await find_duplicate_receipt(db, fn, fd, fp)
+            row = await find_duplicate_receipt(db, fn, fd, fp, current_purchase_id=purchase_id)
             if row:
                 return row
         # 2) Пара fn+fd (старые записи могли сохраниться без fp)
         if fn and fd:
             row = (await db.execute(
-                select(PurchaseReceipt).where(
+                select(PurchaseReceipt)
+                .join(Purchase, Purchase.id == PurchaseReceipt.purchase_id)
+                .where(
                     PurchaseReceipt.fiscal_drive_number == fn,
                     PurchaseReceipt.fiscal_document_number == fd,
+                    dup_filter,
                 )
+                .limit(1)
             )).scalar_one_or_none()
             if row:
                 return row
@@ -201,11 +210,15 @@ async def _fetch_and_create_receipt_from_qr(
         total = qr_data.get('total_sum')
         if fn and dt and total is not None:
             row = (await db.execute(
-                select(PurchaseReceipt).where(
+                select(PurchaseReceipt)
+                .join(Purchase, Purchase.id == PurchaseReceipt.purchase_id)
+                .where(
                     PurchaseReceipt.fiscal_drive_number == fn,
                     PurchaseReceipt.receipt_datetime == dt,
                     PurchaseReceipt.total_sum == total,
+                    dup_filter,
                 )
+                .limit(1)
             )).scalar_one_or_none()
             if row:
                 return row
@@ -213,32 +226,30 @@ async def _fetch_and_create_receipt_from_qr(
 
     async def _find_existing_loose():
         """Loose поиск: только fn+fd (без fp), затем dt+inn+sum."""
+        dup_filter = active_purchase_duplicate_filter(current_purchase_id=purchase_id)
         parsed = _parse_qr_string(qr) or {}
         fn2 = parsed.get('fiscal_drive_number')
         fd2 = parsed.get('fiscal_document_number')
         if fn2 and fd2:
             row = (await db.execute(
-                select(PurchaseReceipt).where(
+                select(PurchaseReceipt)
+                .join(Purchase, Purchase.id == PurchaseReceipt.purchase_id)
+                .where(
                     PurchaseReceipt.fiscal_drive_number == fn2,
                     PurchaseReceipt.fiscal_document_number == fd2,
-                ).limit(1)
+                    dup_filter,
+                )
+                .limit(1)
             )).scalar_one_or_none()
             if row:
                 return row
         # Fallback: dt+inn+sum
-        dt2 = parsed.get('receipt_datetime')
-        inn2 = parsed.get('seller_inn')
-        total2 = parsed.get('total_sum')
-        if dt2 and inn2 and total2 is not None:
-            row = (await db.execute(
-                select(PurchaseReceipt).where(
-                    PurchaseReceipt.seller_inn == inn2,
-                    PurchaseReceipt.receipt_datetime == dt2,
-                    PurchaseReceipt.total_sum == total2,
-                ).limit(1)
-            )).scalar_one_or_none()
-            if row:
-                return row
+        row = await find_soft_duplicate_receipt(
+            db, parsed.get('seller_inn'), parsed.get('receipt_datetime'), parsed.get('total_sum'),
+            current_purchase_id=purchase_id,
+        )
+        if row:
+            return row
         return None
 
     async def _raise_receipt_duplicate(existing_row):

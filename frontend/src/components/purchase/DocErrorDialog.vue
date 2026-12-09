@@ -81,6 +81,18 @@
             </template>
           </v-list-item>
         </v-list>
+        <v-list v-if="info.missing_targets?.length" density="compact" class="mb-3 bg-transparent">
+          <v-list-item v-for="(mt, idx) in info.missing_targets" :key="`${mt.target}-${idx}`"
+            class="px-2" style="border:1px solid rgba(0,0,0,0.08);border-radius:6px" :class="{ 'mb-1': true }">
+            <v-list-item-title class="text-body-2">{{ mt.label }}</v-list-item-title>
+            <template #append>
+              <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-arrow-down-bold"
+                @click="open = false; $emit('reveal-field', mt.target)">
+                Показать
+              </v-btn>
+            </template>
+          </v-list-item>
+        </v-list>
         <v-expansion-panels v-if="!isActionRequired && (info.error_raw || info.error_class)" variant="accordion" :model-value="[]" class="mt-2">
           <v-expansion-panel>
             <v-expansion-panel-title class="text-caption">

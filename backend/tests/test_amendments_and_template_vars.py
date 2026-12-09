@@ -266,11 +266,19 @@ def test_generate_contract_amendment_docx_full_cycle():
     assert len(docx_bytes) > 1000
     assert docx_bytes.startswith(b"PK")
 
-    # Проверяем, что внутри docx присутствует сгенерированный текст
-    with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as z:
-        xml_content = z.read("word/document.xml").decode("utf-8")
-        assert "ДОПОЛНИТЕЛЬНОЕ СОГЛАШЕНИЕ № 2" in xml_content
-        assert "№ 128/2026" in xml_content
-        assert "320 000,00" in xml_content
-        assert "Оборудование серверное" in xml_content
-        assert "Лицензии ПО" in xml_content
+    # Проверяем, что внутри docx присутствует сгенерированный текст (с учётом
+    # разбиения на отдельные жёлтые <w:r> для автозаполненных переменных)
+    import docx as _docx
+
+    rendered_doc = _docx.Document(io.BytesIO(docx_bytes))
+    parts = [p.text for p in rendered_doc.paragraphs]
+    for tbl in rendered_doc.tables:
+        for row in tbl.rows:
+            for cell in row.cells:
+                parts.extend(p.text for p in cell.paragraphs)
+    full_text = "\n".join(parts)
+    assert "ДОПОЛНИТЕЛЬНОЕ СОГЛАШЕНИЕ № 2" in full_text
+    assert "№ 128/2026" in full_text
+    assert "320 000,00" in full_text
+    assert "Оборудование серверное" in full_text
+    assert "Лицензии ПО" in full_text

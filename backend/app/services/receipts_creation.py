@@ -24,7 +24,10 @@ from app.models.purchase_receipt import PurchaseReceipt
 from app.services import acceptance_docs as _acc_docs
 from app.services.item_amounts import line_total
 from app.services.item_contractor import set_item_contractor
-from app.services.receipt_identity import receipt_fiscal_key, find_duplicate_receipt
+from app.services.receipt_identity import (
+    find_duplicate_receipt, find_soft_duplicate_receipt,
+    receipt_fiscal_key, release_stale_ignored_fiscal_triple,
+)
 from app.services.receipts_parsing import _items_match_score, _merge_duplicate_receipt_items
 from app.services.receipts_render import _render_receipt_png
 
@@ -86,7 +89,7 @@ async def _create_receipt_with_items(
         # raw_json['qr'] у копий субсидии (где колонки обнулены, см. docstring
         # app/services/receipt_identity.py) — иначе чек-копия невидим для
         # этой проверки (прод: 11 чеков легли в оригинал + 2 копии закупки).
-        existing = await find_duplicate_receipt(db, fn, fd, fp)
+        existing = await find_duplicate_receipt(db, fn, fd, fp, current_purchase_id=purchase_id)
         if existing:
             if existing.purchase_id == purchase_id:
                 return existing
@@ -95,18 +98,12 @@ async def _create_receipt_with_items(
     # Soft duplicate check для ручного ввода (без фискальной тройки).
     # Связка (seller_inn + receipt_datetime + total_sum) — если уже есть
     # чек с такой же комбинацией, предупреждаем что данный чек заведён.
-    seller_inn = data.get('seller_inn')
-    receipt_dt = data.get('receipt_datetime')
-    total_sum = data.get('total_sum')
-    if seller_inn and receipt_dt and total_sum is not None:
-        dup_q = select(PurchaseReceipt).where(
-            PurchaseReceipt.seller_inn == seller_inn,
-            PurchaseReceipt.receipt_datetime == receipt_dt,
-            PurchaseReceipt.total_sum == total_sum,
-        )
-        dup = (await db.execute(dup_q)).scalar_one_or_none()
-        if dup:
-            await _raise_receipt_duplicate_detail(dup.purchase_id, purchase_id, dup.id, db)
+    dup = await find_soft_duplicate_receipt(
+        db, data.get('seller_inn'), data.get('receipt_datetime'), data.get('total_sum'),
+        current_purchase_id=purchase_id,
+    )
+    if dup:
+        await _raise_receipt_duplicate_detail(dup.purchase_id, purchase_id, dup.id, db)
 
     items_data = data.pop('items', None) or []
     # Прод-инцидент РЕЕ-2026-00962: схлопнуть строки-дубли ВНУТРИ ЭТОГО чека
@@ -187,6 +184,8 @@ async def _create_receipt_with_items(
                 await db.flush()
                 purchase_for_contract.contract_id = new_contract.id
 
+    if key:
+        await release_stale_ignored_fiscal_triple(db, *key, exclude_purchase_id=purchase_id)
     valid_cols = {c.key for c in PurchaseReceipt.__table__.columns}
     receipt_kwargs = {k: v for k, v in data.items() if k in valid_cols}
 

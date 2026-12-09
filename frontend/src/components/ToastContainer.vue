@@ -82,6 +82,7 @@ function goToLink(to: string) {
 
 .toast-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 10px;
   padding: 12px 14px;
@@ -92,6 +93,7 @@ function goToLink(to: string) {
   font-size: 14px;
   font-weight: 500;
   min-width: 280px;
+  max-width: 100%;
   border: 1px solid rgba(255,255,255,0.15);
 }
 
@@ -113,13 +115,22 @@ function goToLink(to: string) {
 }
 
 .toast-icon { flex-shrink: 0; margin-top: 1px; }
-.toast-text { flex: 1; white-space: pre-line; word-break: break-word; padding-top: 1px; }
+.toast-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  white-space: pre-line;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  padding-top: 1px;
+}
 .toast-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .toast-link { background: rgba(255,255,255,0.22); text-decoration: underline; }
 .toast-link:hover { background: rgba(255,255,255,0.36); }
 
 .toast-actions {
   flex-shrink: 0;
+  max-width: 100%;
+  margin-left: auto;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -133,16 +144,45 @@ function goToLink(to: string) {
   font: inherit;
   font-weight: 600;
   font-size: 12px;
-  line-height: 1;
+  line-height: 1.25;
   padding: 6px 10px;
   border-radius: 6px;
   cursor: pointer;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
   transition: background 0.15s;
 }
 .toast-btn:hover { background: rgba(255,255,255,0.32); }
 .toast-btn-action { background: rgba(255,255,255,0.28); }
 .toast-btn-action:hover { background: rgba(255,255,255,0.42); }
+
+@media (max-width: 600px) {
+  .toast-container {
+    top: 52px;
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
+  .toast-item {
+    min-width: 0;
+    width: 100%;
+  }
+  .toast-text {
+    flex: 1 1 calc(100% - 34px);
+    min-width: 0;
+  }
+  .toast-actions {
+    flex: 0 0 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 6px;
+    margin-left: 0;
+    padding-left: 30px;
+  }
+}
 
 /* TransitionGroup animations */
 .toast-enter-active {

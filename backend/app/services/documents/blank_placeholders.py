@@ -25,6 +25,18 @@ import re
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
+from .filled_highlight import (
+    FILL_END,
+    FILL_START,
+    ensure_rpr,
+    highlight_filled_markers_in_doc,
+    insert_rpr_child,
+    make_highlight_jinja_env,
+)
+
+MISSING_COLOR_HEX = "CC0000"
+MISSING_SHADING_FILL = "FFE4E6"
+
 _XML_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 # ── Тексты-маркеры для незаполненных переменных (владелец, 05.11.2026) ────
@@ -167,19 +179,21 @@ def apply_blank_placeholders(context: dict) -> dict:
     return out
 
 
-def _add_yellow_highlight(r_el) -> None:
-    """Добавляет <w:highlight w:val="yellow"/> в <w:rPr> элемента <w:r>."""
-    rPr = r_el.find(qn("w:rPr"))
-    if rPr is None:
-        rPr = OxmlElement("w:rPr")
-        r_el.insert(0, rPr)
-    existing = rPr.find(qn("w:highlight"))
-    if existing is not None:
-        existing.set(qn("w:val"), "yellow")
-    else:
-        hl = OxmlElement("w:highlight")
-        hl.set(qn("w:val"), "yellow")
-        rPr.append(hl)
+def _style_missing_placeholder(r_el) -> None:
+    """Оформляет маркер незаполненного поля: красный текст (#CC0000) и
+    светло-розовая заливка (#FFE4E6), без жёлтого w:highlight — жёлтый фон
+    зарезервирован исключительно для автозаполненных значений."""
+    rPr = ensure_rpr(r_el)
+    for hl in list(rPr.findall(qn("w:highlight"))):
+        rPr.remove(hl)
+    color_el = OxmlElement("w:color")
+    color_el.set(qn("w:val"), MISSING_COLOR_HEX)
+    insert_rpr_child(rPr, color_el)
+    shd_el = OxmlElement("w:shd")
+    shd_el.set(qn("w:val"), "clear")
+    shd_el.set(qn("w:color"), "auto")
+    shd_el.set(qn("w:fill"), MISSING_SHADING_FILL)
+    insert_rpr_child(rPr, shd_el)
 
 
 def _collapse_adjacent_markers_in_paragraph(p_el) -> None:
@@ -239,7 +253,7 @@ def _collapse_adjacent_markers_in_paragraph(p_el) -> None:
 
 def _highlight_markers_in_paragraph(p_el) -> None:
     """Разбивает <w:r>, содержащие маркеры незаполненных полей, и выделяет
-    сами маркеры жёлтым фоном (<w:highlight w:val="yellow"/>)."""
+    сами маркеры красным текстом и светло-розовой заливкой."""
     _collapse_adjacent_markers_in_paragraph(p_el)
 
     for r_el in list(p_el.findall(qn("w:r"))):
@@ -248,7 +262,7 @@ def _highlight_markers_in_paragraph(p_el) -> None:
             # На случай если в одном ране несколько <w:t>
             full_r_text = "".join((t.text or "") for t in t_els)
             if any(m in full_r_text for m in _MARKERS):
-                _add_yellow_highlight(r_el)
+                _style_missing_placeholder(r_el)
             continue
 
         t_el = t_els[0]
@@ -262,7 +276,7 @@ def _highlight_markers_in_paragraph(p_el) -> None:
 
         # Если весь ран целиком состоит из маркера — просто подсвечиваем его
         if len(parts) == 3 and parts[0] == "" and parts[2] == "":
-            _add_yellow_highlight(r_el)
+            _style_missing_placeholder(r_el)
             continue
 
         parent = r_el.getparent()
@@ -280,7 +294,7 @@ def _highlight_markers_in_paragraph(p_el) -> None:
             new_t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
             new_r.append(new_t)
             if part in _MARKERS:
-                _add_yellow_highlight(new_r)
+                _style_missing_placeholder(new_r)
             parent.insert(insert_idx, new_r)
             insert_idx += 1
 
@@ -289,7 +303,7 @@ def _highlight_markers_in_paragraph(p_el) -> None:
 
 def highlight_missing_placeholders_in_doc(doc) -> None:
     """Обходит все параграфы документа (тело, таблицы, колонтитулы) и
-    выделяет маркеры незаполненных переменных жёлтым цветом."""
+    выделяет маркеры незаполненных переменных красным текстом и розовым фоном."""
     if doc is None:
         return
     roots = []
@@ -315,10 +329,11 @@ def highlight_missing_placeholders_in_doc(doc) -> None:
 
 
 def _sanitize_xml_value(value):
-    """Удаляет запрещённые в XML 1.0 управляющие символы из строковых значений,
-    не затрагивая Blank/InlineImage/RichText и исходный объект context."""
+    """Удаляет запрещённые в XML 1.0 управляющие символы и служебные PUA-маркеры
+    из строковых значений, не затрагивая Blank/InlineImage/RichText и context."""
     if isinstance(value, str):
-        return _XML_CTRL_CHARS_RE.sub("", value)
+        cleaned = _XML_CTRL_CHARS_RE.sub("", value)
+        return cleaned.replace(FILL_START, "").replace(FILL_END, "")
     if isinstance(value, dict):
         return {k: _sanitize_xml_value(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -328,16 +343,30 @@ def _sanitize_xml_value(value):
     return value
 
 
-def render_docx(tpl, context: dict) -> None:
-    """Единая точка рендера .docx — tpl.render(..., autoescape=True) с
-    подстановкой маркеров незаполненных полей, выделением их жёлтым цветом и
-    XML-экранированием строк (ПРАВИЛО №6).
+def render_docx(
+    tpl,
+    context: dict,
+    *,
+    apply_blanks: bool = True,
+    highlight_filled: bool = True,
+) -> None:
+    """Единая точка рендера .docx — tpl.render(..., autoescape=True) с:
+      - жёлтым выделением автозаполненных переменных (`highlight_filled=True`);
+      - подстановкой маркеров незаполненных полей (красный текст + розовый фон,
+        `apply_blanks=True`);
+      - XML-экранированием строк (ПРАВИЛО №6).
 
     autoescape=True защищает word/document.xml от неэкранированных `<`, `>`, `&`
     в пользовательских данных (например, subject / item.name / contractor_name),
     которые иначе ломают структуру `<w:p>` при парсинге lxml(recover=True) и
     делают .docx нечитаемым для Microsoft Word.
     """
-    prepared = _sanitize_xml_value(apply_blank_placeholders(context))
-    tpl.render(prepared, autoescape=True)
-    highlight_missing_placeholders_in_doc(getattr(tpl, "docx", None))
+    source = apply_blank_placeholders(context) if apply_blanks else context
+    prepared = _sanitize_xml_value(source)
+    if highlight_filled:
+        tpl.render(prepared, jinja_env=make_highlight_jinja_env(), autoescape=True)
+        highlight_filled_markers_in_doc(getattr(tpl, "docx", None))
+    else:
+        tpl.render(prepared, autoescape=True)
+    if apply_blanks:
+        highlight_missing_placeholders_in_doc(getattr(tpl, "docx", None))

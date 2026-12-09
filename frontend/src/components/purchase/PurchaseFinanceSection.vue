@@ -27,6 +27,9 @@
           </div><!-- /pub-target-nmck -->
         </v-col>
         <v-col cols="12" md="3">
+          <div id="pub-target-contract-price" style="position:relative">
+          <div v-if="pointerTarget === 'contract-price'" class="pub-pointer"><span class="mdi mdi-arrow-down-bold" /></div>
+          <div :class="pointerTarget === 'contract-price' ? 'pub-glow' : ''">
           <div class="text-caption text-medium-emphasis mb-1">Цена договора</div>
           <v-btn-toggle v-if="!isFrameworkCumulative" v-model="contractPriceMode" mandatory density="compact" color="primary" class="mb-2" style="width:100%">
             <v-btn value="auto" size="small" style="flex:1;text-transform:none;letter-spacing:0">Авто</v-btn>
@@ -58,6 +61,8 @@
             :class="nmckWarningLevel === 'error' ? 'text-error' : 'text-warning'">
             {{ nmckWarningLevel === 'error' ? `Превышение НМЦД на ${nmckExcessPct}%` : `Близко к НМЦД (+${nmckExcessPct}%)` }}
           </div>
+          </div><!-- /pub-glow -->
+          </div><!-- /pub-target-contract-price -->
         </v-col>
         <v-col cols="12" md="3" class="pt-8">
           <!-- framework_cumulative без лимита: нет отрицательного остатка, только счётчик -->

@@ -36,11 +36,14 @@ from app.services.documents.blank_placeholders import (
     BLANK_DAY,
     BLANK_MONTH,
     BLANK_YEAR,
+    MISSING_COLOR_HEX,
     MISSING_CONTRACTOR_TEXT,
     MISSING_PURCHASE_TEXT,
+    MISSING_SHADING_FILL,
     apply_blank_placeholders,
     render_docx,
 )
+from app.services.documents.filled_highlight import FILL_END, FILL_START
 
 
 # ── 1. Blank ──────────────────────────────────────────────────────────────
@@ -170,7 +173,7 @@ def _all_text(tpl: DocxTemplate) -> str:
     return "\n".join(p.text for p in tpl.docx.paragraphs)
 
 
-def test_render_docx_blanks_empty_fields_and_highlights_yellow_and_keeps_if_else():
+def test_render_docx_blanks_empty_fields_and_highlights_red_pink_and_keeps_if_else():
     from docx.oxml.ns import qn
     tpl = DocxTemplate(_build_minimal_template())
     render_docx(tpl, {
@@ -183,25 +186,39 @@ def test_render_docx_blanks_empty_fields_and_highlights_yellow_and_keeps_if_else
     assert f"Адрес подрядчика: {MISSING_CONTRACTOR_TEXT}" in text
     assert "до полного исполнения обязательств" in text
 
-    # Проверяем, что оба маркера выделены жёлтым (<w:highlight w:val="yellow"/>),
-    # а обычный префикс («Дата поставки: ») — НЕ выделен.
-    highlighted_texts = []
-    unhighlighted_texts = []
+    # Незаполненные маркеры выделяются красным текстом (#CC0000) и розовой заливкой
+    # (#FFE4E6), БЕЗ жёлтого w:highlight — жёлтый фон только для автозаполненных.
+    missing_styled_texts = []
+    yellow_texts = []
+    plain_texts = []
     for p in tpl.docx.paragraphs:
         for r in p._p.findall(qn("w:r")):
             t_text = "".join((t.text or "") for t in r.findall(qn("w:t")))
             rPr = r.find(qn("w:rPr"))
             hl = rPr.find(qn("w:highlight")) if rPr is not None else None
+            color = rPr.find(qn("w:color")) if rPr is not None else None
+            shd = rPr.find(qn("w:shd")) if rPr is not None else None
             if hl is not None and hl.get(qn("w:val")) == "yellow":
-                highlighted_texts.append(t_text)
+                yellow_texts.append(t_text)
+            elif (
+                color is not None and color.get(qn("w:val")) == MISSING_COLOR_HEX
+                and shd is not None and shd.get(qn("w:fill")) == MISSING_SHADING_FILL
+            ):
+                missing_styled_texts.append(t_text)
             else:
-                unhighlighted_texts.append(t_text)
-    assert MISSING_PURCHASE_TEXT in highlighted_texts
-    assert MISSING_CONTRACTOR_TEXT in highlighted_texts
-    assert any("Дата поставки:" in t for t in unhighlighted_texts)
+                plain_texts.append(t_text)
+            assert FILL_START not in t_text and FILL_END not in t_text
+
+    assert MISSING_PURCHASE_TEXT in missing_styled_texts
+    assert MISSING_CONTRACTOR_TEXT in missing_styled_texts
+    assert MISSING_PURCHASE_TEXT not in yellow_texts
+    assert MISSING_CONTRACTOR_TEXT not in yellow_texts
+    assert any("Дата поставки:" in t for t in plain_texts)
+    assert any("полного исполнения" in t for t in plain_texts)
 
 
-def test_render_docx_keeps_filled_values():
+def test_render_docx_keeps_filled_values_and_highlights_yellow():
+    from docx.oxml.ns import qn
     tpl = DocxTemplate(_build_minimal_template())
     render_docx(tpl, {
         "delivery_date": "20.01.2026",
@@ -214,18 +231,91 @@ def test_render_docx_keeps_filled_values():
     assert "до 31.12.2026" in text
     assert "полного исполнения" not in text
 
+    yellow_texts = []
+    plain_texts = []
+    for p in tpl.docx.paragraphs:
+        for r in p._p.findall(qn("w:r")):
+            t_text = "".join((t.text or "") for t in r.findall(qn("w:t")))
+            rPr = r.find(qn("w:rPr"))
+            hl = rPr.find(qn("w:highlight")) if rPr is not None else None
+            if hl is not None and hl.get(qn("w:val")) == "yellow":
+                yellow_texts.append(t_text)
+            else:
+                plain_texts.append(t_text)
+            assert FILL_START not in t_text and FILL_END not in t_text
+
+    assert "20.01.2026" in yellow_texts
+    assert "г. Москва, ул. Примерная, д. 1" in yellow_texts
+    assert "31.12.2026" in yellow_texts
+    assert any("Дата поставки:" in t for t in plain_texts)
+    assert not any("Дата поставки:" in t for t in yellow_texts)
+
+
+def test_render_docx_multiline_header_existing_highlight_and_disable_flag():
+    from docx.oxml.ns import qn
+    doc = Document()
+    doc.sections[0].header.paragraphs[0].text = "Договор № {{ num }}"
+    p = doc.add_paragraph("Позиция: {{ item_desc }}")
+    # Проверяем, что существующий highlight в rPr не дублируется, а заменяется
+    p.runs[0].font.highlight_color = 3  # WD_COLOR_INDEX.TURQUOISE
+    buf = BytesIO()
+    doc.save(buf)
+    buf.seek(0)
+
+    tpl = DocxTemplate(buf)
+    render_docx(tpl, {
+        "num": "Д-123 & <А>",
+        "item_desc": "Строка 1 <X>\nСтрока 2 & Y",
+    })
+    out = BytesIO()
+    tpl.save(out)
+    raw = out.getvalue()
+    assert FILL_START.encode("utf-8") not in raw
+    assert FILL_END.encode("utf-8") not in raw
+
+    rendered = Document(BytesIO(raw))
+    # Проверяем абзац с переносом строки и существующим highlight
+    hl_runs = []
+    for r in rendered.paragraphs[0]._p.findall(qn("w:r")):
+        rPr = r.find(qn("w:rPr"))
+        hls = rPr.findall(qn("w:highlight")) if rPr is not None else []
+        assert len(hls) <= 1, "Не должно быть дублей <w:highlight> в <w:rPr>"
+        if hls and hls[0].get(qn("w:val")) == "yellow":
+            hl_runs.append("".join(t.text or "" for t in r.findall(qn("w:t"))))
+    assert any("Строка 1 <X>" in txt and "Строка 2 & Y" in txt for txt in hl_runs)
+
+    # Проверяем header
+    hdr_hl = []
+    for r in rendered.sections[0].header.paragraphs[0]._p.findall(qn("w:r")):
+        rPr = r.find(qn("w:rPr"))
+        hl = rPr.find(qn("w:highlight")) if rPr is not None else None
+        if hl is not None and hl.get(qn("w:val")) == "yellow":
+            hdr_hl.append("".join(t.text or "" for t in r.findall(qn("w:t"))))
+    assert "Д-123 & <А>" in hdr_hl
+
+    # Проверка отключения через highlight_filled=False
+    buf.seek(0)
+    tpl_off = DocxTemplate(buf)
+    render_docx(tpl_off, {"num": "Д-1", "item_desc": "Текст"}, highlight_filled=False)
+    for r in tpl_off.docx.paragraphs[0]._p.findall(qn("w:r")):
+        rPr = r.find(qn("w:rPr"))
+        hl = rPr.find(qn("w:highlight")) if rPr is not None else None
+        if hl is not None:
+            assert hl.get(qn("w:val")) != "yellow"
+
 
 # ── 4. Все точки рендера зовут render_docx, не tpl.render() напрямую ───────
 
 _BACKEND_APP = os.path.join(os.path.dirname(__file__), "..", "app")
 
 # Файлы, где .render( на DocxTemplate — НЕ печать реального документа:
-# - subsidy_templates.py: tpl.render({}) — пробный рендер шаблона, проверка
-#   что шаблон не падает (пустой context, гасить в нём нечего);
+# - subsidy_templates.py / docx_normalization.py: tpl.render({}) — пробный
+#   рендер шаблона, проверка что шаблон не падает (пустой context, гасить нечего);
 # - smoke_and_seeds.py: стартовый smoke-тест на фиктивных данных, не выдаётся
 #   пользователю.
 _ALLOWED_DIRECT_RENDER = {
     os.path.normpath(os.path.join(_BACKEND_APP, "routers", "subsidy_templates.py")),
+    os.path.normpath(os.path.join(_BACKEND_APP, "services", "documents", "docx_normalization.py")),
     os.path.normpath(os.path.join(_BACKEND_APP, "startup", "smoke_and_seeds.py")),
     os.path.normpath(os.path.join(_BACKEND_APP, "services", "documents", "blank_placeholders.py")),
 }

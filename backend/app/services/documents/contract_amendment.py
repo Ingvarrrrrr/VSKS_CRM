@@ -19,6 +19,7 @@ from docx.oxml.ns import nsdecls
 from docx.shared import Inches, Pt
 from docxtpl import DocxTemplate
 
+from app.services.documents.blank_placeholders import render_docx
 from app.services.documents.contexts_signatory_cases import enrich_document_signatories_and_orders
 from app.services.documents.formatting import (
     _fmt_date,
@@ -347,7 +348,7 @@ def generate_contract_amendment_docx(
     )
 
     tpl = DocxTemplate(template_path)
-    tpl.render(ctx)
+    render_docx(tpl, ctx, apply_blanks=False)
 
     buf = io.BytesIO()
     tpl.save(buf)

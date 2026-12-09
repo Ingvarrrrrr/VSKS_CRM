@@ -22,7 +22,11 @@ from app.services.item_form_summary import item_form_summary, item_menu_lines
 from app.services.item_amounts import effective_vat_on_top as _effective_vat_on_top, document_unit_price as _document_unit_price
 from app.services.item_tz import effective_item_tz as _effective_item_tz, effective_item_tz_44fz as _effective_item_tz_44fz
 
-from .doc_types import CONTRACT_FAMILY_DOC_TYPES, FEO_PATH_UNRESOLVED_LABEL
+from .doc_types import (
+    CONTRACT_DOCUMENT_DOC_TYPES,
+    CONTRACT_FAMILY_DOC_TYPES,
+    FEO_PATH_UNRESOLVED_LABEL,
+)
 from .formatting import (
     _fmt_date,
     _fmt_money,
@@ -584,6 +588,59 @@ def _require_contract_items_for_doc(p, doc_type: str) -> None:
                 "как в подписываемом договоре, и сформируйте документ заново."
             ),
             "missing_fields": ["contract_items"],
+            "doc_type": doc_type,
+        },
+    )
+
+
+def _require_contract_filled_for_doc(p, doc_type: str) -> None:
+    """422, если запрошен документ договора, а ключевые поля договора не заполнены.
+
+    Проверяет только CONTRACT_DOCUMENT_DOC_TYPES (сами формы договора), не блокируя
+    служебные записки, ТЗ, авансовые отчёты, приказы и лист согласования.
+    """
+    if doc_type not in CONTRACT_DOCUMENT_DOC_TYPES:
+        return
+    missing_fields: list[str] = []
+    missing_labels: list[str] = []
+    missing_targets: list[dict[str, str]] = []
+
+    if not getattr(p, "contractor_id", None):
+        missing_fields.append("contractor_id")
+        missing_labels.append("контрагент (поставщик/исполнитель)")
+        missing_targets.append({"label": "Контрагент (поставщик / исполнитель)", "target": "contractor"})
+
+    if not (getattr(p, "subject", None) or "").strip():
+        missing_fields.append("subject")
+        missing_labels.append("предмет договора")
+        missing_targets.append({"label": "Предмет договора", "target": "subject"})
+
+    _is_cum_head = is_framework_head(p) and getattr(p, "purchase_contract_type", None) == "framework_cumulative"
+    if not _is_cum_head:
+        amount_val, _ = _resolve_doc_amount(p, doc_type)
+        if amount_val <= 0:
+            missing_fields.append("contract_price")
+            missing_labels.append("цена / сумма договора")
+            missing_targets.append({
+                "label": "Ненулевая цена / сумма договора",
+                "target": "contract-price" if is_framework_head(p) else "items",
+            })
+
+    if not missing_fields:
+        return
+
+    raise HTTPException(
+        422,
+        detail={
+            "code": "CONTRACT_FIELDS_REQUIRED",
+            "message": f"Для формирования договора заполните: {', '.join(missing_labels)}",
+            "hint": (
+                "Договор нельзя сформировать без заполненных ключевых данных договора "
+                "(контрагент, предмет, позиции и ненулевая сумма договора). "
+                "Заполните недостающие поля в карточке закупки и повторите попытку."
+            ),
+            "missing_fields": missing_fields,
+            "missing_targets": missing_targets,
             "doc_type": doc_type,
         },
     )

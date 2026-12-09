@@ -22,6 +22,7 @@ from app.services.documents.templates import (
     _require_purchase_method_for_doc,
 )
 from app.services.documents.contexts import (
+    _require_contract_filled_for_doc,
     _require_contract_items_for_doc,
     _require_tz_duplicates_resolved_for_doc,
 )
@@ -104,6 +105,7 @@ async def framework_contract_guard(p: Purchase, doc_type: str, db: AsyncSession)
     # никакого молчаливого отката на plan/НМЦК. Гейт стоит максимально рано,
     # до тяжёлых запросов ниже.
     _require_contract_items_for_doc(p, doc_type)
+    _require_contract_filled_for_doc(p, doc_type)
     # Решение владельца (21.09, W3): документ, печатающий строки purchase_items
     # (любой doc_type не из CONTRACT_FAMILY_DOC_TYPES, и рамочная голова без
     # ContractItem — см. _build_contract_items_context D-08 fallback), не

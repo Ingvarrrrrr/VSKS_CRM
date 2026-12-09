@@ -153,6 +153,10 @@ CONTRACT_TYPED_FORM_DOC_TYPES = {
     "contract_repair_framework",
 }
 
+# Непосредственно подписываемые формы договора (без ТЗ, служебных записок,
+# листа согласования, приказа, протокола, пакета Фабрикант и доп. соглашения).
+CONTRACT_DOCUMENT_DOC_TYPES = CONTRACT_TYPED_FORM_DOC_TYPES | {"contract"}
+
 
 # Phase 19.05: fallback map — if a dedicated template file is missing,
 # fall back to the legacy file so the endpoint still works before admins

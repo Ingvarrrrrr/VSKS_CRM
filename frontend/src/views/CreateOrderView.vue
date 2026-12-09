@@ -234,7 +234,9 @@
               <div class="text-caption text-medium-emphasis mt-1">Укажите субсидию, чтобы выбрать категорию ФЭО</div>
             </v-col>
             <v-col v-if="isSectionVisible('contractor')" cols="12" md="3">
-              <div :class="entityChanges.isFieldUnseen('contractor_id') ? 'field-changed' : ''"
+              <div id="pub-target-contractor" style="position:relative">
+              <div v-if="pointerTarget === 'contractor'" class="pub-pointer"><span class="mdi mdi-arrow-down-bold" /></div>
+              <div :class="[entityChanges.isFieldUnseen('contractor_id') ? 'field-changed' : '', pointerTarget === 'contractor' ? 'pub-glow' : '']"
                 @click="contractHeaderLocked ? onLockedFrameworkFieldClick() : entityChanges.dismissField('contractor_id')">
                 <v-autocomplete
                   v-model="form.contractor_id"
@@ -280,6 +282,7 @@
                   <a href="#" class="text-primary font-weight-medium" @click.prevent.stop="goToLinkedContract">Отредактировать в договоре →</a>
                 </div>
               </div>
+              </div><!-- /pub-target-contractor -->
             </v-col>
             <!-- Contract type choice after selecting contractor -->
             <v-col v-if="showContractTypeChoice" cols="12">
@@ -2256,6 +2259,7 @@ import { useFeoNodeAmounts } from '@/composables/useFeoNodeAmounts'
 import { useFeoPlannedResiduals } from '@/composables/useFeoPlannedResiduals'
 import { numOrNull } from '@/utils/numberFormat'
 import { hasGoodsOrServices } from '@/utils/itemTypeKind'
+import { normalizeOkeiUnit } from '@/composables/useOkeiUnits'
 // item-forms-accommodation-transport.md: contractFormOptions — единственный
 // источник item_forms.json::contract_forms (Правило №6), см. composables/items/useItemForm.ts.
 import { contractFormOptions as contractFormOptionsFromDict } from '@/composables/items/useItemForm'
@@ -3660,8 +3664,10 @@ const contractorInn = ref('')
 // и показываем текстовую подсказку через showSnack, куда идти руками.
 const GUIDE_ARROW_TARGET_LABELS: Record<string, string> = {
   subsidy: '«Субсидия» в разделе «Основная информация»',
+  contractor: '«Контрагент» в разделе «Основная информация»',
   subject: '«Предмет закупки» в разделе «Основная информация»',
   items: 'раздел «Позиции закупки» / «Техническое задание»',
+  'contract-price': '«Цена договора» в разделе «Финансовые показатели»',
   address: '«Адрес доставки» в разделе «Параметры договора» (для документа)',
   region: '«Регион поставки» в разделе «Параметры договора» (для документа)',
   city: '«Город / населённый пункт» в разделе «Параметры договора» (для документа)',
@@ -3705,12 +3711,14 @@ const {
 // один computed + один watch, вместо watch на каждую цель по отдельности.
 const GUIDE_TARGET_RESOLVED: Record<string, () => boolean> = {
   subsidy: () => !!form.subsidy_id,
+  contractor: () => !!form.contractor_id,
   subject: () => !!form.subject?.trim(),
   // Владелец, прод-баг (авансовый отчёт РЕЕ-2026-00916): именно этот таргет
   // используется предупреждением о сбросе привязок feo_planned_item_id (см.
   // handleFeoLinksReset ниже) — решена, когда ни у одной именованной позиции
   // не осталась пустая привязка к плановой позиции.
   items: () => !items.value.some(it => it.item_name?.trim() && !it.feo_planned_item_id),
+  'contract-price': () => Number(form.contract_price || 0) > 0 || contractItemsState.value.reduce((s, ci) => s + Number(ci.total || 0), 0) > 0,
   address: () => !!form.delivery_location?.trim(),
   region: () => !!form.delivery_region,
   city: () => !!String(form.delivery_city || '').trim(),
@@ -3769,6 +3777,11 @@ watch(docErrorDialog, (open) => { if (!open) clearGuideArrow() })
 // ── end guide arrow ────────────────────────────────────────────────────────────
 
 async function revealField(target: string) {
+  if (target === 'form') {
+    await nextTick()
+    showValidationArrows()
+    return
+  }
   // okpd2/auction-date/auction-bet живут внутри диалога публикации за
   // вложенными v-if: v-dialog не рендерит контент, пока закрыт; блок
   // «Настройки Фабрикант» — пока pendingPlatform !== 'fabrikant' (список
@@ -5204,6 +5217,10 @@ const loadPurchase = async () => {
   entityChanges.syncFromEntity(data.unseen_fields ?? [])
   // Phase 31-07: clear undo stack when a new purchase record is loaded
   _undoRedo?.clear()
+  // Снимок сохранённых позиций ТЗ — используется в ensureItemsSavedForCopy,
+  // чтобы не гонять save() на недозаполненной карточке, если позиции не менялись.
+  await nextTick()
+  savedItemsSnapshot.value = serializeItemsSnapshot(items.value)
 }
 
 // ---------------------------------------------------------------------------
@@ -5721,6 +5738,17 @@ const doSave = async (adminOverride: boolean): Promise<boolean> => {
       if (updated.contract_number) form.contract_number = updated.contract_number
       if (updated.purchase_number) form.purchase_number = updated.purchase_number
       if (updated.framework_seq != null) form.framework_seq = updated.framework_seq
+      // Синхронизируем id созданных/пересозданных позиций ТЗ и обновляем снимок для
+      // ensureItemsSavedForCopy, чтобы повторный перенос не считал позиции грязными.
+      if (Array.isArray(updated.items)) {
+        const namedLocal = items.value.filter(i => i.item_name?.trim())
+        if (namedLocal.length === updated.items.length) {
+          namedLocal.forEach((it, idx) => {
+            if (updated.items[idx]?.id != null) (it as any).id = updated.items[idx].id
+          })
+        }
+      }
+      savedItemsSnapshot.value = serializeItemsSnapshot(items.value)
       // Phase 27.1 W-2: unconditionally save contract_items when status >= contracted
       // Passing empty array correctly clears contract_items on backend
       if (purchaseId.value && canShowContractColumns.value) {
@@ -5846,28 +5874,51 @@ function confirmDuplicateSave() {
   doSave(duplicatePendingOverride)
 }
 
+// Снимок сохранённых позиций ТЗ для проверки локальных несохранённых изменений.
+const savedItemsSnapshot = ref<string>('[]')
+
+function serializeItemsSnapshot(list: any[]): string {
+  const normalized = (list || [])
+    .filter(i => i?.item_name?.trim())
+    .map(i => ({
+      id: i.id ?? null,
+      product_id: i.product_id ?? null,
+      item_name: String(i.item_name || '').trim(),
+      item_type: i.item_type || 'товар',
+      quantity: numOrNull(i.quantity),
+      unit: i.unit ? normalizeOkeiUnit(i.unit) : '',
+      unit_price: numOrNull(i.unit_price),
+      total_price: numOrNull(i.total_price),
+      vat_rate: i.vat_rate ?? null,
+      vat_on_top: i.vat_on_top ?? null,
+      item_form: i.item_form ?? null,
+      feo_category_id: i.feo_category_id ?? null,
+      feo_planned_item_id: i.feo_planned_item_id ?? null,
+      country_origin: i.country_origin || '',
+      tz_description: i.tz_description ?? null,
+      extra_attrs: i.extra_attrs || {},
+    }))
+  return JSON.stringify(normalized)
+}
+
+function hasUnsavedItems(): boolean {
+  if (items.value.some(i => i.item_name?.trim() && !(i as any).id)) return true
+  return serializeItemsSnapshot(items.value) !== savedItemsSnapshot.value
+}
+
 // Дефект «Перенести все позиции из ТЗ видит только 9 из 11» (владелец,
 // 2026-09-17): передаётся в PurchaseItemsEditor.vue как ensureItemsSaved,
 // вызывается ПЕРЕД POST copy-from-purchase — тот эндпоинт читает
-// purchase_items ИЗ БД, а строки, добавленные в ТЗ прямо сейчас (localItems),
-// попадают туда только через PUT /purchases/{id} (единственный способ создать
-// НОВУЮ строку purchase_items — PATCH принимает только скалярные PATCHABLE_FIELDS,
-// items там не Pydantic-partial).
+// purchase_items ИЗ БД, а строки, добавленные/изменённые в ТЗ прямо сейчас,
+// попадают туда через PUT /purchases/{id}.
 //
-// ИСПРАВЛЕНО (независимая приёмка, 2026-09-17, п.5): раньше здесь вызывался
-// doSave(false) НАПРЯМУЮ, в обход formRef.value.validate() из save() — на
-// обычной (не авансовой) закупке кнопки «Перенести из ТЗ»/«Привязать к плану»
-// тем самым сохраняли форму в обход того же гейта, что держит обычную кнопку
-// «Сохранить» при невалидных данных. Теперь вызываем save() — ОДИН и тот же
-// источник правила «когда сохранение разрешено» (ПРАВИЛО №6, не заводим
-// второй гейт): для formMode !== 'advance_report' save() гоняет
-// formRef.value.validate()/feoErr и, если форма невалидна, сама покажет
-// причину (снэк + стрелка к полю) и вернёт false — копирование прерывается,
-// читать устаревший снимок БД не даём. Для 'advance_report' save() и раньше
-// НЕ блокировала (черновик авансового сохраняется всегда, см. ветку внутри
-// save()) — это поведение сохранено, второй путь для авансового не заводим.
+// Если все позиции ТЗ уже сохранены в БД (нет локальных несохранённых правок) —
+// НЕ вызываем save() (полная валидация незаполненных полей договора/ФЭО не
+// должна блокировать перенос позиций из ТЗ в договор). Если есть несохранённые
+// изменения в позициях — прогоняем save() перед копированием.
 async function ensureItemsSavedForCopy(): Promise<boolean> {
   if (!isEdit.value || !purchaseId.value) return true
+  if (!hasUnsavedItems()) return true
   return await save()
 }
 
@@ -6031,8 +6082,85 @@ const saveSubstatus = async (val: string | null) => {
 
 // copyDocError — вынесена в components/purchase/DocErrorDialog.vue (использовалась только там).
 
+function isContractDocumentType(docType: string): boolean {
+  return docType === 'contract' || Object.values(contractDocTypeMap).includes(docType)
+}
+
+async function validateContractBeforeDownload(): Promise<boolean> {
+  const missingTargets: { label: string; target: string }[] = []
+  const missingNames: string[] = []
+
+  if (!form.contractor_id) {
+    missingNames.push('контрагент')
+    missingTargets.push({ label: 'Контрагент (поставщик / исполнитель)', target: 'contractor' })
+  }
+  if (!form.subject?.trim()) {
+    missingNames.push(`предмет ${contractWordGen.value}`)
+    missingTargets.push({ label: `Предмет ${contractWordGen.value}`, target: 'subject' })
+  }
+
+  const isFwHead = isFramework.value && !purchaseData.value?.parent_purchase_id
+  if (!isFwHead && contractItemsState.value.length === 0) {
+    missingNames.push(`позиции ${contractWordGen.value}`)
+    missingTargets.push({
+      label: `Позиции ${contractWordGen.value} (нажмите «Перенести все позиции из ТЗ в договор» или заполните вручную)`,
+      target: 'items',
+    })
+  }
+
+  const isCumHead = isFrameworkCumulative.value && !purchaseData.value?.parent_purchase_id
+  if (!isCumHead) {
+    const ciTotal = contractItemsState.value.reduce((s, ci) => s + Number(ci.total || 0), 0)
+    const effectiveAmount = Number(form.contract_price || 0) || ciTotal
+    if (effectiveAmount <= 0) {
+      missingNames.push(`цена / сумма ${contractWordGen.value}`)
+      missingTargets.push({
+        label: `Ненулевая цена / сумма ${contractWordGen.value}`,
+        target: isFwHead || contractPriceMode.value === 'manual' ? 'contract-price' : 'items',
+      })
+    }
+  }
+
+  if (formRef.value) {
+    const { valid } = await formRef.value.validate()
+    feoSaveAttempted.value = true
+    const feoErr = feoValidationError.value
+    if (!valid || feoErr) {
+      missingNames.push('обязательные поля карточки закупки')
+      missingTargets.push({
+        label: feoErr || 'Обязательные поля карточки закупки (выделены на форме)',
+        target: feoErr ? 'subsidy' : 'form',
+      })
+      await nextTick()
+      showValidationArrows()
+    }
+  }
+
+  if (!missingTargets.length) return true
+
+  docErrorInfo.value = {
+    code: 'CONTRACT_FIELDS_REQUIRED',
+    message: `Для формирования ${contractWordGen.value} заполните: ${missingNames.join(', ')}`,
+    hint: `Сначала заполните обязательные данные ${contractWordGen.value} в карточке закупки — после этого документ сформируется без пропусков.`,
+    missing_targets: missingTargets,
+  }
+  docErrorDialog.value = true
+  return false
+}
+
 const downloadDoc = async (docType: string, extraParams = '', loadingKey?: string) => {
   if (!purchaseId.value) return
+  if (isContractDocumentType(docType)) {
+    const ok = await validateContractBeforeDownload()
+    if (!ok) return
+    if (serverAutosaveTimer) {
+      clearTimeout(serverAutosaveTimer)
+      serverAutosaveTimer = null
+    }
+    if (serializeFormForAutosave() !== autosaveBaseline) {
+      await performAutosave()
+    }
+  }
   docLoading.value = loadingKey || docType
   try {
     const token = localStorage.getItem('auth_token')

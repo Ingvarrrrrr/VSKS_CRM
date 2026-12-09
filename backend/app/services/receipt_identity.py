@@ -23,12 +23,41 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.purchase import Purchase
 from app.models.purchase_receipt import PurchaseReceipt
 
 FiscalKey = tuple[str, int, str]
+
+# Черновики ('wishes') и отменённые ('cancelled') документы ещё не ушли в работу
+# или отменены и не влияют на суммы — чеки из них не блокируют загрузку в другой
+# документ (владелец: "черновик это делали и забыли, или вернули, он же ещё никуда
+# не ушёл"). Единственный источник для всех проверок дублей чеков (ПРАВИЛО №6).
+IGNORED_DUPLICATE_PURCHASE_STATUSES: tuple[str, ...] = ("wishes", "cancelled")
+
+
+def active_purchase_duplicate_filter(
+    current_purchase_id: Optional[int] = None,
+    exclude_purchase_id: Optional[int] = None,
+):
+    """Условие для JOIN Purchase при поиске дублей чека (ПРАВИЛО №6).
+
+    Исключает чеки чужих закупок/авансовых отчётов в статусах
+    IGNORED_DUPLICATE_PURCHASE_STATUSES ('wishes', 'cancelled'), но сохраняет
+    проверку внутри того же самого документа (current_purchase_id), чтобы
+    повторная загрузка в тот же черновик не плодила дубли.
+    """
+    clauses = []
+    if exclude_purchase_id is not None:
+        clauses.append(PurchaseReceipt.purchase_id != exclude_purchase_id)
+    active_status = Purchase.status.notin_(IGNORED_DUPLICATE_PURCHASE_STATUSES)
+    if current_purchase_id is not None:
+        clauses.append(or_(PurchaseReceipt.purchase_id == current_purchase_id, active_status))
+    else:
+        clauses.append(active_status)
+    return and_(*clauses)
 
 
 def receipt_fiscal_key(source) -> Optional[FiscalKey]:
@@ -84,44 +113,119 @@ async def find_duplicate_receipt(
     fd: int,
     fp: str,
     exclude_purchase_id: Optional[int] = None,
+    current_purchase_id: Optional[int] = None,
 ) -> Optional[PurchaseReceipt]:
     """Найти уже существующий PurchaseReceipt с той же фискальной тройкой —
     по колонкам (обычный случай) ИЛИ по raw_json['qr'] у строк с пустыми
     колонками (копии субсидии, см. docstring модуля).
 
     exclude_purchase_id — не считать совпадением чек, лежащий в этой же
-    закупке (нужно и при обычной повторной загрузке того же чека в тот же
-    документ, и при copy_purchases.py, где это закупка-источник).
+    закупке (например, при copy_purchases.py, где это закупка-источник).
+
+    current_purchase_id — ID документа, в который сейчас грузят чек. Внутри
+    него дубль проверяется всегда (даже если это черновик 'wishes'), а среди
+    ДРУГИХ документов черновики ('wishes') и отменённые ('cancelled') игнорируются.
 
     Контур поиска — вся таблица purchase_receipts, без фильтра по
     организации/субсидии: ровно так же, как раньше искала проверка по
     колонкам (uq_receipt_fiscal — тоже глобальное ограничение), это не новое
     сужение/расширение контура.
     """
-    # 1) Точные колонки — основной случай (не копия).
-    q = select(PurchaseReceipt).where(
-        PurchaseReceipt.fiscal_drive_number == fn,
-        PurchaseReceipt.fiscal_document_number == fd,
-        PurchaseReceipt.fiscal_sign == fp,
+    dup_filter = active_purchase_duplicate_filter(
+        current_purchase_id=current_purchase_id,
+        exclude_purchase_id=exclude_purchase_id,
     )
-    if exclude_purchase_id is not None:
-        q = q.where(PurchaseReceipt.purchase_id != exclude_purchase_id)
+
+    # 1) Точные колонки — основной случай (не копия).
+    q = (
+        select(PurchaseReceipt)
+        .join(Purchase, Purchase.id == PurchaseReceipt.purchase_id)
+        .where(
+            PurchaseReceipt.fiscal_drive_number == fn,
+            PurchaseReceipt.fiscal_document_number == fd,
+            PurchaseReceipt.fiscal_sign == fp,
+            dup_filter,
+        )
+    )
     row = (await db.execute(q.limit(1))).scalar_one_or_none()
     if row:
         return row
 
     # 2) Копии: колонки NULL, тройка жива только в raw_json['qr']. Кандидаты —
-    # по грубому LIKE на fn (дешёвый фильтр, чеков сотни — полный скан taблицы
+    # по грубому LIKE на fn (дешёвый фильтр, чеков сотни — полный скан таблицы
     # не нужен), точное совпадение (fn, fd, fp) проверяется в Python через
     # receipt_fiscal_key на каждом кандидате.
-    candidates_q = select(PurchaseReceipt).where(
-        PurchaseReceipt.fiscal_drive_number.is_(None),
-        PurchaseReceipt.raw_json['qr'].astext.like(f"%fn={fn}%"),
+    candidates_q = (
+        select(PurchaseReceipt)
+        .join(Purchase, Purchase.id == PurchaseReceipt.purchase_id)
+        .where(
+            PurchaseReceipt.fiscal_drive_number.is_(None),
+            PurchaseReceipt.raw_json['qr'].astext.like(f"%fn={fn}%"),
+            dup_filter,
+        )
     )
-    if exclude_purchase_id is not None:
-        candidates_q = candidates_q.where(PurchaseReceipt.purchase_id != exclude_purchase_id)
     candidates = (await db.execute(candidates_q)).scalars().all()
     for cand in candidates:
         if receipt_fiscal_key(cand) == (str(fn), int(fd), str(fp)):
             return cand
     return None
+
+
+async def find_soft_duplicate_receipt(
+    db: AsyncSession,
+    seller_inn: str,
+    receipt_dt,
+    total_sum,
+    current_purchase_id: Optional[int] = None,
+) -> Optional[PurchaseReceipt]:
+    """Поиск дубля чека по связке (seller_inn, receipt_datetime, total_sum)
+    с тем же правилом фильтрации черновиков/отменённых, что и find_duplicate_receipt."""
+    if not (seller_inn and receipt_dt and total_sum is not None):
+        return None
+    dup_q = (
+        select(PurchaseReceipt)
+        .join(Purchase, Purchase.id == PurchaseReceipt.purchase_id)
+        .where(
+            PurchaseReceipt.seller_inn == seller_inn,
+            PurchaseReceipt.receipt_datetime == receipt_dt,
+            PurchaseReceipt.total_sum == total_sum,
+            active_purchase_duplicate_filter(current_purchase_id=current_purchase_id),
+        )
+        .limit(1)
+    )
+    return (await db.execute(dup_q)).scalar_one_or_none()
+
+
+async def release_stale_ignored_fiscal_triple(
+    db: AsyncSession,
+    fn: str,
+    fd: int,
+    fp: str,
+    exclude_purchase_id: int,
+) -> int:
+    """Освободить глобальный uq_receipt_fiscal, если (fn, fd, fp) остался
+    в чужом черновике ('wishes') или отменённой ('cancelled') закупке.
+
+    Вызывается непосредственно перед вставкой нового PurchaseReceipt после того,
+    как find_duplicate_receipt не нашёл активного дубля. Обнуляет только колонки
+    тройки у старых неактивных строк (raw_json не трогает) и делает flush.
+    """
+    stale_q = (
+        select(PurchaseReceipt)
+        .join(Purchase, Purchase.id == PurchaseReceipt.purchase_id)
+        .where(
+            PurchaseReceipt.fiscal_drive_number == fn,
+            PurchaseReceipt.fiscal_document_number == fd,
+            PurchaseReceipt.fiscal_sign == fp,
+            PurchaseReceipt.purchase_id != exclude_purchase_id,
+            Purchase.status.in_(IGNORED_DUPLICATE_PURCHASE_STATUSES),
+        )
+    )
+    stale_rows = (await db.execute(stale_q)).scalars().all()
+    for sr in stale_rows:
+        sr.fiscal_drive_number = None
+        sr.fiscal_document_number = None
+        sr.fiscal_sign = None
+    if stale_rows:
+        await db.flush()
+    return len(stale_rows)

@@ -6,7 +6,7 @@ Split out of app/routers/documents.py::generate_document (wave 3f refactor).
 from io import BytesIO
 from urllib.parse import quote
 
-from app.services.documents.templates import _sanitize_subject
+from app.services.documents.templates import build_safe_docx_filename
 from app.services.documents.docx_post import _strip_word_comments, strip_template_legend
 
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -27,13 +27,17 @@ def finalize_response(buf: BytesIO, p, pid: int, filename_base: str, fallback_in
     buf.seek(0)
     buf = BytesIO(strip_template_legend(buf.read()))
 
-    _subj = _sanitize_subject(getattr(p, "subject", "") or "")
-    if _subj:
-        safe_name = f"{filename_base}_{_subj}_{p.registry_number or pid}.docx".replace("/", "-").replace(" ", "_")
-    else:
-        safe_name = f"{filename_base}_{p.registry_number or pid}.docx".replace("/", "-").replace(" ", "_")
+    safe_name = build_safe_docx_filename(
+        filename_base,
+        getattr(p, "subject", "") or "",
+        str(p.registry_number or pid),
+    )
     encoded_name = quote(safe_name, safe="-_.~")
-    resp_headers: dict = {"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}"}
+    ascii_stem = safe_name[:-5].encode("ascii", "ignore").decode("ascii").strip("._- ")
+    ascii_fallback = f"{ascii_stem}.docx" if any(ch.isalnum() for ch in ascii_stem) else "document.docx"
+    resp_headers: dict = {
+        "Content-Disposition": f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{encoded_name}'
+    }
     # phase31-02: surface non-silent fallback via response headers
     if fallback_info:
         resp_headers["X-Template-Fallback"] = "1"

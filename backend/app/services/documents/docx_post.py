@@ -109,7 +109,12 @@ def _strip_word_comments(docx_bytes: bytes) -> bytes:
         "word/commentsIds.xml",
         "word/commentsExtensible.xml",
     }
-    COMMENT_MARKERS = (b"w:commentRangeStart", b"w:commentRangeEnd", b"w:commentReference")
+    COMMENT_MARKERS = (
+        b"w:commentRangeStart",
+        b"w:commentRangeEnd",
+        b"w:commentReference",
+        b"CommentReference",
+    )
 
     def _strip_markers(xml_bytes: bytes) -> bytes:
         root = _etree.fromstring(xml_bytes)
@@ -124,6 +129,17 @@ def _strip_word_comments(docx_bytes: bytes) -> bytes:
                 continue
             run.remove(ref)
             if run.tag == f"{W}r" and not [c for c in run if c.tag != f"{W}rPr"]:
+                grandparent = run.getparent()
+                if grandparent is not None:
+                    grandparent.remove(run)
+        # Drop empty <w:r> with CommentReference style left over when
+        # _normalize_docx_bytes stripped <w:commentReference/> before render.
+        for run in list(root.iter(f"{W}r")):
+            if [c for c in run if c.tag != f"{W}rPr"]:
+                continue
+            rPr = run.find(f"{W}rPr")
+            rStyle = rPr.find(f"{W}rStyle") if rPr is not None else None
+            if rStyle is not None and rStyle.get(f"{W}val") == "CommentReference":
                 grandparent = run.getparent()
                 if grandparent is not None:
                     grandparent.remove(run)

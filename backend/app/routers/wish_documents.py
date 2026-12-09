@@ -59,7 +59,7 @@ from app.services.documents.blank_placeholders import render_docx
 # service_note_advance вовсе — авансовый компаньон заявки получал службу на
 # закупку/глобальный бланк, даже когда для субсидии был загружен свой
 # service_note_advance.docx.
-from app.services.documents.templates import _resolve_doc_template_path
+from app.services.documents.templates import _resolve_doc_template_path, build_safe_docx_filename
 from app.services.documents.case_forms import add_all_case_forms
 
 router = APIRouter(prefix="/api/wishes", tags=["wish-documents"])
@@ -316,8 +316,6 @@ async def generate_wish_service_note(
         "event_name": "",
     }
 
-    add_all_case_forms(context)
-
     # ── Render template ──────────────────────────────────────────────────────
     add_all_case_forms(context)
 
@@ -332,18 +330,16 @@ async def generate_wish_service_note(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Ошибка генерации документа: {e}")
 
-    _wish_title = (w.title or "").strip()
-    _wish_title = _re.sub(r'[\\/:*?"<>|\r\n]+', "", _wish_title)
-    _wish_title = _re.sub(r'\s+', "_", _wish_title)[:50]
-    if _wish_title:
-        safe_name = f"Служебная_записка_{_wish_title}.docx"
-    else:
-        safe_name = f"Служебная_записка_заявка_{w.id}.docx"
+    safe_name = build_safe_docx_filename(
+        "Служебная_записка",
+        w.title or "",
+        "" if (w.title or "").strip() else f"заявка_{w.id}",
+    )
     encoded = quote(safe_name, safe="-_.~")
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded}"},
+        headers={"Content-Disposition": f'attachment; filename="service_note.docx"; filename*=UTF-8\'\'{encoded}'},
     )
 
 
@@ -396,7 +392,7 @@ async def generate_wish_tech_spec(
         raise HTTPException(status_code=422, detail="В заявке нет позиций — нечего печатать в ТЗ")
 
     from app.services.documents.contexts import _build_items_list_from_purchase_items
-    from app.services.documents.templates import _resolve_doc_template_path
+    from app.services.documents.templates import _resolve_doc_template_path, build_safe_docx_filename
 
     template_path, _tpl_file, _tpl_base = _resolve_doc_template_path("tech_spec", w.subsidy_id)
     if not os.path.exists(template_path):
@@ -457,13 +453,14 @@ async def generate_wish_tech_spec(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Ошибка генерации документа: {e}")
 
-    _wish_title = (w.title or "").strip()
-    _wish_title = _re.sub(r'[\\/:*?"<>|\r\n]+', "", _wish_title)
-    _wish_title = _re.sub(r'\s+', "_", _wish_title)[:50]
-    safe_name = f"ТЗ_{_wish_title}.docx" if _wish_title else f"ТЗ_заявка_{w.id}.docx"
+    safe_name = build_safe_docx_filename(
+        "ТЗ",
+        w.title or "",
+        "" if (w.title or "").strip() else f"заявка_{w.id}",
+    )
     encoded = quote(safe_name, safe="-_.~")
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded}"},
+        headers={"Content-Disposition": f'attachment; filename="tech_spec.docx"; filename*=UTF-8\'\'{encoded}'},
     )

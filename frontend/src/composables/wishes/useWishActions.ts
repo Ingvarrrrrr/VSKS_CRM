@@ -348,7 +348,7 @@ export function useWishActions(deps: {
       document.body.appendChild(a)
       a.click()
       a.remove()
-      URL.revokeObjectURL(url)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (e: any) {
       showSnack(e?.message || 'Ошибка скачивания служебной записки', 'error')
     } finally {
@@ -372,7 +372,7 @@ export function useWishActions(deps: {
       document.body.appendChild(a)
       a.click()
       a.remove()
-      URL.revokeObjectURL(url)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (e: any) {
       showSnack(e?.message || 'Ошибка скачивания Excel', 'error')
     } finally {

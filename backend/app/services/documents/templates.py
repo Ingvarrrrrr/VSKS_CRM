@@ -28,14 +28,56 @@ from .doc_types import (
 def _sanitize_subject(text: str, max_len: int = 50) -> str:
     """Очищает произвольный текст для использования в имени файла.
 
-    Убирает символы \\ / : * ? " < > | и переносы строк,
+    Убирает управляющие символы, символы \\ / : * ? " < > | и переносы строк,
     схлопывает пробелы в «_», обрезает до max_len символов.
     """
     if not text:
         return ""
-    cleaned = re.sub(r'[\\/:*?"<>|\r\n]+', "", text)
+    cleaned = re.sub(r"[\x00-\x1f]+", "", text)
+    cleaned = re.sub(r'[\\/:*?"<>|]+', "", cleaned)
     cleaned = re.sub(r'\s+', "_", cleaned.strip())
-    return cleaned[:max_len]
+    return cleaned[:max_len].strip("._-")
+
+
+def build_safe_docx_filename(
+    filename_base: str,
+    subject: str = "",
+    suffix: str = "",
+    max_len: int = 100,
+) -> str:
+    """Собирает безопасное имя .docx-файла (ПРАВИЛО №6: единый источник).
+
+    Ограничивает общую длину (включая `.docx`) до `max_len` (по умолчанию 100),
+    чтобы полный путь в Windows (C:\\Users\\...\\Downloads\\...) гарантированно
+    укладывался в MAX_PATH (259 символов) и не вызывал отказ Word при открытии.
+    """
+    def _clean_part(val: str) -> str:
+        s = (val or "").replace("/", "-")
+        s = re.sub(r"[\x00-\x1f]+", "", s)
+        s = re.sub(r'[\\/:*?"<>|]+', "", s)
+        s = re.sub(r"\s+", "_", s.strip())
+        return s.strip("._-")
+
+    base = _clean_part(filename_base) or "Документ"
+    tail_part = _clean_part(suffix)
+    tail = f"_{tail_part}" if tail_part else ""
+    subj = _sanitize_subject(subject, max_len=50)
+
+    ext = ".docx"
+    max_stem = max(20, max_len - len(ext))
+    if subj:
+        budget_for_subj = max_stem - len(base) - len(tail) - 1
+        if budget_for_subj >= 8:
+            subj_trimmed = subj[:budget_for_subj].strip("._-")
+            stem = f"{base}_{subj_trimmed}{tail}" if subj_trimmed else f"{base}{tail}"
+        else:
+            stem = f"{base}{tail}"
+    else:
+        stem = f"{base}{tail}"
+
+    if len(stem) > max_stem:
+        stem = stem[:max_stem].strip("._-")
+    return f"{stem or 'Документ'}{ext}"
 
 
 def _insert_receipts_table_if_marker(

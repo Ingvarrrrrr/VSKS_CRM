@@ -6067,15 +6067,25 @@ const downloadDoc = async (docType: string, extraParams = '', loadingKey?: strin
     let filename = `${docType}.docx`
     const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i)
     if (utf8Match) {
-      try { filename = decodeURIComponent(utf8Match[1]) } catch { filename = utf8Match[1] }
+      const raw = utf8Match[1].trim().replace(/^"|"$/g, '')
+      try { filename = decodeURIComponent(raw) } catch { filename = raw }
     } else {
       const plain = disposition.match(/filename="?([^";]+)"?/)
-      if (plain) filename = plain[1]
+      if (plain) filename = plain[1].trim()
+    }
+    // Защита от недопустимых символов Windows и слишком длинных имён (> MAX_PATH)
+    filename = filename.replace(/[\\/:*?"<>|\r\n]+/g, '_').trim() || `${docType}.docx`
+    if (filename.toLowerCase().endsWith('.docx') && filename.length > 100) {
+      filename = `${filename.slice(0, 95).replace(/[._\s-]+$/, '')}.docx`
     }
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
-    a.href = url; a.download = filename; a.click()
-    URL.revokeObjectURL(url)
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch {
     showSnack('Ошибка скачивания документа', 'error')
   } finally {

@@ -20,9 +20,12 @@
 from __future__ import annotations
 
 import copy
+import html
 import re
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+
+_XML_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 # ── Тексты-маркеры для незаполненных переменных (владелец, 05.11.2026) ────
 MISSING_CONTRACTOR_TEXT = "Не хватает данных, заполните карточку контрагента"
@@ -85,7 +88,7 @@ class Blank:
     # не экранировать уже готовый текст — у нас в линии нет HTML-спецсимволов,
     # но определяем явно, чтобы поведение не зависело от версии jinja2/markupsafe.
     def __html__(self) -> str:
-        return self._text
+        return html.escape(self._text, quote=False)
 
     def __bool__(self) -> bool:
         return False
@@ -296,7 +299,11 @@ def highlight_missing_placeholders_in_doc(doc) -> None:
         for hf_attr in ("header", "first_page_header", "even_page_header",
                         "footer", "first_page_footer", "even_page_footer"):
             hf = getattr(section, hf_attr, None)
-            if hf is not None and getattr(hf, "_element", None) is not None:
+            if (
+                hf is not None
+                and not getattr(hf, "is_linked_to_previous", False)
+                and getattr(hf, "_element", None) is not None
+            ):
                 roots.append(hf._element)
     seen = set()
     for root in roots:
@@ -307,10 +314,30 @@ def highlight_missing_placeholders_in_doc(doc) -> None:
                 _highlight_markers_in_paragraph(p_el)
 
 
+def _sanitize_xml_value(value):
+    """Удаляет запрещённые в XML 1.0 управляющие символы из строковых значений,
+    не затрагивая Blank/InlineImage/RichText и исходный объект context."""
+    if isinstance(value, str):
+        return _XML_CTRL_CHARS_RE.sub("", value)
+    if isinstance(value, dict):
+        return {k: _sanitize_xml_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_xml_value(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_sanitize_xml_value(v) for v in value)
+    return value
+
+
 def render_docx(tpl, context: dict) -> None:
-    """Единая точка рендера .docx — tpl.render(...) с подстановкой маркеров
-    незаполненных полей и выделением их жёлтым цветом. Все места рендера
-    документов обязаны звать эту функцию, а не tpl.render(context) напрямую
-    (ПРАВИЛО №6)."""
-    tpl.render(apply_blank_placeholders(context))
+    """Единая точка рендера .docx — tpl.render(..., autoescape=True) с
+    подстановкой маркеров незаполненных полей, выделением их жёлтым цветом и
+    XML-экранированием строк (ПРАВИЛО №6).
+
+    autoescape=True защищает word/document.xml от неэкранированных `<`, `>`, `&`
+    в пользовательских данных (например, subject / item.name / contractor_name),
+    которые иначе ломают структуру `<w:p>` при парсинге lxml(recover=True) и
+    делают .docx нечитаемым для Microsoft Word.
+    """
+    prepared = _sanitize_xml_value(apply_blank_placeholders(context))
+    tpl.render(prepared, autoescape=True)
     highlight_missing_placeholders_in_doc(getattr(tpl, "docx", None))

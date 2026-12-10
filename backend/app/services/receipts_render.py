@@ -91,6 +91,24 @@ TAXATION_RU = {
     32: "ПАТЕНТ",
 }
 
+def _safe_float(value, default: float | None = 0.0) -> float | None:
+    if value is None or value == "":
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_map_get(mapping: dict, key, default: str = "") -> str:
+    if key is None:
+        return default
+    try:
+        return mapping.get(key, default)
+    except TypeError:
+        return default
+
+
 def _make_qr_image_buf(data: str) -> BytesIO:
     """Build a QR-code PNG into an in-memory buffer (for ReportLab drawImage)."""
     import qrcode
@@ -420,19 +438,21 @@ def _render_receipt_png(r) -> bytes:
     # ── Pre-compute height ─────────────────────────────────────────────────
     title_h = 28 + 22 + 28 + 12  # title + sub + op + spacing
     items_h = 28  # table header
-    for it in items_data:
-        name = (it.get('name') or '').strip()
+    rendered_items = [it for it in items_data if isinstance(it, dict)]
+    for it in rendered_items:
+        name = str(it.get('name') or '').strip()
         wrapped = textwrap.wrap(name, width=42) or ['']
         items_h += line_h * len(wrapped)  # name lines
         items_h += line_h  # nds label
-        if it.get('ndsSum'):
+        nds_sum_rub_est = _safe_float(it.get('nds_sum_rub'), None)
+        if (nds_sum_rub_est is not None and nds_sum_rub_est > 0) or it.get('ndsSum'):
             items_h += line_h
         if it.get('productType'):
             items_h += line_h
         if it.get('paymentType'):
             items_h += line_h
         items_h += 6
-    if not items_data:
+    if not rendered_items:
         items_h += line_h
 
     totals_h = 60 + line_h * 5
@@ -483,7 +503,7 @@ def _render_receipt_png(r) -> bytes:
     text_center("КАССОВЫЙ ЧЕК", F_TITLE, dy=28)
     text_center("«версия ФФД 1.2»", F_SUB, dy=22)
     op_code = raw.get('operationType') or 1
-    op_word = OPERATION_TYPE_RU.get(op_code, "Приход")
+    op_word = _safe_map_get(OPERATION_TYPE_RU, op_code, "Приход")
     text_center(op_word, F_OP, dy=28)
     state["y"] += 4
     hr()
@@ -497,21 +517,18 @@ def _render_receipt_png(r) -> bytes:
     d.text((margin_l + 480, state["y"]), "Сумма", font=F_TBL_HEAD, fill='black')
     state["y"] += line_h + 4
 
-    if not items_data:
+    if not rendered_items:
         text("(позиции не указаны)", F_SMALL)
 
-    for idx, it in enumerate(items_data, start=1):
-        try:
-            qty = float(it.get('quantity') or 1)
-        except Exception:
-            qty = 1.0
-        price = float(it.get('price_rub') or 0)
-        sm = float(it.get('sum_rub') or 0)
+    for idx, it in enumerate(rendered_items, start=1):
+        qty = _safe_float(it.get('quantity'), 1.0) or 1.0
+        price = _safe_float(it.get('price_rub'), 0.0) or 0.0
+        sm = _safe_float(it.get('sum_rub'), 0.0) or 0.0
         nds_code = it.get('nds')
-        nds_sum_rub = it.get('nds_sum_rub')  # уже в рублях
+        nds_sum_rub = _safe_float(it.get('nds_sum_rub'), None)  # уже в рублях
         product_type = it.get('productType')
         payment_type = it.get('paymentType')
-        name = (it.get('name') or '').strip()
+        name = str(it.get('name') or '').strip()
         wrapped = textwrap.wrap(name, width=42) or ['']
 
         # Row 1
@@ -527,81 +544,85 @@ def _render_receipt_png(r) -> bytes:
             d.text((margin_l + 30, state["y"]), cont[:42], font=F_TXT, fill='black')
             state["y"] += line_h
 
-        nds_label = NDS_LABEL_RU.get(nds_code, "НДС не облагается")
+        nds_label = _safe_map_get(NDS_LABEL_RU, nds_code, "НДС не облагается")
         text(f"   {nds_label}", F_SMALL)
 
         if nds_sum_rub is not None and nds_sum_rub > 0:
             text_right("   сумма НДС за товар", f"{nds_sum_rub:.2f}", F_SMALL)
 
         if product_type:
-            text(f"   {PRODUCT_TYPE_RU.get(product_type, '')}", F_SMALL)
+            text(f"   {_safe_map_get(PRODUCT_TYPE_RU, product_type, '')}", F_SMALL)
 
         if payment_type:
-            text(f"   {PAYMENT_TYPE_RU.get(payment_type, '')}", F_SMALL)
+            text(f"   {_safe_map_get(PAYMENT_TYPE_RU, payment_type, '')}", F_SMALL)
 
         state["y"] += 4
 
     hr()
 
     # ── Totals ─────────────────────────────────────────────────────────────
-    if r.total_sum is not None:
-        text_right("ИТОГО:", f"{float(r.total_sum):.2f}", F_TOTAL, F_TOTAL_NUM, dy=30)
-    if r.ecash_sum is not None and float(r.ecash_sum) > 0:
-        text_right("Безналичные", f"{float(r.ecash_sum):.2f}", F_LINE)
-    if r.cash_sum is not None and float(r.cash_sum) > 0:
-        text_right("Наличные", f"{float(r.cash_sum):.2f}", F_LINE)
-    if r.prepaid_sum is not None and float(r.prepaid_sum) > 0:
-        text_right("Аванс", f"{float(r.prepaid_sum):.2f}", F_LINE)
-    if r.nds_sum is not None:
-        try:
-            nds_total = float(r.nds_sum)
-        except Exception:
-            nds_total = None
+    total_val = _safe_float(getattr(r, 'total_sum', None), None)
+    if total_val is not None:
+        text_right("ИТОГО:", f"{total_val:.2f}", F_TOTAL, F_TOTAL_NUM, dy=30)
+    ecash_val = _safe_float(getattr(r, 'ecash_sum', None), None)
+    if ecash_val is not None and ecash_val > 0:
+        text_right("Безналичные", f"{ecash_val:.2f}", F_LINE)
+    cash_val = _safe_float(getattr(r, 'cash_sum', None), None)
+    if cash_val is not None and cash_val > 0:
+        text_right("Наличные", f"{cash_val:.2f}", F_LINE)
+    prepaid_val = _safe_float(getattr(r, 'prepaid_sum', None), None)
+    if prepaid_val is not None and prepaid_val > 0:
+        text_right("Аванс", f"{prepaid_val:.2f}", F_LINE)
+    raw_nds_sum = getattr(r, 'nds_sum', None)
+    if raw_nds_sum is not None:
+        nds_total = _safe_float(raw_nds_sum, None)
         if nds_total and nds_total > 0:
             text_right("НДС", f"{nds_total:.2f}", F_LINE)
         else:
-            text_right("НДС не облагается", f"{float(r.total_sum or 0):.2f}", F_LINE)
+            text_right("НДС не облагается", f"{total_val or 0.0:.2f}", F_LINE)
 
     hr()
 
     # ── Fiscal block ───────────────────────────────────────────────────────
-    if r.taxation_type is not None:
-        sno = TAXATION_RU.get(r.taxation_type, str(r.taxation_type))
+    tax_type = getattr(r, 'taxation_type', None)
+    if tax_type is not None:
+        sno = _safe_map_get(TAXATION_RU, tax_type, str(tax_type))
         text(f"ВИД НАЛОГООБЛОЖЕНИЯ {sno}", F_LINE)
-    if r.kkt_reg_id:
+    if getattr(r, 'kkt_reg_id', None):
         text(f"РЕГ. НОМЕР ККТ: {r.kkt_reg_id}", F_LINE)
-    if r.fiscal_drive_number:
+    if getattr(r, 'fiscal_drive_number', None):
         text(f"ФН: № {r.fiscal_drive_number}", F_LINE)
-    if r.fiscal_document_number:
+    if getattr(r, 'fiscal_document_number', None):
         text(f"ФД: № {r.fiscal_document_number}", F_LINE)
-    if r.fiscal_sign:
+    if getattr(r, 'fiscal_sign', None):
         text(f"ФПД: # {r.fiscal_sign}", F_LINE)
 
     hr()
 
     # ── Seller block ───────────────────────────────────────────────────────
-    if r.seller_name:
+    if getattr(r, 'seller_name', None):
         text(f"Пользователь: {r.seller_name}", F_LINE)
-    if r.retail_place_address:
+    if getattr(r, 'retail_place_address', None):
         text(f"Адрес расчета: {str(r.retail_place_address)[:90]}", F_LINE)
-    if r.retail_place:
+    if getattr(r, 'retail_place', None):
         text(f"Место расчета: {str(r.retail_place)[:90]}", F_LINE)
-    if r.seller_inn:
+    if getattr(r, 'seller_inn', None):
         text(f"ИНН {r.seller_inn}", F_LINE)
-    if r.receipt_datetime:
+    rcpt_dt = getattr(r, 'receipt_datetime', None)
+    if rcpt_dt:
         try:
-            text(f"Дата: {r.receipt_datetime.strftime('%d.%m.%Y %H.%M')}", F_LINE)
+            text(f"Дата: {rcpt_dt.strftime('%d.%m.%Y %H.%M')}", F_LINE)
         except Exception:
-            text(f"Дата: {r.receipt_datetime}", F_LINE)
+            text(f"Дата: {rcpt_dt}", F_LINE)
     request_number = raw.get('requestNumber')
     if request_number:
         text(f"Чек № {request_number}", F_LINE)
     shift_number = raw.get('shiftNumber')
     if shift_number:
         text(f"Смена № {shift_number}", F_LINE)
-    if r.operator:
+    if getattr(r, 'operator', None):
         text(f"Кассир {r.operator}", F_LINE)
-    if r.operator_inn:
+    if getattr(r, 'operator_inn', None):
         text(f"ИНН кассира: {r.operator_inn}", F_LINE)
 
     state["y"] += 12

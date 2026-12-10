@@ -380,3 +380,119 @@ def test_real_contract_template_renders_valid_ooxml_with_yellow_filled_fields():
     assert 'АНО "ВСКС" & Партнёры' in joined_yellow
     assert "ООО «ТестПоставка <VIP>»" in joined_yellow
     assert "декабря" in joined_yellow
+
+
+def test_collect_advance_contractors_dedup_order_and_fallback():
+    """collect_advance_contractors: items + receipts, дедуп по ИНН/имени, fallback и контекст."""
+    from app.services.documents.contexts_contractors import apply_advance_contractors_context, collect_advance_contractors
+    p_multi = SimpleNamespace(
+        purchase_method="advance",
+        contractor=SimpleNamespace(name="ООО «Головной»", inn="7700000000"),
+        items=[
+            SimpleNamespace(contractor=SimpleNamespace(name="ООО «Озон»", inn="7704217370"), contractor_name=None, contractor_inn=None),
+            SimpleNamespace(contractor=None, contractor_name="ИП Иванов И.И.", contractor_inn="770100000011"),
+            SimpleNamespace(contractor=None, contractor_name='ООО "ОЗОН"', contractor_inn="7704 217 370"),
+        ],
+    )
+    receipts = [
+        SimpleNamespace(seller_name="ИП Иванов Иван Иванович", seller_inn="770100000011"),
+        SimpleNamespace(seller_name="ООО «СДЭК»", seller_inn="7722327689"),
+        SimpleNamespace(seller_name="  ооо «сдэк» ", seller_inn=None),
+    ]
+    assert collect_advance_contractors(p_multi, receipts=receipts) == ["ООО «Озон»", "ИП Иванов И.И.", "ООО «СДЭК»"]
+    ctx = {"contractor_name": "ООО «Головной»", "contractor_short_name": "ООО «Головной»", "contractor_full_name": "ООО «Головной»"}
+    apply_advance_contractors_context(ctx, p_multi, receipts=receipts)
+    expected = "ООО «Озон», ИП Иванов И.И., ООО «СДЭК»"
+    assert (ctx["contractors_list"], ctx["contractors_count"]) == (expected, 3)
+    assert ctx["contractor_name"] == ctx["contractor_short_name"] == ctx["contractor_full_name"] == expected
+
+    p_single = SimpleNamespace(purchase_method="advance", contractor=SimpleNamespace(name="ООО «Один»", inn="7711111111"), items=[])
+    assert collect_advance_contractors(p_single) == ["ООО «Один»"]
+    ctx_s = {"contractor_name": "ООО «Один»", "contractor_short_name": "ООО «Один»", "contractor_full_name": "Общество «Один»"}
+    apply_advance_contractors_context(ctx_s, p_single)
+    assert ctx_s["contractors_list"] == "ООО «Один»" and ctx_s["contractor_full_name"] == "Общество «Один»"
+
+
+def test_template_variables_contains_contractors_list_and_renders_yellow():
+    """{{contractors_list}} есть в TEMPLATE_VARIABLES и подсвечивается жёлтым в .docx."""
+    from docx.oxml.ns import qn
+    from app.services.documents.template_variables import TEMPLATE_VARIABLES
+
+    vars_map = {v: desc for (v, desc, _, _) in TEMPLATE_VARIABLES if v}
+    assert "{{contractors_list}}" in vars_map and "запятую" in vars_map["{{contractors_list}}"].lower()
+
+    doc = docx.Document()
+    doc.add_paragraph("Поставщики: {{ contractors_list }}")
+    tpl_buf = BytesIO()
+    doc.save(tpl_buf)
+    tpl_buf.seek(0)
+    tpl = DocxTemplate(tpl_buf)
+    render_docx(tpl, {"contractors_list": "ООО «А», ИП Б"})
+    out = BytesIO()
+    tpl.save(out)
+    rendered = _assert_valid_ooxml_docx(out.getvalue())
+    yellow = [
+        "".join(t.text or "" for t in r.findall(qn("w:t")))
+        for p in rendered.paragraphs for r in p._p.findall(qn("w:r"))
+        if (rPr := r.find(qn("w:rPr"))) is not None
+        and (hl := rPr.find(qn("w:highlight"))) is not None and hl.get(qn("w:val")) == "yellow"
+    ]
+    assert any("ООО «А», ИП Б" in txt for txt in yellow)
+
+
+def test_receipt_attachments_collects_receipts_photos_pdfs_and_dedups(tmp_path):
+    """Сбор PNG: PurchaseReceipt (без raw_json) + JPEG с EXIF + PDF, без дубля из acceptance_docs."""
+    import asyncio, fitz
+    from app.services.documents.receipt_attachments import collect_receipt_png_paths_sync
+    from app.services.documents.stages_receipts import build_contract_items_and_receipts_context
+
+    jpg_path, pdf_path, dup_path = tmp_path / "photo.jpg", tmp_path / "scan.pdf", tmp_path / "check_1.png"
+    exif = Image.Exif()
+    exif[274] = 6  # Rotate 90 CW
+    Image.new("RGB", (200, 100), "navy").save(jpg_path, format="JPEG", exif=exif.tobytes())
+    pdf_doc = fitz.open()
+    for idx in range(2):
+        pdf_doc.new_page(width=200, height=300).insert_text((20, 40), f"Receipt page {idx + 1}")
+    pdf_doc.save(str(pdf_path))
+    pdf_doc.close()
+    Image.new("RGB", (50, 50), "white").save(dup_path)
+
+    purchase = SimpleNamespace(
+        id=99, purchase_method="advance", acceptance_docs=[{"type": "Чек", "receipt_id": 10, "file_id": 101}],
+        items=[SimpleNamespace(id=1, item_name="Товар", quantity=1, unit="шт", unit_price=100, total_price=100,
+                               vat_on_top=None, contractor=None, contractor_name="ООО «Магазин»", contractor_inn="7701234567")],
+        contractor=None, contract_items=[],
+    )
+    bare_receipt = SimpleNamespace(id=10, raw_json={"ticket": {"document": None}}, seller_name="ООО «Магазин»", seller_inn="7701234567")
+    files = [
+        SimpleNamespace(id=101, filepath=str(dup_path), filename="check_1.png", mime_type="image/png", content_hash="x"),
+        SimpleNamespace(id=102, filepath=str(jpg_path), filename="photo.jpg", mime_type="image/jpeg", content_hash="y"),
+        SimpleNamespace(id=103, filepath=str(pdf_path), filename="scan.pdf", mime_type="application/pdf", content_hash="z"),
+    ]
+    png_paths = collect_receipt_png_paths_sync(purchase, [bare_receipt], files)
+    try:
+        assert len(png_paths) == 4
+        with Image.open(png_paths[1]) as rotated:
+            assert rotated.size == (100, 200)
+    finally:
+        for p in png_paths:
+            if os.path.exists(p): os.unlink(p)
+
+    class _FakeDB:
+        async def execute(self, q):
+            sql = str(q)
+            rows = [bare_receipt] if "purchase_receipts" in sql else (files if "purchase_files" in sql else [])
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
+
+    with open(_ADVANCE_TPL, "rb") as fh:
+        tpl = DocxTemplate(BytesIO(fh.read()))
+    ctx: dict = {}
+    out_paths = asyncio.run(build_contract_items_and_receipts_context(ctx, purchase, _FakeDB(), tpl, 99, "service_note_advance"))
+    try:
+        assert len(out_paths) == len(ctx["receipts"]) == len(ctx["receipt_images"]) == 4
+        assert len(ctx["receipts_small"]) == len(ctx["receipts_full"]) == 4
+        assert (len(ctx["receipt_pairs"]), len(ctx["left_receipts"]), len(ctx["right_receipts"])) == (2, 2, 2)
+        assert ctx["contractors_list"] == "ООО «Магазин»"
+    finally:
+        for p in out_paths:
+            if os.path.exists(p): os.unlink(p)

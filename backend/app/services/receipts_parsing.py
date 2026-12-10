@@ -231,35 +231,47 @@ def _nds_code_to_rate_str(code) -> str | None:
 
 def _get_raw_receipt(r) -> dict:
     """Pull the FNS receipt sub-dict regardless of payload shape variant."""
-    raw = r.raw_json or {}
+    raw = getattr(r, 'raw_json', None) or {}
     if not isinstance(raw, dict):
         return {}
-    if 'ticket' in raw and isinstance(raw['ticket'], dict):
-        return raw.get('ticket', {}).get('document', {}).get('receipt', {}) or {}
-    if 'receipt' in raw and isinstance(raw['receipt'], dict):
-        return raw['receipt']
+    ticket = raw.get('ticket')
+    if isinstance(ticket, dict):
+        doc = ticket.get('document')
+        if isinstance(doc, dict):
+            rcpt = doc.get('receipt')
+            if isinstance(rcpt, dict):
+                return rcpt
+        return {}
+    rcpt = raw.get('receipt')
+    if isinstance(rcpt, dict):
+        return rcpt
     return raw
 
 
 def _build_qr_string(r) -> str:
     """Compose the canonical ФНС QR string `t=...&s=...&fn=...&i=...&fp=...&n=...`."""
     parts = []
-    if r.receipt_datetime:
+    dt = getattr(r, 'receipt_datetime', None)
+    if dt:
         try:
-            parts.append(f"t={r.receipt_datetime.strftime('%Y%m%dT%H%M')}")
+            parts.append(f"t={dt.strftime('%Y%m%dT%H%M')}")
         except Exception:
             pass
-    if r.total_sum is not None:
+    total_sum = getattr(r, 'total_sum', None)
+    if total_sum is not None:
         try:
-            parts.append(f"s={float(r.total_sum):.2f}")
+            parts.append(f"s={float(total_sum):.2f}")
         except Exception:
             pass
-    if r.fiscal_drive_number:
-        parts.append(f"fn={r.fiscal_drive_number}")
-    if r.fiscal_document_number:
-        parts.append(f"i={r.fiscal_document_number}")
-    if r.fiscal_sign:
-        parts.append(f"fp={r.fiscal_sign}")
+    fn = getattr(r, 'fiscal_drive_number', None)
+    if fn:
+        parts.append(f"fn={fn}")
+    fd = getattr(r, 'fiscal_document_number', None)
+    if fd:
+        parts.append(f"i={fd}")
+    fp = getattr(r, 'fiscal_sign', None)
+    if fp:
+        parts.append(f"fp={fp}")
     raw = _get_raw_receipt(r)
     op = raw.get('operationType') or 1
     parts.append(f"n={op}")

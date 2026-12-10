@@ -57,6 +57,7 @@ async def load_purchase_and_relations(db: AsyncSession, pid: int) -> Purchase:
         select(Purchase)
         .options(
             selectinload(Purchase.items).selectinload(PurchaseItem.product),
+            selectinload(Purchase.items).selectinload(PurchaseItem.contractor),
             selectinload(Purchase.contractor),
             selectinload(Purchase.feo_category),
             selectinload(Purchase.contract_items).selectinload(_ContractItem.product),  # Phase 27.1 CD-5: eager-load for docxtpl context (including ci.product)

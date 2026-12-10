@@ -7,7 +7,6 @@ DOCUMENT_GENERATION_FAILED 500 as the original "Phase 26-U" comment describes.
 import logging
 
 from fastapi import HTTPException
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from docxtpl import DocxTemplate, InlineImage
 from docx.shared import Cm as _Cm
@@ -15,6 +14,8 @@ from docx.shared import Cm as _Cm
 from app.models.purchase import Purchase
 from app.services.documents.doc_types import RECEIPTS_TABLE_MARKER
 from app.services.documents.contexts import _build_contract_items_context
+from app.services.documents.contexts_contractors import apply_advance_contractors_context
+from app.services.documents.receipt_attachments import collect_purchase_receipts_and_pngs
 
 logger = logging.getLogger(__name__)
 
@@ -32,15 +33,9 @@ async def build_contract_items_and_receipts_context(
 
         # Phase 26-R: receipts images for advance reports' service note
         if p.purchase_method == "advance":
-            import tempfile as _tempfile
-            from app.models.purchase_receipt import PurchaseReceipt as _PurchaseReceipt
-            from app.routers.purchase_receipts import _render_receipt_png as _rrpng
-            _receipts_q = await db.execute(
-                select(_PurchaseReceipt)
-                .where(_PurchaseReceipt.purchase_id == p.id)
-                .order_by(_PurchaseReceipt.id.asc())
-            )
-            _receipts = _receipts_q.scalars().all()
+            _receipts, receipt_png_paths = await collect_purchase_receipts_and_pngs(p, db)
+            apply_advance_contractors_context(context, p, receipts=_receipts)
+
             # Phase 26-fff: одно превью PNG используется для нескольких InlineImage
             # с разной шириной — для разных layouts в шаблоне.
             #   default (6.5cm) → одиночная колонка/полный текст СЗ
@@ -49,19 +44,13 @@ async def build_contract_items_and_receipts_context(
             receipt_images = []        # default 6.5 cm — backward compat
             receipt_images_small = []  # 4.5 cm — для 2-col layouts
             receipt_images_full = []   # 14 cm — для full-width layouts
-            receipt_png_paths = []     # Phase 26-ggg: пути PNG для post-render таблицы
-            for _r in _receipts:
+            for _png_path in receipt_png_paths:
                 try:
-                    _png_bytes = _rrpng(_r)
-                    _tmp = _tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-                    _tmp.write(_png_bytes)
-                    _tmp.close()
-                    receipt_png_paths.append(_tmp.name)
-                    receipt_images.append(InlineImage(tpl, _tmp.name, width=_Cm(6.5)))
-                    receipt_images_small.append(InlineImage(tpl, _tmp.name, width=_Cm(4.5)))
-                    receipt_images_full.append(InlineImage(tpl, _tmp.name, width=_Cm(14)))
+                    receipt_images.append(InlineImage(tpl, _png_path, width=_Cm(6.5)))
+                    receipt_images_small.append(InlineImage(tpl, _png_path, width=_Cm(4.5)))
+                    receipt_images_full.append(InlineImage(tpl, _png_path, width=_Cm(14)))
                 except Exception as _re:
-                    logging.getLogger(__name__).warning(f"render receipt {_r.id} skipped: {_re}")
+                    logger.warning("attach receipt png %s skipped: %s", _png_path, _re)
             context["receipts"] = receipt_images
             context["receipt_images"] = receipt_images  # alias
             context["receipts_small"] = receipt_images_small
@@ -86,6 +75,7 @@ async def build_contract_items_and_receipts_context(
             context["left_receipts"] = receipt_images_small[::2]
             context["right_receipts"] = receipt_images_small[1::2]
         else:
+            apply_advance_contractors_context(context, p, receipts=None)
             context["receipts"] = []
             context["receipt_images"] = []
             context["receipts_small"] = []

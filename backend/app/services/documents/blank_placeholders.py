@@ -70,6 +70,8 @@ _NEVER_BLANK: frozenset[str] = frozenset({
     "menu_lines",
     "form_summary",
     "description",
+    "receipts_table",
+    "receipts_list",
 })
 
 _MARKERS: tuple[str, ...] = (MISSING_CONTRACTOR_TEXT, MISSING_PURCHASE_TEXT)

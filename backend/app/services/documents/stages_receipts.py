@@ -5,6 +5,8 @@ Wraps the whole block in the same try/except → structured
 DOCUMENT_GENERATION_FAILED 500 as the original "Phase 26-U" comment describes.
 """
 import logging
+import re
+import zipfile
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,12 +14,57 @@ from docxtpl import DocxTemplate, InlineImage
 from docx.shared import Cm as _Cm
 
 from app.models.purchase import Purchase
-from app.services.documents.doc_types import RECEIPTS_TABLE_MARKER
+from app.services.documents.doc_types import RECEIPTS_LIST_MARKER, RECEIPTS_TABLE_MARKER
 from app.services.documents.contexts import _build_contract_items_context
 from app.services.documents.contexts_contractors import apply_advance_contractors_context
 from app.services.documents.receipt_attachments import collect_purchase_receipts_and_pngs
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_template_xml(tpl: DocxTemplate) -> str:
+    """Аккуратно читает XML тела шаблона до рендеринга, не ломая `tpl.init_docx()`."""
+    try:
+        if hasattr(tpl, "init_docx"):
+            tpl.init_docx(reload=False)
+        if hasattr(tpl, "get_xml"):
+            xml = tpl.get_xml() or ""
+            if hasattr(tpl, "patch_xml"):
+                xml = tpl.patch_xml(xml)
+            return xml
+    except Exception:
+        logger.debug("Failed to read template xml via tpl.get_xml()", exc_info=True)
+
+    tpl_file = getattr(tpl, "template_file", None)
+    if tpl_file is None:
+        return ""
+    saved_pos = None
+    try:
+        if hasattr(tpl_file, "tell") and hasattr(tpl_file, "seek"):
+            saved_pos = tpl_file.tell()
+            tpl_file.seek(0)
+        with zipfile.ZipFile(tpl_file, "r") as zf:
+            if "word/document.xml" in zf.namelist():
+                return zf.read("word/document.xml").decode("utf-8", errors="ignore")
+    except Exception:
+        logger.debug("Failed to read template xml from template_file", exc_info=True)
+    finally:
+        if saved_pos is not None:
+            try:
+                tpl_file.seek(saved_pos)
+            except Exception:
+                pass
+    return ""
+
+
+def _inspect_template_receipt_columns(tpl: DocxTemplate) -> tuple[bool, bool]:
+    """Определяет, какие из legacy-потоков left_receipts/right_receipts есть в шаблоне."""
+    xml = _extract_template_xml(tpl)
+    if not xml:
+        return False, False
+    has_left = bool(re.search(r"\bleft_receipts\b", xml))
+    has_right = bool(re.search(r"\bright_receipts\b", xml))
+    return has_left, has_right
 
 
 async def build_contract_items_and_receipts_context(
@@ -55,12 +102,12 @@ async def build_contract_items_and_receipts_context(
             context["receipt_images"] = receipt_images  # alias
             context["receipts_small"] = receipt_images_small
             context["receipts_full"] = receipt_images_full
-            # Phase 26-ggg: sentinel-маркер. Пользователь ставит {{ receipts_table }}
-            # в шаблон одним параграфом — после render текст становится
-            # RECEIPTS_TABLE_MARKER, post-process находит и заменяет на
-            # настоящую docx-таблицу 2-col с PNG чеков в каждой ячейке.
-            # Решает проблему clip'а inline-images в узких ячейках/параграфах.
+            # Phase 26-ggg: sentinel-маркеры. Пользователь ставит {{ receipts_table }}
+            # (2 колонки) или {{ receipts_list }} (1 колонка подряд) одним параграфом —
+            # после render текст становится маркером, post-process заменяет на
+            # настоящую docx-таблицу с PNG чеков в каждой ячейке.
             context["receipts_table"] = RECEIPTS_TABLE_MARKER
+            context["receipts_list"] = RECEIPTS_LIST_MARKER
             # Phase 26-LL: chunked в пары для таблицы 2 колонки в шаблоне СЗ
             receipt_pairs = []
             for _i in range(0, len(receipt_images_small), 2):
@@ -69,11 +116,19 @@ async def build_contract_items_and_receipts_context(
                 receipt_pairs.append({'left': _left, 'right': _right})
             context["receipt_pairs"] = receipt_pairs
             # Phase 26-RR: split на 2 потока для статичной таблицы 1×2 в шаблоне.
-            # left/right берут МАЛЫЕ изображения (4.5 cm) — таблица 2-колоночная,
-            # узкие ячейки. Старый шаблон с _Cm(6.5) клипал картинку и пользователь
-            # видел пустую узкую полоску.
-            context["left_receipts"] = receipt_images_small[::2]
-            context["right_receipts"] = receipt_images_small[1::2]
+            # Защита от одноколоночного кастомного шаблона (например ФАДМ_2026):
+            # если в шаблоне упомянут только один из потоков (только right_receipts
+            # или только left_receipts), отдаём ему ВСЕ чеки, а не половину.
+            has_left, has_right = _inspect_template_receipt_columns(tpl)
+            if has_right and not has_left:
+                context["left_receipts"] = receipt_images_small[::2]
+                context["right_receipts"] = list(receipt_images_small)
+            elif has_left and not has_right:
+                context["left_receipts"] = list(receipt_images_small)
+                context["right_receipts"] = receipt_images_small[1::2]
+            else:
+                context["left_receipts"] = receipt_images_small[::2]
+                context["right_receipts"] = receipt_images_small[1::2]
         else:
             apply_advance_contractors_context(context, p, receipts=None)
             context["receipts"] = []
@@ -84,6 +139,7 @@ async def build_contract_items_and_receipts_context(
             context["left_receipts"] = []
             context["right_receipts"] = []
             context["receipts_table"] = ""  # marker отсутствует — paragraph будет пустой
+            context["receipts_list"] = ""
             receipt_png_paths = []
     except HTTPException:
         raise

@@ -31,10 +31,11 @@ from lxml import etree
 from PIL import Image
 
 from app.services.documents.blank_placeholders import render_docx
+from app.services.documents.doc_types import RECEIPTS_LIST_MARKER, RECEIPTS_TABLE_MARKER
 from app.services.documents.docx_normalization import _normalize_docx_bytes
 from app.services.documents.docx_post import _strip_word_comments, strip_template_legend
 from app.services.documents.stages_finalize import finalize_response
-from app.services.documents.templates import build_safe_docx_filename
+from app.services.documents.templates import _insert_receipts_table_if_marker, build_safe_docx_filename
 
 
 _TEMPLATES_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "templates"))
@@ -50,17 +51,20 @@ def _render_advance_memo_bytes(context: dict, with_receipt_images: bool = False)
     ctx = dict(context)
     tmp_img = None
     try:
+        png_paths: list[str] = []
         if with_receipt_images:
             tmp_img = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
             Image.new("RGB", (120, 200), "white").save(tmp_img.name)
             tmp_img.close()
-            ctx["left_receipts"] = [InlineImage(tpl, tmp_img.name, width=Cm(4.5))]
-            ctx["right_receipts"] = [InlineImage(tpl, tmp_img.name, width=Cm(4.5))]
+            png_paths = [tmp_img.name]
+            ctx.setdefault("receipts_table", RECEIPTS_TABLE_MARKER)
+            ctx.setdefault("receipts_list", RECEIPTS_LIST_MARKER)
         else:
-            ctx.setdefault("left_receipts", [])
-            ctx.setdefault("right_receipts", [])
+            ctx.setdefault("receipts_table", "")
+            ctx.setdefault("receipts_list", "")
 
         render_docx(tpl, ctx)
+        _insert_receipts_table_if_marker(tpl.docx, png_paths)
         buf = BytesIO()
         tpl.save(buf)
         buf.seek(0)
@@ -492,7 +496,249 @@ def test_receipt_attachments_collects_receipts_photos_pdfs_and_dedups(tmp_path):
         assert len(out_paths) == len(ctx["receipts"]) == len(ctx["receipt_images"]) == 4
         assert len(ctx["receipts_small"]) == len(ctx["receipts_full"]) == 4
         assert (len(ctx["receipt_pairs"]), len(ctx["left_receipts"]), len(ctx["right_receipts"])) == (2, 2, 2)
+        assert ctx["receipts_table"] == RECEIPTS_TABLE_MARKER
+        assert ctx["receipts_list"] == RECEIPTS_LIST_MARKER
         assert ctx["contractors_list"] == "ООО «Магазин»"
     finally:
         for p in out_paths:
             if os.path.exists(p): os.unlink(p)
+
+
+def _make_15_receipts_fixture(tmp_path):
+    """Создаёт 15 PNG-чеков + purchase + fake db для тестов рендера чеков."""
+    pngs = []
+    files = []
+    for idx in range(15):
+        fpath = tmp_path / f"receipt_{idx + 1}.png"
+        Image.new("RGB", (180, 300), "white").save(fpath)
+        pngs.append(str(fpath))
+        files.append(SimpleNamespace(
+            id=200 + idx, filepath=str(fpath), filename=f"receipt_{idx + 1}.png",
+            mime_type="image/png", content_hash=f"h{idx}",
+        ))
+    purchase = SimpleNamespace(
+        id=150, purchase_method="advance",
+        acceptance_docs=[{"type": "Чек", "file_id": f.id} for f in files],
+        items=[SimpleNamespace(
+            id=1, item_name="Товар", quantity=1, unit="шт", unit_price=100, total_price=100,
+            vat_on_top=None, contractor=None, contractor_name="ООО «Поставщик-15»", contractor_inn="7701234567",
+        )],
+        contractor=None, contract_items=[],
+    )
+
+    class _FakeDB:
+        async def execute(self, q):
+            sql = str(q)
+            rows = files if "purchase_files" in sql else []
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
+
+    return purchase, _FakeDB(), pngs
+
+
+def _count_inline_pictures_in_table(tbl) -> int:
+    from docx.oxml.ns import qn
+    return len(tbl._tbl.findall(".//" + qn("w:drawing")))
+
+
+def test_single_column_left_or_right_receipts_gets_all_15_and_two_columns_split(tmp_path):
+    """Одноколоночный шаблон только с right_receipts или left_receipts получает ВСЕ 15 чеков;
+    шаблон с обоими потоками по-прежнему делит 8 + 7 = 15."""
+    import asyncio
+    from app.services.documents.stages_receipts import build_contract_items_and_receipts_context
+
+    purchase, fake_db, _ = _make_15_receipts_fixture(tmp_path)
+
+    def _build_tpl(cols_tags: list[str]) -> DocxTemplate:
+        d = docx.Document()
+        t = d.add_table(rows=1, cols=len(cols_tags))
+        for i, tag in enumerate(cols_tags):
+            t.rows[0].cells[i].text = f"{{% for r in {tag} %}}{{{{ r }}}}{{% endfor %}}"
+        buf = BytesIO()
+        d.save(buf)
+        buf.seek(0)
+        return DocxTemplate(buf)
+
+    for tag, expected_len in (("right_receipts", 15), ("left_receipts", 15)):
+        ctx: dict = {}
+        tpl = _build_tpl([tag])
+        out = asyncio.run(build_contract_items_and_receipts_context(ctx, purchase, fake_db, tpl, 150, "service_note_advance"))
+        try:
+            assert len(ctx[tag]) == expected_len
+            render_docx(tpl, ctx)
+            saved = BytesIO()
+            tpl.save(saved)
+            rendered = _assert_valid_ooxml_docx(saved.getvalue())
+            assert _count_inline_pictures_in_table(rendered.tables[0]) == 15
+        finally:
+            for p in out:
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    ctx_both: dict = {}
+    tpl_both = _build_tpl(["left_receipts", "right_receipts"])
+    out_both = asyncio.run(build_contract_items_and_receipts_context(ctx_both, purchase, fake_db, tpl_both, 150, "service_note_advance"))
+    try:
+        assert (len(ctx_both["left_receipts"]), len(ctx_both["right_receipts"])) == (8, 7)
+    finally:
+        for p in out_both:
+            if os.path.exists(p):
+                os.unlink(p)
+
+
+def test_receipts_table_and_receipts_list_markers_render_15_receipts_and_cell_placement(tmp_path):
+    """{{ receipts_table }} -> 8x2 (15 картинок); {{ receipts_list }} -> 15x1 (15 картинок);
+    работает и внутри ячейки таблицы шаблона, а пустой non-advance оставляет абзац пустым без жёлтого следа."""
+    from docx.oxml.ns import qn
+
+    _, _, pngs = _make_15_receipts_fixture(tmp_path)
+
+    # 1. {{ receipts_table }} -> 8x2, 15 картинок
+    d2 = docx.Document()
+    d2.add_paragraph("Чеки в 2 ряда:")
+    d2.add_paragraph("{{ receipts_table }}")
+    b2 = BytesIO()
+    d2.save(b2)
+    b2.seek(0)
+    t2 = DocxTemplate(b2)
+    render_docx(t2, {"receipts_table": RECEIPTS_TABLE_MARKER})
+    assert _insert_receipts_table_if_marker(t2.docx, pngs) is True
+    out2 = BytesIO()
+    t2.save(out2)
+    doc2 = _assert_valid_ooxml_docx(out2.getvalue())
+    assert len(doc2.tables) == 1
+    assert (len(doc2.tables[0].rows), len(doc2.tables[0].columns)) == (8, 2)
+    assert _count_inline_pictures_in_table(doc2.tables[0]) == 15
+
+    # 2. {{ receipts_list }} -> 15x1, 15 картинок
+    d1 = docx.Document()
+    d1.add_paragraph("Чеки подряд:")
+    d1.add_paragraph("{{ receipts_list }}")
+    b1 = BytesIO()
+    d1.save(b1)
+    b1.seek(0)
+    t1 = DocxTemplate(b1)
+    render_docx(t1, {"receipts_list": RECEIPTS_LIST_MARKER})
+    assert _insert_receipts_table_if_marker(t1.docx, pngs) is True
+    out1 = BytesIO()
+    t1.save(out1)
+    doc1 = _assert_valid_ooxml_docx(out1.getvalue())
+    assert len(doc1.tables) == 1
+    assert (len(doc1.tables[0].rows), len(doc1.tables[0].columns)) == (15, 1)
+    assert _count_inline_pictures_in_table(doc1.tables[0]) == 15
+
+    # 3. Маркер внутри ячейки таблицы шаблона
+    dc = docx.Document()
+    outer = dc.add_table(rows=1, cols=1)
+    outer.rows[0].cells[0].text = "{{ receipts_table }}"
+    bc = BytesIO()
+    dc.save(bc)
+    bc.seek(0)
+    tc = DocxTemplate(bc)
+    render_docx(tc, {"receipts_table": RECEIPTS_TABLE_MARKER})
+    assert _insert_receipts_table_if_marker(tc.docx, pngs[:3]) is True
+    outc = BytesIO()
+    tc.save(outc)
+    doc_c = _assert_valid_ooxml_docx(outc.getvalue())
+    nested_tables = doc_c.tables[0].rows[0].cells[0].tables
+    assert len(nested_tables) == 1
+    assert (len(nested_tables[0].rows), len(nested_tables[0].columns)) == (2, 2)
+    assert _count_inline_pictures_in_table(nested_tables[0]) == 3
+
+    # 4. Non-advance (пустой маркер) не печатает заглушку и не оставляет жёлтый след
+    de = docx.Document()
+    de.add_paragraph("{{ receipts_table }}")
+    de.add_paragraph("{{ receipts_list }}")
+    be = BytesIO()
+    de.save(be)
+    be.seek(0)
+    te = DocxTemplate(be)
+    render_docx(te, {"receipts_table": "", "receipts_list": ""})
+    assert _insert_receipts_table_if_marker(te.docx, []) is False
+    oute = BytesIO()
+    te.save(oute)
+    doc_e = _assert_valid_ooxml_docx(oute.getvalue())
+    assert all(p.text == "" for p in doc_e.paragraphs)
+    for p in doc_e.paragraphs:
+        for r in p._p.findall(qn("w:r")):
+            rPr = r.find(qn("w:rPr"))
+            hl = rPr.find(qn("w:highlight")) if rPr is not None else None
+            assert hl is None or hl.get(qn("w:val")) != "yellow"
+
+
+def test_updated_service_note_advance_template_renders_15_receipts_contractors_and_word_com(tmp_path):
+    """Обновлённый шаблон service_note_advance.docx чисто рендерится с 15 чеками,
+    {{contractors_list}}, жёлтой подсветкой, без комментариев, и открывается в Word COM (если установлен)."""
+    import asyncio
+    import subprocess
+    from docx.oxml.ns import qn
+    from app.services.documents.stages_receipts import build_contract_items_and_receipts_context
+    from app.services.documents.template_variables import TEMPLATE_VARIABLES
+
+    vars_order = [v for (v, _, _, _) in TEMPLATE_VARIABLES if v]
+    idx_contr = vars_order.index("{{contractors_list}}")
+    assert vars_order[idx_contr + 1] == "{{receipts_table}}"
+    assert vars_order[idx_contr + 2] == "{{receipts_list}}"
+
+    purchase, fake_db, _ = _make_15_receipts_fixture(tmp_path)
+    with open(_ADVANCE_TPL, "rb") as f:
+        raw_tpl = f.read()
+    with zipfile.ZipFile(BytesIO(raw_tpl), "r") as zf:
+        assert "word/comments.xml" not in zf.namelist()
+
+    norm_tpl, _ = _normalize_docx_bytes(raw_tpl)
+    tpl = DocxTemplate(BytesIO(norm_tpl))
+    ctx: dict = {
+        "customer_short_name": "АНО «ВСКС»",
+        "customer_signatory_name_genitive": "Е.В. Козееву",
+        "initiator_role": "Начальника отдела МТО",
+        "initiator_name": "Иванов И.И.",
+        "doc_kind": "advance",
+        "today": "10.12.2026",
+        "subject": "Закупка по авансовому отчёту",
+        "contract_price_num": "25 000,00",
+        "contract_price_words": "двадцать пять тысяч рублей 00 копеек",
+        "responsible_person": "Петров П.П.",
+        "service_deadline_date": "20.12.2026",
+        "feo_path": "1.2 Расходы на мероприятия",
+        "subsidy_name": "ФАДМ_2026",
+        "items": [{"num": 1, "name": "Расходный материал", "total_price": "25 000,00"}],
+    }
+    out_paths = asyncio.run(build_contract_items_and_receipts_context(ctx, purchase, fake_db, tpl, 150, "service_note_advance"))
+    try:
+        render_docx(tpl, ctx)
+        assert _insert_receipts_table_if_marker(tpl.docx, out_paths) is True
+        buf = BytesIO()
+        tpl.save(buf)
+        final_bytes = strip_template_legend(_strip_word_comments(buf.getvalue()))
+    finally:
+        for p in out_paths:
+            if os.path.exists(p):
+                os.unlink(p)
+
+    doc = _assert_valid_ooxml_docx(final_bytes)
+    assert len(doc.tables) == 1
+    assert (len(doc.tables[0].rows), len(doc.tables[0].columns)) == (8, 2)
+    assert _count_inline_pictures_in_table(doc.tables[0]) == 15
+
+    yellow_texts = [
+        "".join(t.text or "" for t in r.findall(qn("w:t")))
+        for p in doc.paragraphs for r in p._p.findall(qn("w:r"))
+        if (rPr := r.find(qn("w:rPr"))) is not None
+        and (hl := rPr.find(qn("w:highlight"))) is not None and hl.get(qn("w:val")) == "yellow"
+    ]
+    assert any("ООО «Поставщик-15»" in txt for txt in yellow_texts)
+
+    if sys.platform == "win32":
+        out_docx = tmp_path / "advance_15_receipts.docx"
+        out_docx.write_bytes(final_bytes)
+        ps_cmd = (
+            "$w = $null; try { "
+            "$w = New-Object -ComObject Word.Application; $w.Visible = $false; $w.DisplayAlerts = 0; "
+            f"$d = $w.Documents.Open('{str(out_docx)}', $false, $true); "
+            "Write-Output ('WORD_COM_OK:' + $d.Tables.Count + ':' + $d.InlineShapes.Count); "
+            "$d.Close([ref]$false) "
+            "} finally { if ($w) { $w.Quit([ref]$false) } }"
+        )
+        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=60)
+        assert res.returncode == 0, f"Word COM failed: {res.stderr}"
+        assert "WORD_COM_OK:1:15" in res.stdout

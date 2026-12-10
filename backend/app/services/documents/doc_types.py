@@ -12,11 +12,12 @@ TEMPLATES_DIR = "/app/templates"
 SUBSIDY_TEMPLATES_DIR = "/app/uploads/templates"
 
 
-# Phase 26-ggg: sentinel-маркер для post-render таблицы чеков.
-# Пользователь ставит {{ receipts_table }} в шаблон одним параграфом;
-# context подставляет эту строку; postprocess находит её и заменяет
-# параграф на настоящую docx-таблицу с PNG чеков в каждой ячейке.
+# Phase 26-ggg: sentinel-маркеры для post-render таблицы чеков.
+# Пользователь ставит {{ receipts_table }} (в 2 ряда) или {{ receipts_list }}
+# (подряд в 1 колонку) одним параграфом; context подставляет маркер;
+# postprocess находит его и заменяет на настоящую docx-таблицу с PNG чеков.
 RECEIPTS_TABLE_MARKER = "[[RECEIPTS_TABLE_2COL]]"
+RECEIPTS_LIST_MARKER = "[[RECEIPTS_LIST_1COL]]"
 
 # Владелец (28.10.2026, TASKS.md «без НМЦД» → «Не определена»): когда
 # публикация на Фабрикант идёт с выбором «Опубликовать без НМЦД»

@@ -27,8 +27,14 @@ from jinja2 import Environment
 from lxml import etree
 from markupsafe import Markup
 
+from .doc_types import RECEIPTS_LIST_MARKER, RECEIPTS_TABLE_MARKER
+
 FILL_START = "\uE001"
 FILL_END = "\uE002"
+_SENTINEL_MARKERS: frozenset[str] = frozenset({
+    RECEIPTS_TABLE_MARKER,
+    RECEIPTS_LIST_MARKER,
+})
 _FILL_SPLIT_RE = re.compile(f"({FILL_START}|{FILL_END})")
 _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 
@@ -91,6 +97,8 @@ def _finalize_filled(val: Any) -> Any:
         return val
     text = str(val)
     if not text or not text.strip():
+        return val
+    if text in _SENTINEL_MARKERS:
         return val
     # Игнорируем чисто-пустографки без букв/цифр ("____", "__.__.____", "—")
     if not any(ch.isalnum() for ch in text):

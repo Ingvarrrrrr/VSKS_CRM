@@ -13,6 +13,7 @@ from .doc_types import (
     TEMPLATES_DIR,
     SUBSIDY_TEMPLATES_DIR,
     RECEIPTS_TABLE_MARKER,
+    RECEIPTS_LIST_MARKER,
     DOC_TYPES,
     DOC_TYPE_FALLBACK_FILES,
     _PURCHASE_METHOD_LABELS,
@@ -23,6 +24,7 @@ from .doc_types import (
     VAT_EXEMPTION_ARTICLE_GPH_INDIVIDUAL,
     _GPH_INDIVIDUAL_CONTRACT_FORMS,
 )
+from .receipts_table import _insert_receipts_table_if_marker  # noqa: F401 — реэкспорт
 
 
 def _sanitize_subject(text: str, max_len: int = 50) -> str:
@@ -78,69 +80,6 @@ def build_safe_docx_filename(
     if len(stem) > max_stem:
         stem = stem[:max_stem].strip("._-")
     return f"{stem or 'Документ'}{ext}"
-
-
-def _insert_receipts_table_if_marker(
-    doc,
-    png_paths: list,
-    *,
-    cols: int = 2,
-    col_width_cm: float = 8.0,
-    img_width_cm: float = 7.5,
-) -> bool:
-    """Find paragraph containing RECEIPTS_TABLE_MARKER and replace it with
-    a real 2-col docx table containing the receipt PNGs.
-
-    Idempotent: if marker not present — no-op. If png_paths empty — marker
-    is cleared but no table is inserted. Returns True if table was inserted.
-
-    Why this exists: docxtpl InlineImage in a paragraph creates inline
-    images that clip in narrow cells / overlap with surrounding text
-    (Word renders very tall pictures behind subsequent paragraphs). A
-    proper <w:tbl> with fixed col widths and an InlineShape inside each
-    <w:tc> guarantees layout integrity.
-    """
-    from docx.shared import Cm as _Cm
-
-    target_para = None
-    for p in doc.paragraphs:
-        if RECEIPTS_TABLE_MARKER in p.text:
-            target_para = p
-            break
-    if target_para is None:
-        return False
-
-    if not png_paths:
-        # marker present but no receipts — clear marker text and leave para
-        for r in target_para.runs:
-            if RECEIPTS_TABLE_MARKER in r.text:
-                r.text = r.text.replace(RECEIPTS_TABLE_MARKER, "")
-        return False
-
-    rows = (len(png_paths) + cols - 1) // cols
-    table = doc.add_table(rows=rows, cols=cols)
-    table.autofit = False
-    for row in table.rows:
-        for c_idx in range(cols):
-            row.cells[c_idx].width = _Cm(col_width_cm)
-
-    for idx, png_path in enumerate(png_paths):
-        r, c = divmod(idx, cols)
-        cell = table.rows[r].cells[c]
-        # Cell creation always gives one empty paragraph — clear its runs
-        # then add the picture inside a fresh run.
-        para = cell.paragraphs[0]
-        for run in list(para.runs):
-            run.text = ""
-        para.add_run().add_picture(png_path, width=_Cm(img_width_cm))
-
-    # Move the freshly appended table from end-of-doc to the marker location,
-    # then delete the marker paragraph.
-    target_xml = target_para._p
-    table_xml = table._tbl
-    target_xml.addnext(table_xml)
-    target_xml.getparent().remove(target_xml)
-    return True
 
 
 def _subsidy_candidate_filenames(doc_type: str, template_file: str) -> list[str]:

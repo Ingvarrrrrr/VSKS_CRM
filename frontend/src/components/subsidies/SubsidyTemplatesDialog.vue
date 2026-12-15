@@ -35,7 +35,22 @@
               </v-tooltip>
             </template>
             <template #append>
-              <div class="d-flex gap-1">
+              <div class="d-flex align-center gap-1">
+                <v-tooltip text="Открыть конструктор и предпросмотр шаблона" location="top">
+                  <template #activator="{ props: builderTip }">
+                    <v-btn
+                      v-bind="builderTip"
+                      size="small"
+                      variant="tonal"
+                      color="deep-purple"
+                      prepend-icon="mdi-file-document-edit-outline"
+                      class="mr-1 text-none"
+                      @click="openBuilder(t.doc_type)"
+                    >
+                      Конструктор
+                    </v-btn>
+                  </template>
+                </v-tooltip>
                 <v-btn
                   v-if="t.has_custom || t.has_global"
                   icon="mdi-download" variant="text" size="small" color="indigo"
@@ -164,11 +179,20 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
+
+  <TemplateBuilderDialog
+    v-model="builderOpen"
+    :subsidy-id="templateSubsidy?.id ?? null"
+    :doc-type="builderDocType"
+    @saved="onBuilderSaved"
+  />
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useDisplay } from 'vuetify'
 import { useSubsidyTemplates } from '@/composables/subsidies/useSubsidyTemplates'
+import TemplateBuilderDialog from './TemplateBuilderDialog.vue'
 
 const { mobile } = useDisplay()
 
@@ -176,8 +200,22 @@ const {
   showTemplateDialog, templateSubsidy, subsidyTemplatesList, templateFileInputRef,
   varsSearch, varsSectionFilter, filteredVars, downloadSubsidyTemplate, triggerTemplateUpload,
   deleteSubsidyTemplate, onTemplateFileSelected, copyVar, downloadMarkupGuide,
-  openCopyTemplatesDialog,
+  openCopyTemplatesDialog, openTemplateDialog,
 } = useSubsidyTemplates()
+
+const builderOpen = ref(false)
+const builderDocType = ref<string | null>(null)
+
+function openBuilder(docType: string) {
+  builderDocType.value = docType
+  builderOpen.value = true
+}
+
+function onBuilderSaved() {
+  if (templateSubsidy.value) {
+    void openTemplateDialog(templateSubsidy.value)
+  }
+}
 // templateFileInputRef используется только через шаблонный ref="templateFileInputRef"
 // ниже (composable дёргает .click() из triggerTemplateUpload) — noUnusedLocals не видит
 // такое использование в статическом ref-атрибуте, поэтому оставляем явную отметку.

@@ -49,6 +49,7 @@ from app.routers import departments_import
 # и ".../versions/export-multi.xlsx" не должны перехватываться int-конвертером
 # ".../versions/{version_id:int}" из versions-роутера.
 from app.routers import subsidy_templates
+from app.routers import subsidy_template_editor
 from app.routers import subsidy_plan_graph_compare
 from app.routers import subsidy_plan_graph_versions
 from app.routers import subsidy_plan_graph_export
@@ -461,6 +462,7 @@ def register_routes(app: FastAPI) -> None:
     # Разрезание subsidies.py (Правило №5, 2026-09-07) — см. комментарий у импортов
     # выше про порядок: statics/compare ДО subsidies.router (catch-all "/{subsidy_id}").
     app.include_router(subsidy_templates.router)
+    app.include_router(subsidy_template_editor.router)
     app.include_router(subsidy_plan_graph_compare.router)
     app.include_router(subsidy_plan_graph_versions.router)
     app.include_router(subsidy_plan_graph_export.router)

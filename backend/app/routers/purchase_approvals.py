@@ -561,79 +561,38 @@ async def _collect_my_pending(db: AsyncSession, current_user: User) -> list[dict
             },
         })
 
-    # ── заявки (WishApproval) — см. wish_approvals.decide_wish_approval ──
-    wish_result = await db.execute(
-        select(WishApproval)
-        .where(
-            WishApproval.user_id == current_user.id,
-            WishApproval.status == "pending",
-        )
-        .order_by(WishApproval.created_at)
-    )
-    my_wish_approvals = wish_result.scalars().all()
-    my_pending_wa_wish_ids = {wa.wish_id for wa in my_wish_approvals}
-    for wa in my_wish_approvals:
-        wish = await db.get(Wish, wa.wish_id)
-        if not wish or wish.status != "submitted" or wish.stopped_at is not None:
-            continue
-
-        if wish.approval_mode == "sequential":
-            lower_pending = (await db.execute(
-                select(func.count()).select_from(WishApproval).where(
-                    WishApproval.wish_id == wa.wish_id,
-                    WishApproval.order_num < wa.order_num,
-                    WishApproval.status == "pending",
-                )
-            )).scalar() or 0
-            if lower_pending > 0:
-                continue  # ещё не очередь этого согласующего
-
+    # ── заявки (WishApproval + Wish.assigned_to) — единый источник (Правило №6) ──
+    from app.services.pending_wish_approvals import collect_pending_wish_entries_for_user
+    for entry in await collect_pending_wish_entries_for_user(db, current_user.id):
+        wish = entry.wish
+        wa = entry.approval
         amount = None
         if wish.estimated_price is not None:
             qty = float(wish.quantity) if wish.quantity is not None else 1.0
             amount = float(wish.estimated_price) * qty
 
-        out.append({
-            "kind": "wish",
-            "approval_id": wa.id,
-            "wish_id": wish.id,
-            "title": f"Заявка №{wish.id}: {wish.title or 'без названия'}",
-            "subtitle": f"{wa.role_name}: {wa.approver_full_name}" if wa.role_name else "",
-            "amount": amount,
-            "requested_at": wa.created_at.isoformat() if wa.created_at else None,
-            "link": f"/wishes?open={wish.id}",
-        })
-
-    # Заявки, где текущий пользователь назначен ответственным (Wish.assigned_to)
-    # и не имеет собственного шага pending в WishApproval (чтобы не дублировать и не
-    # показывать раньше очереди sequential-цепочки, если он сам в цепочке).
-    assigned_wishes_q = (
-        select(Wish)
-        .where(
-            Wish.status == "submitted",
-            Wish.stopped_at.is_(None),
-            Wish.assigned_to == current_user.id,
-        )
-        .order_by(Wish.created_at)
-    )
-    assigned_wishes = (await db.execute(assigned_wishes_q)).scalars().all()
-    for wish in assigned_wishes:
-        if wish.id in my_pending_wa_wish_ids:
-            continue
-        amount = None
-        if wish.estimated_price is not None:
-            qty = float(wish.quantity) if wish.quantity is not None else 1.0
-            amount = float(wish.estimated_price) * qty
-        out.append({
-            "kind": "wish",
-            "approval_id": -wish.id,
-            "wish_id": wish.id,
-            "title": f"Заявка №{wish.id}: {wish.title or 'без названия'}",
-            "subtitle": "На согласовании (ответственный)",
-            "amount": amount,
-            "requested_at": wish.created_at.isoformat() if wish.created_at else None,
-            "link": f"/wishes?open={wish.id}",
-        })
+        if wa is not None:
+            out.append({
+                "kind": "wish",
+                "approval_id": wa.id,
+                "wish_id": wish.id,
+                "title": f"Заявка №{wish.id}: {wish.title or 'без названия'}",
+                "subtitle": f"{wa.role_name}: {wa.approver_full_name}" if wa.role_name else "",
+                "amount": amount,
+                "requested_at": wa.created_at.isoformat() if wa.created_at else None,
+                "link": f"/wishes?open={wish.id}",
+            })
+        else:
+            out.append({
+                "kind": "wish",
+                "approval_id": -wish.id,
+                "wish_id": wish.id,
+                "title": f"Заявка №{wish.id}: {wish.title or 'без названия'}",
+                "subtitle": "На согласовании (ответственный)",
+                "amount": amount,
+                "requested_at": wish.created_at.isoformat() if wish.created_at else None,
+                "link": f"/wishes?open={wish.id}",
+            })
 
     # ── превышения плана ФЭО (PlanExcessApprovalStep) — см. plan_excess.decide_plan_excess_step ──
     step_result = await db.execute(

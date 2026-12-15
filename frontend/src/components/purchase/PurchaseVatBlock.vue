@@ -16,6 +16,7 @@
         <v-btn-toggle
           :model-value="vatMode || 'uniform'"
           density="compact" rounded="lg" color="primary" border mandatory
+          :disabled="!!readonly"
           :class="{ 'mobile-toggle-wrap': mobile }"
           @update:model-value="(v: string) => emit('update:vatMode', v)"
         >
@@ -28,6 +29,7 @@
             :model-value="selectedRate"
             :items="rateOptions"
             density="compact" variant="outlined" hide-details
+            :readonly="!!readonly"
             style="max-width:190px;min-width:160px"
             label="Ставка НДС"
             @update:model-value="onRateSelect"
@@ -35,6 +37,7 @@
           <v-text-field
             v-if="vatApplicable === false"
             :model-value="vatExemptionArticle"
+            :readonly="!!readonly"
             :label="vatExemptionAutoBasis
               ? 'Статья НК РФ (основание определено автоматически)'
               : (requireArticle ? 'Статья НК РФ *' : 'Статья НК РФ')"
@@ -68,6 +71,7 @@
           <v-btn-toggle
             :model-value="tzVatOnTop ? 'on_top' : 'included'"
             density="compact" rounded="lg" color="primary" border mandatory
+            :disabled="!!readonly"
             :class="{ 'mobile-toggle-wrap': mobile }"
             @update:model-value="(v: string) => emit('update:tzVatOnTop', v === 'on_top')"
           >
@@ -84,6 +88,7 @@
           <v-btn-toggle
             :model-value="contractVatOnTop ? 'on_top' : 'included'"
             density="compact" rounded="lg" color="primary" border mandatory
+            :disabled="!!readonly"
             :class="{ 'mobile-toggle-wrap': mobile }"
             @update:model-value="(v: string) => emit('update:contractVatOnTop', v === 'on_top')"
           >
@@ -143,6 +148,7 @@ const props = defineProps<{
   // Единственный источник решения «нужна ли статья прямо сейчас» —
   // PurchaseItemsEditor::props.isWishStage, сюда приходит уже готовым.
   requireArticle?: boolean
+  readonly?: boolean
 }>()
 
 const requireArticle = computed(() => props.requireArticle !== false)
@@ -186,7 +192,7 @@ const rateOptions = [
   { title: 'Не облагается', value: EXEMPT },
   { title: 'Ставка не указана', value: RATE_UNSET },
   ...VAT_RATE_OPTIONS
-    .filter(o => o.value !== null)
+    .filter(o => o.value !== null && o.value !== 'Без НДС' && Number.isFinite(Number(String(o.value).replace('%', ''))))
     .map(o => ({ title: o.title, value: Number(String(o.value).replace('%', '')) })),
 ]
 
@@ -205,6 +211,7 @@ function onRateSelect(v: string | number) {
   }
   if (v === EXEMPT) {
     emit('update:vatApplicable', false)
+    emit('update:vatRate', null)
     return
   }
   if (v === RATE_UNSET) {

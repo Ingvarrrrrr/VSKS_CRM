@@ -68,6 +68,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.wish_item import WishItem
 from app.models.purchase_item import PurchaseItem
 from app.services.item_contractor import set_item_contractor
+from app.services.item_types import derive_purchase_item_type
 
 
 async def sync_multi_purchase_from_wish(wish, purchases: list, db: AsyncSession) -> dict:
@@ -195,6 +196,7 @@ async def sync_multi_purchase_from_wish(wish, purchases: list, db: AsyncSession)
         items_changed: dict[int, list[dict]] = {p.id: [] for p in active_purchases}
         items_conflicted: dict[int, list[dict]] = {p.id: [] for p in active_purchases}
         items_kept_manual: dict[int, list[dict]] = {p.id: [] for p in active_purchases}
+        kept_manual_pis: dict[int, list[PurchaseItem]] = {p.id: [] for p in active_purchases}
         synced_items: list[PurchaseItem] = []
 
         for wi in wish_items:
@@ -268,6 +270,7 @@ async def sync_multi_purchase_from_wish(wish, purchases: list, db: AsyncSession)
                     })
                     await db.delete(pi)
                 else:
+                    kept_manual_pis[pi.purchase_id].append(pi)
                     items_kept_manual[pi.purchase_id].append({
                         "name": pi.item_name, "quantity": float(pi.quantity or 0), "amount": float(pi.total_price or 0),
                     })
@@ -279,6 +282,16 @@ async def sync_multi_purchase_from_wish(wish, purchases: list, db: AsyncSession)
         from decimal import Decimal as _DecMulti
         _synced_pids = {pi.purchase_id for pi in synced_items}
         for p in active_purchases:
+            if getattr(wish, 'executor_id', None):
+                p.assigned_user_id = wish.executor_id
+            _p_items = [pi for pi in synced_items if pi.purchase_id == p.id] + kept_manual_pis[p.id]
+            _derived_item_type = derive_purchase_item_type(
+                _p_items,
+                wish=wish,
+                contract_form=p.contract_form or getattr(wish, 'contract_form', None),
+            )
+            if _derived_item_type is not None:
+                p.item_type = _derived_item_type
             p.vat_mode = getattr(wish, 'vat_mode', None) or 'uniform'
             p.vat_applicable = getattr(wish, 'vat_applicable', None)
             p.vat_rate = getattr(wish, 'vat_rate', None)

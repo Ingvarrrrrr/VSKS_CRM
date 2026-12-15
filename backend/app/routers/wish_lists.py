@@ -47,17 +47,20 @@ async def _build_wishes_query(
     deadline_to: Optional[date] = None,
 ):
     """Общая видимость + доп. фильтры для GET /wishes/ и GET /wishes/counts."""
-    org_ids_filter = get_org_filter(current_user)
-    vis = await get_visible_subsidy_ids(current_user, db, "wishes")
-    if vis is not None:
-        null_branch = (
-            and_(Wish.subsidy_id.is_(None), Wish.org_id.in_(org_ids_filter))
-            if org_ids_filter is not None
-            else Wish.subsidy_id.is_(None)
-        )
-        q = q.where(or_(Wish.subsidy_id.in_(vis), null_branch))
-    elif org_ids_filter is not None:
-        q = q.where(Wish.org_id.in_(org_ids_filter))
+    # При assigned_to_me=True пользователь обязан видеть все заявки, где он явно
+    # назначен в WishApproval или Wish.assigned_to — независимо от видимости субсидий/орг.
+    if not assigned_to_me:
+        org_ids_filter = get_org_filter(current_user)
+        vis = await get_visible_subsidy_ids(current_user, db, "wishes")
+        if vis is not None:
+            null_branch = (
+                and_(Wish.subsidy_id.is_(None), Wish.org_id.in_(org_ids_filter))
+                if org_ids_filter is not None
+                else Wish.subsidy_id.is_(None)
+            )
+            q = q.where(or_(Wish.subsidy_id.in_(vis), null_branch))
+        elif org_ids_filter is not None:
+            q = q.where(Wish.org_id.in_(org_ids_filter))
 
     member_res = await db.execute(
         select(WishMember.wish_id).where(WishMember.user_id == current_user.id)

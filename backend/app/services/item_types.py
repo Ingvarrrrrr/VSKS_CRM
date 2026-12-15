@@ -52,6 +52,54 @@ def normalize_item_type(v: Optional[str]) -> Optional[str]:
     return None
 
 
+def derive_purchase_item_type(items, wish=None, contract_form: Optional[str] = None) -> Optional[str]:
+    """Единый источник типа закупки (`Purchase.item_type`: 'товар' | 'услуга' | 'mixed' | None).
+
+    Опирается на `normalize_item_type` и `item_type_split.kind_of` (ПРАВИЛО №6):
+    - все типизированные позиции товары -> 'товар';
+    - все типизированные позиции услуги/работы -> 'услуга';
+    - есть и товары, и услуги/работы -> 'mixed';
+    - если у позиций нет типов -> fallback на `wish.category` или `contract_form`
+      (`goods_single` -> 'товар', сервисные/ремонтные/ГПХ формы -> 'услуга').
+    """
+    from app.services.item_type_split import KIND_GOODS, KIND_SERVICES, kind_of
+
+    has_goods = False
+    has_services = False
+    for it in items or ():
+        raw_type = it.get("item_type") if isinstance(it, dict) else getattr(it, "item_type", None)
+        k = kind_of(raw_type)
+        if k == KIND_GOODS:
+            has_goods = True
+        elif k == KIND_SERVICES:
+            has_services = True
+
+    if has_goods and has_services:
+        return "mixed"
+    if has_goods:
+        return "товар"
+    if has_services:
+        return "услуга"
+
+    if wish is not None:
+        cat_type = normalize_item_type(getattr(wish, "category", None))
+        if cat_type == "товар":
+            return "товар"
+        if cat_type in ("услуга", "работа"):
+            return "услуга"
+        if contract_form is None:
+            contract_form = getattr(wish, "contract_form", None)
+
+    if contract_form:
+        cf = str(contract_form).strip()
+        if cf == "goods_single":
+            return "товар"
+        if cf.startswith("services") or cf.startswith("repair") or cf.startswith("gph_"):
+            return "услуга"
+
+    return None
+
+
 async def apply_item_type_to_product(
     db: AsyncSession, product_id: Optional[int], item_type: Optional[str]
 ) -> bool:

@@ -27,6 +27,10 @@ export function useWishItemsFeoAutosave(deps: {
 
   const wishItemsFeoSnapshot = ref<Map<number, { feo_category_id: number | null; feo_planned_item_id: number | null }>>(new Map())
   const wishFeoPerItemSnapshot = ref<boolean>(false)
+  const wishExecutionSnapshot = ref<{ executor_id: number | null; execution_deadline: string | null }>({
+    executor_id: null,
+    execution_deadline: null,
+  })
 
   function snapshotWishItemsFeo() {
     const m = new Map<number, { feo_category_id: number | null; feo_planned_item_id: number | null }>()
@@ -40,6 +44,10 @@ export function useWishItemsFeoAutosave(deps: {
     }
     wishItemsFeoSnapshot.value = m
     wishFeoPerItemSnapshot.value = !!wishForm.value.feo_per_item
+    wishExecutionSnapshot.value = {
+      executor_id: wishForm.value.executor_id ?? null,
+      execution_deadline: wishForm.value.execution_deadline || null,
+    }
   }
 
   const wishItemsFeoDirtyList = computed(() => {
@@ -74,6 +82,13 @@ export function useWishItemsFeoAutosave(deps: {
     )
   )
 
+  const wishExecutionDirty = computed(() =>
+    !!editingWishId.value && (
+      (wishForm.value.executor_id ?? null) !== wishExecutionSnapshot.value.executor_id ||
+      (wishForm.value.execution_deadline || null) !== wishExecutionSnapshot.value.execution_deadline
+    )
+  )
+
   function feoExecutionItemsPayload(): { id: number; feo_category_id: number | null; feo_planned_item_id: number | null }[] {
     const isAdv = editingWish.value?.source === 'advance_report'
     const effectivePerItem = !!wishForm.value.feo_per_item
@@ -98,6 +113,10 @@ export function useWishItemsFeoAutosave(deps: {
           it.feo_planned_item_id = si.feo_planned_item_id ?? null
         }
       }
+    }
+    if (editingWish.value && serverWish) {
+      if (serverWish.executor_id !== undefined) (editingWish.value as any).executor_id = serverWish.executor_id
+      if (serverWish.execution_deadline !== undefined) (editingWish.value as any).execution_deadline = serverWish.execution_deadline
     }
     snapshotWishItemsFeo()
     wishFormSavedSnapshot.value = wishPayloadSnapshotJson()
@@ -130,6 +149,9 @@ export function useWishItemsFeoAutosave(deps: {
   watch(wishFeoHeaderDirty, (dirty) => {
     if (dirty && feoAutosaveApplicable.value) scheduleFeoAutosave()
   })
+  watch(wishExecutionDirty, (dirty) => {
+    if (dirty && feoAutosaveApplicable.value && !form.wishDialogLoading.value) scheduleFeoAutosave()
+  })
   // Если пока тикал debounce статус заявки перестал быть submitted/approved — гасим
   // таймер без отправки: сработавший PATCH всё равно был бы отклонён backend'ом 400-й.
   watch(feoAutosaveApplicable, (applicable) => {
@@ -149,14 +171,22 @@ export function useWishItemsFeoAutosave(deps: {
     if (!feoAutosaveApplicable.value) return true
     if (!editingWishId.value) return true
     const headerDirty = wishFeoHeaderDirty.value
-    if (wishItemsFeoDirtyList.value.length === 0 && !headerDirty) return true
-    const items = feoExecutionItemsPayload()
-    const body: any = { items }
+    const executionDirty = wishExecutionDirty.value
+    const itemsDirty = wishItemsFeoDirtyList.value.length > 0
+    if (!itemsDirty && !headerDirty && !executionDirty) return true
+    const body: any = {}
+    if (itemsDirty) {
+      body.items = feoExecutionItemsPayload()
+    }
     if (headerDirty) {
       body.feo_per_item = wishForm.value.feo_per_item
       if (!wishForm.value.feo_per_item && wishFeoSelected.value != null) {
         body.feo_category_id = wishFeoSelected.value
       }
+    }
+    if (executionDirty) {
+      body.executor_id = wishForm.value.executor_id ?? null
+      body.execution_deadline = wishForm.value.execution_deadline || null
     }
     feoAutosaveSaving.value = true
     const p = (async (): Promise<boolean> => {
@@ -167,10 +197,14 @@ export function useWishItemsFeoAutosave(deps: {
           suppressErrorDialog: true,
         })
         applyFeoExecutionSuccess(headerDirty ? body.feo_category_id : undefined, res)
-        showSnack(headerDirty ? 'ФЭО заявки и позиций сохранено' : 'ФЭО сохранено', 'success', { duration: 2000 })
+        if (itemsDirty || headerDirty) {
+          showSnack(headerDirty ? 'ФЭО заявки и позиций сохранено' : 'ФЭО сохранено', 'success', { duration: 2000 })
+        } else {
+          showSnack('Исполнитель / срок исполнения сохранены', 'success', { duration: 2000 })
+        }
         return true
       } catch (e: any) {
-        showSnack(`Автосохранение ФЭО не удалось: ${describeFeoExecutionError(e, headerDirty)}`, 'error')
+        showSnack(`Автосохранение не удалось: ${describeFeoExecutionError(e, headerDirty)}`, 'error')
         return false
       } finally {
         feoAutosaveSaving.value = false
@@ -191,7 +225,7 @@ export function useWishItemsFeoAutosave(deps: {
       const ok = await feoAutosaveInFlight
       if (!ok) return false
     }
-    if (wishItemsFeoDirtyList.value.length === 0 && !wishFeoHeaderDirty.value) return true
+    if (wishItemsFeoDirtyList.value.length === 0 && !wishFeoHeaderDirty.value && !wishExecutionDirty.value) return true
     return runFeoAutosave()
   }
 

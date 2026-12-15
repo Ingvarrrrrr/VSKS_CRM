@@ -115,11 +115,21 @@ export function totalWithVat(item: VatLike): number {
  * см. комментарий у VAT_RATE_OPTIONS). A bare number → "<n>%". Anything else
  * as-is.
  */
+const EXEMPT_VAT_ALIASES = new Set([
+  'без ндс',
+  'не облагается',
+  'не облагается ндс',
+  'exempt',
+  'none',
+  'without_vat',
+])
+
 export function normalizeVatRate(v: any): string | null {
-  if (v == null || v === '') return null
-  if (v === 'Без НДС') return 'Без НДС'
-  const s = String(v)
-  return /^\d+(?:\.\d+)?$/.test(s.trim()) ? s.trim() + '%' : s
+  if (v == null) return null
+  const trimmed = String(v).trim()
+  if (!trimmed) return null
+  if (EXEMPT_VAT_ALIASES.has(trimmed.toLowerCase())) return 'Без НДС'
+  return /^\d+(?:\.\d+)?$/.test(trimmed) ? `${trimmed}%` : trimmed
 }
 
 // 2026-10-02 (владелец, после приёмки): построчный флаг «НДС сверху» в

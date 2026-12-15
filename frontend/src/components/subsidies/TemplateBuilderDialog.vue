@@ -419,6 +419,15 @@ function requestClose() {
   padding: 4px 6px;
   vertical-align: top;
 }
+.a4-editor :deep(table[data-borderless="1"] td),
+.a4-editor :deep(table[data-borderless="1"] th) {
+  border: 1px dashed #cbd5e1 !important;
+}
+.a4-preview :deep(table[data-borderless="1"]),
+.a4-preview :deep(table[data-borderless="1"] td),
+.a4-preview :deep(table[data-borderless="1"] th) {
+  border: none !important;
+}
 .a4-sheet :deep(img) {
   max-width: 100%;
   height: auto;

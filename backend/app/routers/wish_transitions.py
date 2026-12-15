@@ -459,9 +459,9 @@ async def patch_wish_execution(
                 detail="Право на перераспределение позиций заявки по категориям ФЭО не выдано, обратитесь к администратору",
             )
 
-    if body.executor_id is not None:
+    if 'executor_id' in body.model_fields_set:
         wish.executor_id = body.executor_id
-    if body.execution_deadline is not None:
+    if 'execution_deadline' in body.model_fields_set:
         wish.execution_deadline = body.execution_deadline
     if body.event_id is not None:
         wish.event_id = body.event_id

@@ -272,10 +272,11 @@ async def render_template_preview(
     source_mode, used_pid, used_label = "demo", None, None
 
     try:
+        tpl_path, _, _, _ = resolve_template_path_for_editor(doc_type, subsidy_id)
         if html is not None:
-            tpl = DocxTemplate(BytesIO(editor_html_to_docx_bytes(html)))
+            base_path = tpl_path if os.path.exists(tpl_path) else None
+            tpl = DocxTemplate(BytesIO(editor_html_to_docx_bytes(html, base_docx_path=base_path)))
         else:
-            tpl_path, _, _, _ = resolve_template_path_for_editor(doc_type, subsidy_id)
             if not os.path.exists(tpl_path):
                 return {
                     "ok": False, "preview_html": "", "docx_bytes": None, "source_mode": "demo",

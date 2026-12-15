@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 from bs4 import BeautifulSoup, NavigableString, Tag
@@ -17,7 +19,6 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
-from docx.table import Table
 from docx.text.paragraph import Paragraph
 from PIL import Image
 
@@ -32,6 +33,7 @@ from .template_html_sanitize import (  # noqa: F401
     sanitize_editor_html,
     split_by_style,
 )
+from .template_html_table import render_table_to_doc
 
 MAX_IMAGE_WIDTH_CM = 15.0
 MAX_DECODED_IMAGE_BYTES = 10 * 1024 * 1024
@@ -206,73 +208,20 @@ def _render_inline_tokens_to_paragraph(para: Paragraph, tokens: list[tuple[str, 
             para.add_run().add_picture(bio, width=Cm(width_cm))
 
 
-def _apply_paragraph_align(para: Paragraph, el: Tag) -> None:
+def _apply_paragraph_align(para: Paragraph, el: Tag, default_align: str = "") -> None:
     css = parse_css_props(el.get("style"))
-    align = (css.get("text-align") or el.get("align") or "").strip().lower()
+    align = (css.get("text-align") or el.get("align") or default_align or "").strip().lower()
     if align in ALIGN_TO_DOCX:
         para.alignment = ALIGN_TO_DOCX[align]
 
 
-def _set_table_borders(table: Table) -> None:
-    borders = OxmlElement("w:tblBorders")
-    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
-        b = OxmlElement(f"w:{side}")
-        b.set(qn("w:val"), "single")
-        b.set(qn("w:sz"), "4")
-        b.set(qn("w:space"), "0")
-        b.set(qn("w:color"), "808080")
-        borders.append(b)
-    table._tbl.tblPr.append(borders)
-
-
-def _render_table_to_doc(container, tbl_tag: Tag) -> None:
-    tr_tags: list[Tag] = []
-    for child in tbl_tag.children:
-        if not isinstance(child, Tag):
-            continue
-        cname = (child.name or "").lower()
-        if cname == "tr":
-            tr_tags.append(child)
-        elif cname in ("thead", "tbody", "tfoot"):
-            tr_tags.extend(child.find_all("tr", recursive=False))
-    if not tr_tags:
-        return
-
-    occupied: set[tuple[int, int]] = set()
-    placements: list[tuple[int, int, int, int, Tag]] = []
-    max_cols = 0
-    for r_idx, tr in enumerate(tr_tags):
-        c_idx = 0
-        for cell_tag in tr.find_all(["th", "td"], recursive=False):
-            while (r_idx, c_idx) in occupied:
-                c_idx += 1
-            cs = max(1, int(cell_tag.get("colspan") or 1)) if str(cell_tag.get("colspan") or "").isdigit() else 1
-            rs = max(1, int(cell_tag.get("rowspan") or 1)) if str(cell_tag.get("rowspan") or "").isdigit() else 1
-            placements.append((r_idx, c_idx, cs, rs, cell_tag))
-            for rr in range(r_idx, r_idx + rs):
-                for cc in range(c_idx, c_idx + cs):
-                    occupied.add((rr, cc))
-            c_idx += cs
-            max_cols = max(max_cols, c_idx)
-
-    if max_cols == 0:
-        return
-    table = container.add_table(rows=len(tr_tags), cols=max_cols)
-    _set_table_borders(table)
-
-    for r_idx, c_idx, cs, rs, cell_tag in placements:
-        cell = table.cell(r_idx, c_idx)
-        if cs > 1 or rs > 1:
-            cell = cell.merge(table.cell(min(len(tr_tags) - 1, r_idx + rs - 1), min(max_cols - 1, c_idx + cs - 1)))
-        css = parse_css_props(cell_tag.get("style"))
-        bg_hex = parse_color_hex(css.get("background-color") or css.get("background"))
-        if bg_hex and bg_hex != "FFFFFF":
-            shd = OxmlElement("w:shd")
-            shd.set(qn("w:val"), "clear")
-            shd.set(qn("w:color"), "auto")
-            shd.set(qn("w:fill"), bg_hex)
-            cell._tc.get_or_add_tcPr().append(shd)
-        _render_container_blocks(cell, cell_tag, base_style={"bold": cell_tag.name.lower() == "th"}, reuse_first_p=True)
+def _render_table_to_doc(container, tbl_tag: Tag, *, avail_twips: int = 9638) -> None:
+    render_table_to_doc(
+        container,
+        tbl_tag,
+        avail_twips=avail_twips,
+        render_blocks_fn=_render_container_blocks,
+    )
 
 
 def _render_container_blocks(
@@ -281,6 +230,8 @@ def _render_container_blocks(
     *,
     base_style: dict[str, Any] | None = None,
     reuse_first_p: bool = False,
+    avail_twips: int = 9638,
+    default_align: str = "",
 ) -> None:
     used_first_p = False
 
@@ -295,7 +246,12 @@ def _render_container_blocks(
                 except Exception:
                     pass
             return p
-        return container.add_paragraph(style=style_name) if style_name else container.add_paragraph()
+        if style_name:
+            try:
+                return container.add_paragraph(style=style_name)
+            except Exception:
+                return container.add_paragraph()
+        return container.add_paragraph()
 
     inline_buf: list[Any] = []
 
@@ -307,7 +263,10 @@ def _render_container_blocks(
             _collect_inline_tokens(item, dict(base_style or {}), tokens)
         inline_buf.clear()
         if tokens and not all(k == "text" and not v.strip() for k, v, _ in tokens):
-            _render_inline_tokens_to_paragraph(_new_para(), tokens)
+            p = _new_para()
+            if default_align and default_align in ALIGN_TO_DOCX:
+                p.alignment = ALIGN_TO_DOCX[default_align]
+            _render_inline_tokens_to_paragraph(p, tokens)
 
     for child in html_node.children:
         if isinstance(child, NavigableString):
@@ -323,23 +282,23 @@ def _render_container_blocks(
 
         _flush_inline()
         if name == "table":
-            _render_table_to_doc(container, child)
+            _render_table_to_doc(container, child, avail_twips=avail_twips)
         elif name in ("ul", "ol"):
             style_name = "List Bullet" if name == "ul" else "List Number"
             for li in child.find_all("li", recursive=False):
                 p = _new_para(style_name)
-                _apply_paragraph_align(p, li)
+                _apply_paragraph_align(p, li, default_align=default_align)
                 tokens: list[tuple[str, Any, dict[str, Any]]] = []
                 for sub in li.children:
                     if not (isinstance(sub, Tag) and (sub.name or "").lower() in ("ul", "ol")):
                         _collect_inline_tokens(sub, dict(base_style or {}), tokens)
                 _render_inline_tokens_to_paragraph(p, tokens)
                 for nested in li.find_all(["ul", "ol"], recursive=False):
-                    _render_container_blocks(container, nested, base_style=base_style)
+                    _render_container_blocks(container, nested, base_style=base_style, avail_twips=avail_twips, default_align=default_align)
         elif name in _HEADING_SIZES_PT:
             level = int(name[1])
             p = _new_para(f"Heading {level}" if level <= 4 else None)
-            _apply_paragraph_align(p, child)
+            _apply_paragraph_align(p, child, default_align=default_align)
             h_style = dict(base_style or {})
             h_style.setdefault("bold", True)
             h_style.setdefault("size_pt", _HEADING_SIZES_PT[name])
@@ -347,10 +306,10 @@ def _render_container_blocks(
             _collect_inline_tokens(child, h_style, tokens)
             _render_inline_tokens_to_paragraph(p, tokens)
         elif name == "div" and any(isinstance(c, Tag) and (c.name or "").lower() in _BLOCK_TAGS for c in child.children):
-            _render_container_blocks(container, child, base_style=base_style)
+            _render_container_blocks(container, child, base_style=base_style, avail_twips=avail_twips, default_align=default_align)
         else:
             p = _new_para()
-            _apply_paragraph_align(p, child)
+            _apply_paragraph_align(p, child, default_align=default_align)
             tokens = []
             _collect_inline_tokens(child, dict(base_style or {}), tokens)
             _render_inline_tokens_to_paragraph(p, tokens)
@@ -358,19 +317,33 @@ def _render_container_blocks(
     _flush_inline()
 
 
-def editor_html_to_docx_bytes(html: str) -> bytes:
+def editor_html_to_docx_bytes(html: str, base_docx_path: str | Path | None = None) -> bytes:
     """Конвертирует HTML из визуального конструктора в валидный .docx (байты)."""
     soup = BeautifulSoup(sanitize_editor_html(html or ""), "html.parser")
     root = soup.body if soup.body is not None else soup
 
-    doc = Document()
-    for sec in doc.sections:
-        sec.top_margin = Cm(2.0)
-        sec.bottom_margin = Cm(2.0)
-        sec.left_margin = Cm(2.0)
-        sec.right_margin = Cm(2.0)
+    if base_docx_path and os.path.exists(str(base_docx_path)):
+        doc = Document(str(base_docx_path))
+        body = doc.element.body
+        w_sectpr = qn("w:sectPr")
+        for child in list(body):
+            if child.tag != w_sectpr:
+                body.remove(child)
+    else:
+        doc = Document()
+        for sec in doc.sections:
+            sec.top_margin = Cm(2.0)
+            sec.bottom_margin = Cm(2.0)
+            sec.left_margin = Cm(2.0)
+            sec.right_margin = Cm(2.0)
 
-    _render_container_blocks(doc, root)
+    avail_twips = 9638
+    if doc.sections:
+        sec0 = doc.sections[0]
+        if sec0.page_width and sec0.left_margin is not None and sec0.right_margin is not None:
+            avail_twips = max(1440, int(sec0.page_width.twips - sec0.left_margin.twips - sec0.right_margin.twips))
+
+    _render_container_blocks(doc, root, avail_twips=avail_twips)
     buf = BytesIO()
     doc.save(buf)
     return buf.getvalue()

@@ -34,6 +34,7 @@ from app.models.purchase_item import PurchaseItem
 from app.models.purchase_event import PurchaseEvent, PurchaseMember
 from app.models.subsidy import Subsidy
 from app.models.user import User
+from app.services.item_types import derive_purchase_item_type
 
 LOCKED_STATUSES = {"contracted", "delivered", "paid"}
 
@@ -353,6 +354,7 @@ async def split_purchase_core(
                 feo_per_item=part_feo_per_item,
                 item_name=new_subject or f"Закупка #{purchase.id}",
                 subject=new_subject,
+                item_type=derive_purchase_item_type(group_items, contract_form=purchase.contract_form) or purchase.item_type,
                 planned_total_price=total,
                 total_nmck=total,
                 nmck=total,
@@ -365,10 +367,19 @@ async def split_purchase_core(
                 service_note_text=purchase.service_note_text,
                 service_note_by=purchase.service_note_by,
                 parent_purchase_id=purchase.id,
+                contract_form=purchase.contract_form,
+                vat_mode=purchase.vat_mode or "uniform",
+                vat_applicable=purchase.vat_applicable,
+                vat_rate=purchase.vat_rate,
+                vat_exemption_article=purchase.vat_exemption_article,
+                tz_vat_on_top=bool(purchase.tz_vat_on_top),
+                contract_vat_on_top=bool(purchase.contract_vat_on_top),
             )
             if stage_status:
                 for f in STAGE_CONTRACT_FIELDS:
                     setattr(new_p, f, getattr(purchase, f))
+                if not new_p.vat_mode:
+                    new_p.vat_mode = "uniform"
             db.add(new_p)
             await db.flush()
             created_ids.append(new_p.id)

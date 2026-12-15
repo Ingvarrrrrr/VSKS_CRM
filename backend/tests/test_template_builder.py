@@ -239,6 +239,94 @@ def test_router_validation_and_save_html_422_on_broken_jinja(monkeypatch, tmp_pa
     assert expected_file.exists()
     assert saved["size"] == expected_file.stat().st_size
 
+    # 4) Повторное сохранение создаёт бэкап {dest}.bak
+    saved_v2 = asyncio.run(ste.save_template_from_html(
+        subsidy_id=77,
+        doc_type="service_note_delivery",
+        body=ste.TemplateSaveHtmlRequest(html="<p><b>Шаблон v2</b></p>"),
+        db=None,
+        current_user=None,
+    ))
+    assert saved_v2["ok"] is True
+    bak_file = tmp_path / "subsidies" / "77" / "service_note_delivery.docx.bak"
+    assert bak_file.exists()
+
+
+def test_borderless_table_and_column_widths_roundtrip():
+    src_html = (
+        '<table data-borderless="1" style="border-collapse:collapse;width:100%;border:none">'
+        '<tr>'
+        '<td style="border:none;width:70.0%;vertical-align:middle;text-align:left">Директор</td>'
+        '<td style="border:none;width:30.0%;vertical-align:bottom;text-align:right">И.И. Иванов</td>'
+        '</tr>'
+        '</table>'
+    )
+    docx_bytes = editor_html_to_docx_bytes(src_html)
+    doc = Document(BytesIO(docx_bytes))
+    assert len(doc.tables) == 1
+
+    tbl = doc.tables[0]._tbl
+    borders = tbl.tblPr.find(qn("w:tblBorders"))
+    assert borders is not None
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = borders.find(qn(f"w:{side}"))
+        assert el is not None
+        assert el.get(qn("w:val")) == "none"
+
+    grid_cols = [int(g.get(qn("w:w"))) for g in tbl.tblGrid.findall(qn("w:gridCol"))]
+    assert len(grid_cols) == 2
+    assert pytest.approx(grid_cols[0] / sum(grid_cols), abs=0.02) == 0.70
+    assert pytest.approx(grid_cols[1] / sum(grid_cols), abs=0.02) == 0.30
+
+    out_html = docx_to_editor_html(docx_bytes)
+    assert 'data-borderless="1"' in out_html
+    assert "border:none" in out_html
+    assert "width:70.0%" in out_html
+    assert "width:30.0%" in out_html
+    assert "vertical-align:middle" in out_html
+    assert "vertical-align:bottom" in out_html
+
+
+def test_order_purchase_tbl2_roundtrip_preserves_borderless_widths_and_margins():
+    tpl_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "templates", "order_purchase.docx")
+    )
+    assert os.path.exists(tpl_path)
+
+    orig_doc = Document(tpl_path)
+    orig_sec = orig_doc.sections[0]
+
+    editor_html = docx_to_editor_html(tpl_path)
+    assert 'data-borderless="1"' in editor_html
+    assert "50.5%" in editor_html
+    assert "49.5%" in editor_html
+
+    roundtrip_bytes = editor_html_to_docx_bytes(editor_html, base_docx_path=tpl_path)
+    rt_doc = Document(BytesIO(roundtrip_bytes))
+
+    # Поля страницы сохраняются из базового шаблона, а не сбрасываются к 2.0 см
+    rt_sec = rt_doc.sections[0]
+    assert abs(rt_sec.left_margin - orig_sec.left_margin) < 5000
+    assert abs(rt_sec.right_margin - orig_sec.right_margin) < 5000
+    assert abs(rt_sec.top_margin - orig_sec.top_margin) < 5000
+
+    # Таблица tbl[2] (должность и ФИО) остаётся без рамок и с ширинами ~50.5%/49.5%
+    assert len(rt_doc.tables) >= 3
+    tbl2 = rt_doc.tables[2]._tbl
+    borders2 = tbl2.tblPr.find(qn("w:tblBorders"))
+    assert borders2 is not None
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = borders2.find(qn(f"w:{side}"))
+        assert el is not None and el.get(qn("w:val")) == "none"
+
+    grid_cols2 = [int(g.get(qn("w:w"))) for g in tbl2.tblGrid.findall(qn("w:gridCol"))]
+    assert len(grid_cols2) == 2
+    assert pytest.approx(grid_cols2[0] / sum(grid_cols2), abs=0.02) == 0.505
+
+    rt_html = docx_to_editor_html(roundtrip_bytes)
+    assert 'data-borderless="1"' in rt_html
+    assert "border:none" in rt_html
+
 
 def test_word_com_opens_html_built_rendered_docx():
     import asyncio

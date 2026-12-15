@@ -340,6 +340,8 @@ async def create_wish(
         feo_category_id=body.feo_category_id,
         event_id=body.event_id,
         assigned_to=body.assigned_to,
+        executor_id=body.executor_id,
+        execution_deadline=body.execution_deadline,
         status="draft",
         created_by=current_user.id,
         feo_per_item=body.feo_per_item,
@@ -688,6 +690,10 @@ async def update_wish(
         wish.vat_rate = body.vat_rate
     if 'vat_exemption_article' in body.model_fields_set:
         wish.vat_exemption_article = body.vat_exemption_article
+    if 'executor_id' in body.model_fields_set:
+        wish.executor_id = body.executor_id
+    if 'execution_deadline' in body.model_fields_set:
+        wish.execution_deadline = body.execution_deadline
 
     # Договор заявки — необязательное поле (владелец, 12.10.2026), тот же
     # нюанс частичного обновления, что у contractor_id/vat_applicable выше:

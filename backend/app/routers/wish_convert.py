@@ -21,6 +21,7 @@ from app.schemas.wishes import WishConvert
 from app.services.tz_excess_approval import register_tz_excess_approvals
 from app.services.type_excess_approval import collect_type_excess_violations, register_type_excess_approvals
 from app.services.item_contractor import set_item_contractor
+from app.services.item_types import derive_purchase_item_type
 from app.routers import wishes as wishes_core
 
 router = APIRouter(prefix="/api/wishes", tags=["wishes"])
@@ -161,6 +162,8 @@ async def convert_wish(
         for ep in existing:
             if ep.status == "wishes":
                 ep.status = "work_in_progress"
+            if getattr(wish, 'executor_id', None):
+                ep.assigned_user_id = wish.executor_id
             # Контрагент заявки (владелец, 2026-08-17) — заполняем ТОЛЬКО пустое
             # поле закупки, не перетираем уже заданное (могло быть проставлено
             # вручную прямо в закупке).
@@ -346,6 +349,11 @@ async def convert_wish(
         event_id=getattr(wish, 'event_id', None),  # «Мероприятие»
         item_name=wish.title,
         subject=wish.title,
+        item_type=derive_purchase_item_type(
+            items_full,
+            wish=wish,
+            contract_form=getattr(wish, 'contract_form', None),
+        ),
         planned_quantity=eff_qty,
         # ПРАВИЛО №6 (2026-09-06, уточнено QA раунд 2, п.2 — владелец):
         # total_nmck/nmck зеркалят planned_total_price (eff_price) —

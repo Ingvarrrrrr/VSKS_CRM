@@ -226,6 +226,99 @@ def _paragraph_meta(p_el) -> tuple[str, str, str | None]:
     return tag, align, list_kind
 
 
+def _borders_all_none(borders_el) -> bool:
+    if borders_el is None:
+        return True
+    children = list(borders_el)
+    if not children:
+        return True
+    return all((b.get(qn("w:val")) or "").strip().lower() in ("", "none", "nil") for b in children)
+
+
+def _style_has_visible_tbl_borders(part, style_id: str) -> bool:
+    styles_obj = getattr(part, "styles", None)
+    styles_el = getattr(styles_obj, "element", None) if styles_obj is not None else None
+    if styles_el is None or not style_id:
+        return False
+    style_map = {st.get(qn("w:styleId")): st for st in styles_el.findall(qn("w:style")) if st.get(qn("w:styleId"))}
+    cur_id: str | None = style_id
+    for _ in range(6):
+        if not cur_id or cur_id not in style_map:
+            return False
+        st = style_map[cur_id]
+        tbl_pr = st.find(qn("w:tblPr"))
+        if tbl_pr is not None:
+            tbl_b = tbl_pr.find(qn("w:tblBorders"))
+            if tbl_b is not None:
+                return not _borders_all_none(tbl_b)
+        based = st.find(qn("w:basedOn"))
+        cur_id = based.get(qn("w:val")) if based is not None else None
+    return False
+
+
+def _is_table_borderless(tbl_el, part) -> bool:
+    w_tr, w_tc, w_tcpr, w_tcborders = qn("w:tr"), qn("w:tc"), qn("w:tcPr"), qn("w:tcBorders")
+    for tr in tbl_el.findall(w_tr):
+        for tc in tr.findall(w_tc):
+            tcpr = tc.find(w_tcpr)
+            tcb = tcpr.find(w_tcborders) if tcpr is not None else None
+            if tcb is not None and not _borders_all_none(tcb):
+                return False
+
+    tbl_pr = tbl_el.find(qn("w:tblPr"))
+    if tbl_pr is not None:
+        tbl_b = tbl_pr.find(qn("w:tblBorders"))
+        if tbl_b is not None and len(list(tbl_b)) > 0:
+            return _borders_all_none(tbl_b)
+        tbl_st = tbl_pr.find(qn("w:tblStyle"))
+        if tbl_st is not None:
+            sid = (tbl_st.get(qn("w:val")) or "").strip()
+            if _style_has_visible_tbl_borders(part, sid):
+                return False
+    return True
+
+
+def _extract_grid_col_pcts(tbl_el) -> list[float] | None:
+    tbl_grid = tbl_el.find(qn("w:tblGrid"))
+    if tbl_grid is None:
+        return None
+    widths: list[int] = []
+    for gc in tbl_grid.findall(qn("w:gridCol")):
+        w_str = (gc.get(qn("w:w")) or "").strip()
+        if w_str.isdigit() and int(w_str) > 0:
+            widths.append(int(w_str))
+        else:
+            return None
+    total = sum(widths)
+    if not widths or total <= 0:
+        return None
+    return [w * 100.0 / total for w in widths]
+
+
+def _extract_cell_width_pct(
+    tcpr,
+    col_idx: int,
+    colspan: int,
+    grid_pcts: list[float] | None,
+    row_dxa_total: int | None,
+) -> float | None:
+    if tcpr is not None:
+        tcw = tcpr.find(qn("w:tcW"))
+        if tcw is not None:
+            w_str = (tcw.get(qn("w:w")) or "").strip()
+            w_type = (tcw.get(qn("w:type")) or "dxa").strip().lower()
+            if w_str.isdigit() and int(w_str) > 0:
+                if w_type == "pct":
+                    return round(int(w_str) / 50.0, 1)
+                if grid_pcts is not None and col_idx + colspan <= len(grid_pcts):
+                    return round(sum(grid_pcts[col_idx : col_idx + colspan]), 1)
+                if w_type in ("dxa", "") and row_dxa_total and row_dxa_total > 0:
+                    return round(int(w_str) * 100.0 / row_dxa_total, 1)
+    if grid_pcts is not None and col_idx + colspan <= len(grid_pcts):
+        return round(sum(grid_pcts[col_idx : col_idx + colspan]), 1)
+    return None
+
+
 def _table_to_html(tbl_el, part) -> str:
     w_tr, w_tc, w_tcpr, w_gridspan, w_vmerge, w_shd, w_p, w_tbl = (
         qn("w:tr"), qn("w:tc"), qn("w:tcPr"), qn("w:gridSpan"), qn("w:vMerge"), qn("w:shd"), qn("w:p"), qn("w:tbl")
@@ -234,12 +327,27 @@ def _table_to_html(tbl_el, part) -> str:
     if not tr_list:
         return ""
 
+    borderless = _is_table_borderless(tbl_el, part)
+    grid_pcts = _extract_grid_col_pcts(tbl_el)
+    valign_map = {"top": "top", "center": "middle", "both": "middle", "bottom": "bottom"}
+
     grid_rows: list[list[dict[str, Any]]] = []
     active_vmerge: dict[int, dict[str, Any]] = {}
     for tr in tr_list:
+        tc_list = tr.findall(w_tc)
+        row_dxa_vals: list[int] = []
+        for tc in tc_list:
+            tcpr_r = tc.find(w_tcpr)
+            tcw_r = tcpr_r.find(qn("w:tcW")) if tcpr_r is not None else None
+            if tcw_r is not None and (tcw_r.get(qn("w:type")) or "dxa").lower() in ("dxa", ""):
+                wv = (tcw_r.get(qn("w:w")) or "").strip()
+                if wv.isdigit() and int(wv) > 0:
+                    row_dxa_vals.append(int(wv))
+        row_dxa_total = sum(row_dxa_vals) if len(row_dxa_vals) == len(tc_list) and row_dxa_vals else None
+
         row_cells: list[dict[str, Any]] = []
         col_idx = 0
-        for tc in tr.findall(w_tc):
+        for tc in tc_list:
             tcpr = tc.find(w_tcpr)
             colspan = 1
             if tcpr is not None:
@@ -252,13 +360,25 @@ def _table_to_html(tbl_el, part) -> str:
                 col_idx += colspan
                 continue
             bg = None
+            valign = "top"
             if tcpr is not None:
                 shd = tcpr.find(w_shd)
                 if shd is not None:
                     fill = (shd.get(qn("w:fill")) or "").strip()
                     if fill and fill.lower() not in ("auto", "ffffff") and re.fullmatch(r"[0-9a-fA-F]{6}", fill):
                         bg = f"#{fill.upper()}"
-            cell_desc = {"tc": tc, "colspan": colspan, "rowspan": 1, "bg": bg}
+                va = tcpr.find(qn("w:vAlign"))
+                if va is not None:
+                    valign = valign_map.get((va.get(qn("w:val")) or "").strip().lower(), "top")
+            width_pct = _extract_cell_width_pct(tcpr, col_idx, colspan, grid_pcts, row_dxa_total)
+            cell_desc = {
+                "tc": tc,
+                "colspan": colspan,
+                "rowspan": 1,
+                "bg": bg,
+                "valign": valign,
+                "width_pct": width_pct,
+            }
             row_cells.append(cell_desc)
             if vm is not None and (vm.get(qn("w:val")) or "").strip().lower() == "restart":
                 for c_off in range(colspan):
@@ -269,6 +389,7 @@ def _table_to_html(tbl_el, part) -> str:
             col_idx += colspan
         grid_rows.append(row_cells)
 
+    border_css = "border:none" if borderless else "border:1px solid #cbd5e1"
     rows_html: list[str] = []
     for row_cells in grid_rows:
         tds: list[str] = []
@@ -282,7 +403,8 @@ def _table_to_html(tbl_el, part) -> str:
                 elif ch.tag == w_tbl:
                     inner_parts.append(_table_to_html(ch, part))
             bg_css = f";background-color:{desc['bg']}" if desc["bg"] else ""
-            attrs = [f'style="border:1px solid #cbd5e1;padding:4px 6px;vertical-align:top{bg_css}"']
+            width_css = f";width:{desc['width_pct']:.1f}%" if desc["width_pct"] and 0 < desc["width_pct"] <= 100 else ""
+            attrs = [f'style="{border_css};padding:4px 6px;vertical-align:{desc["valign"]}{width_css}{bg_css}"']
             if desc["colspan"] > 1:
                 attrs.append(f'colspan="{desc["colspan"]}"')
             if desc["rowspan"] > 1:
@@ -290,6 +412,8 @@ def _table_to_html(tbl_el, part) -> str:
             tds.append(f'<td {" ".join(attrs)}>{"".join(inner_parts)}</td>')
         rows_html.append(f'<tr>{"".join(tds)}</tr>')
 
+    if borderless:
+        return f'<table data-borderless="1" style="border-collapse:collapse;width:100%;border:none"><tbody>{"".join(rows_html)}</tbody></table>'
     return f'<table style="border-collapse:collapse;width:100%"><tbody>{"".join(rows_html)}</tbody></table>'
 
 

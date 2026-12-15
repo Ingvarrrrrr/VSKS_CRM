@@ -51,6 +51,7 @@ from app.services.plan_autoassign import (
     auto_assign_planned_items as _auto_assign_planned_items,
     backfill_item_type_from_plan as _backfill_item_type_from_plan,
 )
+from app.services.item_types import derive_purchase_item_type
 
 
 async def backfill_wish_items_product_ids(wish_items: list, db: AsyncSession) -> dict:
@@ -253,6 +254,7 @@ async def _sync_purchase_from_wish(wish, purchases: list, db: AsyncSession) -> O
     items_changed: list[dict] = []
     items_conflicted: list[dict] = []
     items_kept_manual: list[dict] = []
+    kept_manual_pis: list[PurchaseItem] = []
     synced_items: list[PurchaseItem] = []
 
     # ПРАВИЛО №6: обновление полей ОДНОЙ уже сопоставленной пары (pi, wi) —
@@ -333,6 +335,7 @@ async def _sync_purchase_from_wish(wish, purchases: list, db: AsyncSession) -> O
                 })
                 await db.delete(pi)
             else:
+                kept_manual_pis.append(pi)
                 items_kept_manual.append({
                     "name": pi.item_name, "quantity": float(pi.quantity or 0), "amount": float(pi.total_price or 0),
                 })
@@ -349,6 +352,8 @@ async def _sync_purchase_from_wish(wish, purchases: list, db: AsyncSession) -> O
     p.feo_category_id = wish.feo_category_id
     p.feo_per_item = bool(getattr(wish, 'feo_per_item', False))
     p.event_id = getattr(wish, 'event_id', None)
+    if getattr(wish, 'executor_id', None):
+        p.assigned_user_id = wish.executor_id
     if getattr(wish, 'contractor_id', None) and not p.contractor_id:
         p.contractor_id = wish.contractor_id
     # Форма договора заявки (владелец, 2026-09-15) — тот же принцип, что и у
@@ -359,6 +364,13 @@ async def _sync_purchase_from_wish(wish, purchases: list, db: AsyncSession) -> O
     # читает p.contract_form, не wish.contract_form).
     if getattr(wish, 'contract_form', None) and not p.contract_form:
         p.contract_form = wish.contract_form
+    _derived_item_type = derive_purchase_item_type(
+        synced_items + kept_manual_pis,
+        wish=wish,
+        contract_form=p.contract_form or getattr(wish, 'contract_form', None),
+    )
+    if _derived_item_type is not None:
+        p.item_type = _derived_item_type
     p.vat_mode = getattr(wish, 'vat_mode', None) or 'uniform'
     p.vat_applicable = getattr(wish, 'vat_applicable', None)
     p.vat_rate = getattr(wish, 'vat_rate', None)
@@ -755,6 +767,11 @@ async def _distribute_wish_to_purchases(wish, db, current_user, purchase_status:
             # оба показывают subject || item_name).
             item_name=subject,
             subject=subject,
+            item_type=derive_purchase_item_type(
+                items_in_col,
+                wish=wish,
+                contract_form=getattr(wish, 'contract_form', None),
+            ),
             planned_quantity=total_qty_grp or wish.quantity,
             planned_total_price=total_nmck,
             total_nmck=total_nmck,

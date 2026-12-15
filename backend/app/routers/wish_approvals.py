@@ -712,6 +712,20 @@ async def decide_wish_approval(
                         logger.warning("notify_wish_approval_step failed: %s", e)
 
     rows = await _load_approvals(wid, db)
+    try:
+        from app.chat_manager import manager
+        ws_uids = {
+            uid
+            for uid in [a.user_id, current_user.id, wish.assigned_to, *(r.user_id for r in rows)]
+            if uid
+        }
+        for uid in ws_uids:
+            try:
+                await manager.send_to_user(uid, {"type": "badges_updated"})
+            except Exception:
+                pass
+    except Exception:
+        pass
     return {
         "status": wish.status,
         "convert_error": convert_error,

@@ -2420,6 +2420,7 @@ const autosaveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 const autosaveError = ref<string | null>(null)
 let serverAutosaveTimer: any = null
 let autosaveBaseline = ''
+let isLoadingPurchase = false
 
 // Phase 31-07: Undo/Redo — shallowRef wraps reactive form so composable can mutate fields via .value[field]
 // Wiring happens here (after form reactive is declared at line ~3724) — composable is safe to use from any point below.
@@ -2853,6 +2854,7 @@ function serializeFormForAutosave() {
   const f: any = form
   return JSON.stringify({
     subject: f.subject,
+    item_type: f.item_type || null,
     description: f.description,
     contractor_id: f.contractor_id,
     // Владелец (2026-09-30, инцидент РЕЕ-2026-00973/заявка №95): subsidy_id
@@ -3005,7 +3007,7 @@ function describeIgnoredFields(fields: string[] | null | undefined) {
 }
 
 async function performAutosave() {
-  if (!isEdit.value || !purchaseId.value) return
+  if (!isEdit.value || !purchaseId.value || isLoadingPurchase || !autosaveBaseline) return
   const current = serializeFormForAutosave()
   if (current === autosaveBaseline) return
   autosaveState.value = 'saving'
@@ -3026,14 +3028,14 @@ async function performAutosave() {
 }
 
 watch(form, () => {
-  if (!isEdit.value || !purchaseId.value) return
+  if (!isEdit.value || !purchaseId.value || isLoadingPurchase) return
   if (serverAutosaveTimer) clearTimeout(serverAutosaveTimer)
   serverAutosaveTimer = setTimeout(performAutosave, 1500)
 }, { deep: true })
 
 watch(purchaseLoaded, (v) => {
-  if (v) {
-    setTimeout(() => { autosaveBaseline = serializeFormForAutosave() }, 100)
+  if (v && !isLoadingPurchase && !autosaveBaseline) {
+    autosaveBaseline = serializeFormForAutosave()
   }
 })
 
@@ -3049,7 +3051,7 @@ onBeforeRouteLeave((_to, _from, next) => {
 // Доработка 5 мая: помимо debounce 1500ms нужен немедленный flush при blur поля.
 // Если пользователь переключился на другое поле — сохраняем не дожидаясь таймера.
 function flushAutosaveOnBlur() {
-  if (!isEdit.value || !purchaseId.value) return
+  if (!isEdit.value || !purchaseId.value || isLoadingPurchase) return
   if (serverAutosaveTimer) {
     clearTimeout(serverAutosaveTimer)
     serverAutosaveTimer = null
@@ -3324,9 +3326,17 @@ async function loadOrgUsers() {
     // доступом к субсидии (иначе по документам не закрыться), не весь контур.
     const qs = form.subsidy_id ? `?subsidy_id=${form.subsidy_id}` : ''
     const users = await apiFetch<any[]>(`/users/${qs}`)
-    orgUsersList.value = users
+    const mapped = users
       .filter(u => u.full_name)
       .map(u => ({ id: u.id, full_name: u.full_name, short_name: toShortName(u.full_name), position: u.position }))
+    for (const uid of [form.assigned_user_id, form.reimbursement_user_id]) {
+      if (uid && !mapped.some(u => u.id === uid)) {
+        const prev = orgUsersList.value.find(u => u.id === uid)
+        if (prev) mapped.push(prev)
+      }
+    }
+    orgUsersList.value = mapped
+    ensureStaffUsersContainsAssigned()
   } catch { orgUsersList.value = [] }
 }
 
@@ -3342,6 +3352,14 @@ const reimbursementUserOptions = computed(() => orgUsersList.value)
 // список — orgUsersList используется другими полями формы, которые Правило
 // владельца не сужало (возмещение авансового).
 const staffUsersList = ref<OrgUser[]>([])
+function ensureStaffUsersContainsAssigned() {
+  for (const current of [form.service_note_to_user_id, form.assigned_user_id]) {
+    if (current && !staffUsersList.value.some(u => u.id === current)) {
+      const fallback = orgUsersList.value.find(u => u.id === current)
+      if (fallback) staffUsersList.value = [...staffUsersList.value, fallback]
+    }
+  }
+}
 async function loadStaffUsers() {
   if (!form.subsidy_id) { staffUsersList.value = []; return }
   try {
@@ -3352,12 +3370,7 @@ async function loadStaffUsers() {
     // Старое значение адресата/исполнителя может не входить в штат (данные
     // до правила) — не выбрасываем его из формы, просто добавляем видимым
     // пунктом списка.
-    for (const current of [form.service_note_to_user_id, form.assigned_user_id]) {
-      if (current && !staffUsersList.value.some(u => u.id === current)) {
-        const fallback = orgUsersList.value.find(u => u.id === current)
-        if (fallback) staffUsersList.value.push(fallback)
-      }
-    }
+    ensureStaffUsersContainsAssigned()
   } catch { staffUsersList.value = [] }
 }
 
@@ -4784,6 +4797,12 @@ const onInnInput = (val: string) => {
 }
 
 const loadPurchase = async () => {
+  isLoadingPurchase = true
+  if (serverAutosaveTimer) {
+    clearTimeout(serverAutosaveTimer)
+    serverAutosaveTimer = null
+  }
+  try {
   const data = await apiFetch<any>(`/purchases/${purchaseId.value}`)
   // Phase 31-04: store raw response for contract_conflict detection
   purchaseData.value = data
@@ -5182,6 +5201,7 @@ const loadPurchase = async () => {
         })
       }
     }))
+    ensureStaffUsersContainsAssigned()
   }
 
   fetchRemaining()
@@ -5221,6 +5241,10 @@ const loadPurchase = async () => {
   // чтобы не гонять save() на недозаполненной карточке, если позиции не менялись.
   await nextTick()
   savedItemsSnapshot.value = serializeItemsSnapshot(items.value)
+  autosaveBaseline = serializeFormForAutosave()
+  } finally {
+    isLoadingPurchase = false
+  }
 }
 
 // ---------------------------------------------------------------------------

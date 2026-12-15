@@ -7,6 +7,7 @@ subsidy_templates.router на префиксе /api/subsidies.
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from io import BytesIO
 from typing import Optional
@@ -174,8 +175,10 @@ async def save_template_from_html(
     _validate_doc_type_and_size(doc_type, body.html)
     await ensure_subsidy_visible(current_user, subsidy_id, db)
 
+    tpl_path, _, _, _ = resolve_template_path_for_editor(doc_type, subsidy_id)
+    base_path = tpl_path if os.path.exists(tpl_path) else None
     clean_html = sanitize_editor_html(body.html)
-    docx_bytes = editor_html_to_docx_bytes(clean_html)
+    docx_bytes = editor_html_to_docx_bytes(clean_html, base_docx_path=base_path)
 
     try:
         tpl = DocxTemplate(BytesIO(docx_bytes))
@@ -194,6 +197,8 @@ async def save_template_from_html(
     try:
         with open(tmp_path, "wb") as f:
             f.write(docx_bytes)
+        if os.path.exists(dest):
+            shutil.copy2(dest, f"{dest}.bak")
         os.replace(tmp_path, dest)
     except Exception:
         if os.path.exists(tmp_path):

@@ -28,6 +28,10 @@ from app.services.receipt_identity import (
     find_duplicate_receipt, find_soft_duplicate_receipt,
     receipt_fiscal_key, release_stale_ignored_fiscal_triple,
 )
+from app.services.receipts_contractor import (  # noqa: F401
+    _create_or_enrich_contractor_from_receipt,
+    resolve_or_create_receipt_contractor,
+)
 from app.services.receipts_parsing import _items_match_score, _merge_duplicate_receipt_items
 from app.services.receipts_render import _render_receipt_png
 
@@ -95,14 +99,15 @@ async def _create_receipt_with_items(
                 return existing
             await _raise_receipt_duplicate_detail(existing.purchase_id, purchase_id, existing.id, db)
 
-    # Soft duplicate check для ручного ввода (без фискальной тройки).
-    # Связка (seller_inn + receipt_datetime + total_sum) — если уже есть
-    # чек с такой же комбинацией, предупреждаем что данный чек заведён.
+    # Soft duplicate check:
+    # 1) при отсутствии полной фискальной тройки (fn, fd, fp) — блокируем по (seller_inn, dt, total_sum);
+    # 2) при наличии полной тройки — блокируем только если найденный в БД чек сам без тройки (legacy/manual),
+    #    чтобы 2 разных чека одного продавца на одну сумму в одну минуту с разными fd/fp не отбрасывались.
     dup = await find_soft_duplicate_receipt(
         db, data.get('seller_inn'), data.get('receipt_datetime'), data.get('total_sum'),
         current_purchase_id=purchase_id,
     )
-    if dup:
+    if dup and (not key or not receipt_fiscal_key(dup)):
         await _raise_receipt_duplicate_detail(dup.purchase_id, purchase_id, dup.id, db)
 
     items_data = data.pop('items', None) or []
@@ -114,23 +119,10 @@ async def _create_receipt_with_items(
     # обрабатывается этой функцией отдельным вызовом.
     items_data = _merge_duplicate_receipt_items(items_data)
 
-    # Auto-create/find contractor по ИНН продавца из чека
+    # Auto-create/find contractor по ИНН продавца из чека (глобально по TRIM(inn) + savepoint)
     seller_inn = data.get('seller_inn')
     seller_name = data.get('seller_name')
-    contractor_id_for_items = None
-    if seller_inn:
-        from app.models.contractor import Contractor as _Contractor
-        existing_c = (await db.execute(
-            select(_Contractor).where(_Contractor.inn == seller_inn)
-        )).scalar_one_or_none()
-        if existing_c:
-            contractor_id_for_items = existing_c.id
-        else:
-            # Phase 26-CCC: auto-enrich через ЕГРЮЛ (короткое name + full_name + ...)
-            new_c = await _create_or_enrich_contractor_from_receipt(seller_inn, seller_name, db)
-            db.add(new_c)
-            await db.flush()
-            contractor_id_for_items = new_c.id
+    contractor_id_for_items = await resolve_or_create_receipt_contractor(seller_inn, seller_name, db)
 
     # Phase 27.1.4: auto-create Contract row для авансовой закупки
     # чтобы /api/contracts отображал contractor_name без NULL (красная плашка).
@@ -430,63 +422,3 @@ async def _create_receipt_with_items(
             await db.commit()
 
     return receipt
-
-
-# ── core helper (Phase 26-Z-bootstrap) ───────────────────────────────────────
-
-async def _create_or_enrich_contractor_from_receipt(seller_inn: str, seller_name: str, db: AsyncSession):
-    """Phase 26-CCC: создаёт новый Contractor из данных чека.
-
-    Сначала пытается обогатить через ЕГРЮЛ/ЕГРИП — наименование, КПП, ОГРН,
-    адрес, руководитель. При ошибке/таймауте (сеть недоступна, ФНС не
-    ответила) либо если записи нет (12-значный ИНН без ЕГРИП — вероятно
-    самозанятый, их ЕГРЮЛ/ЕГРИП не содержит, см. _check_npd_status) —
-    fallback на имя продавца из чека, загрузка чека не блокируется и не
-    падает (владелец, 02.10).
-
-    ЕГРЮЛ-запрос — app.services.contractor_lookup.fetch_egrul_row, ТОТ ЖЕ
-    HTTP-клиент, что и у GET /api/contractors/lookup-inn/{inn}
-    (app.routers.contractors_lookup.lookup_inn) — ПРАВИЛО №6, второй клиент
-    сюда не заводим (раньше был инлайн-дубль с укороченным таймаутом, из-за
-    которого часть продавцов из чеков на проде осталась без ОГРН/адреса).
-    Общий бюджет на весь lookup — ~5 с (asyncio.wait_for), чтобы не
-    замедлять загрузку чека сильнее.
-
-    Возвращает Contractor (НЕ flushed — вызывающий делает db.add + flush).
-    Никогда не raise.
-    """
-    from app.models.contractor import Contractor as _Ctr
-    from app.services.contractor_lookup import fetch_egrul_row, _split_signatory
-    import asyncio as _asyncio_egrul
-    import logging as _lg_egrul
-    _log = _lg_egrul.getLogger(__name__)
-
-    row = None
-    try:
-        row = await _asyncio_egrul.wait_for(
-            fetch_egrul_row(seller_inn, timeout=3, max_attempts=3, poll_delay=0.8),
-            timeout=5,
-        )
-    except Exception as e:
-        _log.warning(
-            f"ЕГРЮЛ lookup для ИНН {seller_inn} не удался ({e}); "
-            f"fallback на seller_name из чека"
-        )
-
-    if row:
-        _signatory, _signatory_position = _split_signatory(row.get("g"))
-        return _Ctr(
-            inn=seller_inn,
-            name=row.get("c") or row.get("n") or seller_name or f"ИНН {seller_inn}",
-            full_name=row.get("n"),
-            ogrn=row.get("o"),
-            kpp=row.get("p"),
-            address=row.get("a"),
-            org_type=(
-                "ИП" if len(seller_inn) == 12
-                else ("Юр.лицо" if row.get("o") else None)
-            ),
-            signatory=_signatory,
-            signatory_position=_signatory_position,
-        )
-    return _Ctr(inn=seller_inn, name=seller_name or f"ИНН {seller_inn}")

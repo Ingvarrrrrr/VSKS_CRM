@@ -833,6 +833,7 @@ const logout = async () => {
   localStorage.removeItem('user_name')
   localStorage.removeItem('user_org_id')
   localStorage.removeItem('user_org_name')
+  localStorage.removeItem('active_org_id')
   localStorage.removeItem('selected_org_ids')
   localStorage.removeItem('selected_org_names')
   router.push('/login')

@@ -967,6 +967,10 @@ export function useWishForm(deps: {
             tz_over_plan_warnings: fresh?.tz_over_plan_warnings ?? [],
           }
           if (fresh?.status) wishForm.value.status = fresh.status
+          if (fresh?.executor_id !== undefined) wishForm.value.executor_id = fresh.executor_id ?? null
+          if (fresh?.execution_deadline !== undefined) {
+            wishForm.value.execution_deadline = fresh.execution_deadline ? String(fresh.execution_deadline).slice(0, 10) : ''
+          }
         }
       } catch {}
       if (!rawItems.length && Array.isArray((wish as any).items) && (wish as any).items.length > 0) {
@@ -1111,6 +1115,7 @@ export function useWishForm(deps: {
       title,
       contractor_id: wishForm.value.contractor_id || null,
       contractor_name: (wishForm.value.contractor_name || '').toString().trim() || null,
+      execution_deadline: wishForm.value.execution_deadline || null,
       items: meaningfulItems
         .map(({ _selectedProduct, _photo_url, _description, _description_44fz, _price_meta, price_from_catalog, ...rest }) => {
           const plannedCatId = (rest as any).feo_planned_item_id != null

@@ -205,6 +205,8 @@ class WishCreate(BaseModel):
     feo_category_id: Optional[int] = None
     event_id: Optional[int] = None
     assigned_to: Optional[int] = None
+    executor_id: Optional[int] = None
+    execution_deadline: Optional[date] = None
     feo_per_item: bool = False  # режим «своя категория ФЭО для каждого товара»
     vat_mode: Optional[str] = None  # 'uniform' | 'per_item'
     # Значения НДС при vat_mode='uniform' (владелец, 2026-09-17) — зеркалируют
@@ -234,7 +236,7 @@ class WishCreate(BaseModel):
     def _v_title(cls, v):
         return _clamp_title(v)
 
-    @field_validator('desired_date', 'quantity', 'estimated_price', mode='before')
+    @field_validator('desired_date', 'execution_deadline', 'quantity', 'estimated_price', mode='before')
     @classmethod
     def _v_blank(cls, v):
         return _blank_to_none(v)
@@ -255,6 +257,8 @@ class WishUpdate(BaseModel):
     feo_category_id: Optional[int] = None
     event_id: Optional[int] = None
     assigned_to: Optional[int] = None
+    executor_id: Optional[int] = None
+    execution_deadline: Optional[date] = None
     # Optional[...] = None (не bool = False) намеренно: update_wish делает
     # body.model_dump(exclude_none=True) — default False затирал бы существующее
     # значение при каждом частичном PUT, не содержащем это поле.
@@ -297,7 +301,7 @@ class WishUpdate(BaseModel):
     def _v_title(cls, v):
         return _clamp_title(v)
 
-    @field_validator('desired_date', 'quantity', 'estimated_price', mode='before')
+    @field_validator('desired_date', 'execution_deadline', 'quantity', 'estimated_price', mode='before')
     @classmethod
     def _v_blank(cls, v):
         return _blank_to_none(v)
@@ -351,6 +355,11 @@ class WishExecutionPatch(BaseModel):
     # Построчные ФЭО-правки согласующего (см. WishItemFeoPatch) — отдельно от
     # WishUpdate.items (тот меняет состав, доступен только автору/участнику).
     items: Optional[List[WishItemFeoPatch]] = None
+
+    @field_validator('execution_deadline', mode='before')
+    @classmethod
+    def _v_blank(cls, v):
+        return _blank_to_none(v)
 
 
 class WishStatusForce(BaseModel):

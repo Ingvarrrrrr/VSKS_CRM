@@ -1,5 +1,6 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { isLoggedIn } from '@/composables/useAuthFlag'
+import { refreshMyPendingApprovals } from '@/composables/useApprovalsBadge'
 
 // Global state — shared across components via module-level refs
 export const totalUnread = ref(0)
@@ -219,6 +220,12 @@ function connect() {
       if (event.type === 'unread_count') {
         totalUnread.value = event.total_unread ?? 0
         updateAppBadge(totalUnread.value)
+      }
+
+      if (event.type === 'badges_updated') {
+        pollBadgeCount()
+        refreshMyPendingApprovals()
+        return
       }
 
       // D-19/D-20: Handle system notifications (assignment, consent requests)

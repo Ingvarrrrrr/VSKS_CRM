@@ -321,32 +321,14 @@ async def get_badges(
     try:
         from app.models.wish import Wish
         from app.models.wish_member import WishMember
-        from app.models.wish_approval import WishApproval
+        from app.services.pending_wish_approvals import count_pending_wishes_for_user
 
-        # 1) submitted-заявки, где я назначенный согласующий ИЛИ мой шаг цепочки pending
-        # Фильтруем по всему доступному пользователю контуру организаций (get_org_filter),
-        # а не по одному query org_id из active_org_id: после переноса org_id заявки на
-        # организацию её субсидии заявки других субсидий аккаунта отсекались бы одиночным org_id.
-        org_filter_ids = get_org_filter(current_user)
-        my_pending_appr_wids = select(WishApproval.wish_id).where(
-            WishApproval.user_id == current_user.id,
-            WishApproval.status == "pending",
-        ).scalar_subquery()
-        wishes_approval_q = select(func.count(func.distinct(Wish.id))).where(
-            Wish.status == "submitted",
-            Wish.stopped_at.is_(None),
-            or_(
-                Wish.assigned_to == current_user.id,
-                Wish.id.in_(my_pending_appr_wids),
-            ),
-        )
-        if org_filter_ids is not None:
-            wishes_approval_q = wishes_approval_q.where(Wish.org_id.in_(org_filter_ids))
-        elif org_id is not None:
-            wishes_approval_q = wishes_approval_q.where(Wish.org_id == org_id)
-        wishes_approval = (await db.execute(wishes_approval_q)).scalar() or 0
+        # 1) submitted-заявки, ждущие моего согласования (единый SSOT, Правило №6 —
+        # без отсечения по active_org_id / org_filter_ids).
+        wishes_approval = await count_pending_wishes_for_user(db, current_user.id)
 
         # 2) меня добавили участником за последние 24ч (не самим собой)
+        org_filter_ids = get_org_filter(current_user)
         wishes_new_q = (
             select(func.count(func.distinct(WishMember.wish_id)))
             .select_from(WishMember)

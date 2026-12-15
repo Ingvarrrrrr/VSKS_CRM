@@ -3,6 +3,7 @@
 Split out of app/routers/purchase_receipts.py (Правило №5, сессия 2026-09-08).
 """
 import json
+import logging
 import os
 from typing import List
 
@@ -32,6 +33,7 @@ from app.services.receipts_parsing import (
 )
 
 router = APIRouter(prefix="/api/purchases", tags=["receipts"])
+logger = logging.getLogger(__name__)
 
 
 @router.post("/{purchase_id}/receipts/import-json", response_model=List[ReceiptOut])
@@ -51,33 +53,56 @@ async def import_receipt_json(
 
     content = await file.read()
     try:
-        payload = json.loads(content)
+        raw_text = content.decode("utf-8-sig") if isinstance(content, (bytes, bytearray)) else str(content).lstrip("\ufeff")
+        payload = json.loads(raw_text)
     except Exception:
         raise HTTPException(400, "Не удалось распарсить JSON")
 
-    if not isinstance(payload, list):
+    if isinstance(payload, dict):
+        if isinstance(payload.get("receipts"), list):
+            payload = payload["receipts"]
+        elif isinstance(payload.get("tickets"), list):
+            payload = payload["tickets"]
+        else:
+            payload = [payload]
+    elif not isinstance(payload, list):
         payload = [payload]
 
-    results: List[PurchaseReceipt] = []
+    results: List[ReceiptOut] = []
     conflicts: List = []
-    for entry in payload:
+    for idx, entry in enumerate(payload):
         if not isinstance(entry, dict):
+            logger.warning(
+                "import_receipt_json: пропуск записи #%s (purchase_id=%s): ожидался dict, получено %s",
+                idx, purchase_id, type(entry).__name__,
+            )
             continue
         try:
             data = _parse_fns_json_receipt(entry)
             r = await _create_receipt_with_items(
                 purchase_id, data, 'json_import', entry, db
             )
-            results.append(r)
+            # Сериализуем сразу в ReceiptOut, чтобы последующий rollback() при сбое
+            # другого чека не протушил ORM-объекты уже сохранённых чеков.
+            results.append(ReceiptOut.model_validate(r))
         except HTTPException as he:
+            if hasattr(db, "rollback"):
+                await db.rollback()
             # Conflict (409) = receipt linked to another purchase — surface to user.
-            # detail — структурированный dict (code RECEIPT_DUPLICATE, is_advance, ...),
-            # его нельзя str()-ить: фронт ждёт объект, а не Python repr словаря.
             if he.status_code == 409:
                 conflicts.append(he.detail)
-            # Other HTTP errors and malformed entries are skipped.
+            logger.warning(
+                "import_receipt_json: пропуск записи #%s (purchase_id=%s, HTTP %s): %s",
+                idx, purchase_id, he.status_code, he.detail,
+            )
             continue
-        except Exception:
+        except Exception as exc:
+            if hasattr(db, "rollback"):
+                await db.rollback()
+            logger.warning(
+                "import_receipt_json: пропуск записи #%s (purchase_id=%s): %s: %s",
+                idx, purchase_id, type(exc).__name__, exc,
+            )
             continue
     if not results and conflicts:
         # All entries conflicted — bubble first message up so the user sees it.

@@ -564,19 +564,36 @@ const allWishesTruncated = computed(() => {
 })
 
 // Владелец (мобильные карточки, 2026-10-05): счётчик на вкладке «На согласование
-// мне» — сколько заявок реально ждут решения ТЕКУЩЕГО пользователя, тот же
-// предикат canDecideFromList, что у кнопок «Одобрить»/«Отклонить» (ПРАВИЛО №6).
-// incomingWishes грузится в onMounted ниже независимо от того, какая вкладка
-// активна — досрочной подгрузки при открытии раздела не требуется.
+// мне» — сколько заявок реально ждут решения ТЕКУЩЕГО пользователя: как прямые
+// права (canDecideFromList), так и шаги цепочки согласования (approvals с
+// pending для currentUserId или очередь /approvals/my-pending).
+const pendingMyWishIds = ref<Set<number>>(new Set())
+
 const incomingAwaitingCount = computed(() =>
-  incomingWishes.value.filter(w => canDecideFromList(w, ctx)).length,
+  incomingWishes.value.filter(w => {
+    if (canDecideFromList(w, ctx)) return true
+    if (w.status !== 'submitted' || w.stopped_at) return false
+    if (pendingMyWishIds.value.has(w.id)) return true
+    const approvals = (w as any).approvals
+    return Array.isArray(approvals) && approvals.some(
+      (a: any) => a.user_id === ctx.currentUserId && a.status === 'pending',
+    )
+  }).length,
 )
 
 async function loadIncoming() {
   loadingIncoming.value = true
   try {
-    const data = await apiFetch<Wish[]>('/wishes/' + buildFilterParams({ assigned_to_me: true }))
+    const [data, myPending] = await Promise.all([
+      apiFetch<Wish[]>('/wishes/' + buildFilterParams({ assigned_to_me: true })),
+      apiFetch<Array<{ kind: string; wish_id?: number }>>('/approvals/my-pending', { background: true }).catch(() => []),
+    ])
     incomingWishes.value = data || []
+    pendingMyWishIds.value = new Set(
+      (myPending || [])
+        .filter(item => item.kind === 'wish' && typeof item.wish_id === 'number')
+        .map(item => item.wish_id as number),
+    )
   } catch (e: any) {
     ctx.showSnack(`Ошибка загрузки входящих заявок: ${e?.message || e?.payload?.message || 'неизвестная ошибка'}`, 'error')
     incomingWishes.value = []

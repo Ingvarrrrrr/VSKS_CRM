@@ -11,6 +11,17 @@ import { isLoggedIn } from '@/composables/useAuthFlag'
 export const myPendingApprovalsCount = ref(0)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let listenersBound = false
+
+function onVisibilityChange() {
+  if (typeof document !== 'undefined' && !document.hidden) {
+    refreshMyPendingApprovals()
+  }
+}
+
+function onWindowFocus() {
+  refreshMyPendingApprovals()
+}
 
 export async function refreshMyPendingApprovals() {
   if (!isLoggedIn()) return
@@ -29,11 +40,29 @@ export function initApprovalsBadge() {
   if (!pollTimer) {
     pollTimer = setInterval(refreshMyPendingApprovals, 60_000)
   }
+  if (!listenersBound) {
+    listenersBound = true
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onWindowFocus)
+    }
+  }
 }
 
 export function destroyApprovalsBadge() {
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
+  }
+  if (listenersBound) {
+    listenersBound = false
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', onWindowFocus)
+    }
   }
 }

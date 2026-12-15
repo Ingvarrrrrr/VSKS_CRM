@@ -2148,7 +2148,7 @@ _PATCH_SILENTLY_IGNORED_LEGACY_FIELDS = {
 # Принимает произвольный частичный JSON; обновляет только переданные поля.
 # Не пересчитывает items/НМЦК/contract_price (этим занимается PUT при явном Save).
 PATCHABLE_FIELDS = {
-    "subject", "item_name", "description", "contractor_id", "feo_category_id",
+    "subject", "item_name", "item_type", "description", "contractor_id", "feo_category_id",
     "purchase_method", "competitive_form", "purchase_contract_type",
     "contract_number", "contract_date", "contract_price", "contract_end_date",
     "contract_number_is_temporary",

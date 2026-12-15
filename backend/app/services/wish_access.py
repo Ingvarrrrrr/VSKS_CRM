@@ -527,6 +527,7 @@ async def _notify_pending_approvers(wish, db: AsyncSession, requester_name: str)
     sequential → уведомить первого pending; parallel → уведомить всех.
     Повторно используется из submit_wish и update_wish (при повторном согласовании).
     """
+    ws_notify_ids: set[int] = set()
     try:
         from app.models.wish_approval import WishApproval
         from app.notifications import notify_wish_approval_step
@@ -540,10 +541,29 @@ async def _notify_pending_approvers(wish, db: AsyncSession, requester_name: str)
         if pending:
             targets = pending[:1] if (wish.approval_mode or "sequential") == "sequential" else pending
             for ap in targets:
+                if ap.user_id:
+                    ws_notify_ids.add(ap.user_id)
                 if ap.user_id and ap.user_id != wish.created_by:
                     approver_user = await db.get(_User, ap.user_id)
                     if approver_user:
-                        await notify_wish_approval_step(wish, approver_user, requester_name)
+                        try:
+                            await notify_wish_approval_step(wish, approver_user, requester_name)
+                        except Exception as _ne:
+                            import logging as _log
+                            _log.getLogger(__name__).warning("notify_wish_approval_step failed: %s", _ne)
+        elif wish.assigned_to:
+            ws_notify_ids.add(wish.assigned_to)
     except Exception as e:
         import logging as _log
         _log.getLogger(__name__).warning("notify approvers failed: %s", e)
+
+    if ws_notify_ids:
+        try:
+            from app.chat_manager import manager
+            for uid in ws_notify_ids:
+                try:
+                    await manager.send_to_user(uid, {"type": "badges_updated"})
+                except Exception:
+                    pass
+        except Exception:
+            pass

@@ -5,7 +5,10 @@
          «Тип ТС» — характеристика из ПТС, на картинку не влияет (запрос владельца, 2026-09). -->
     <div
       class="vp-hero__photo"
-      :class="{ 'vp-hero__photo--clickable': true }"
+      :class="{
+        'vp-hero__photo--clickable': true,
+        'vp-hero__photo--model': !photoUrl && Boolean(modelImageUrl ?? vehicle.model_image_url),
+      }"
       role="button"
       :title="photoUrl ? 'Открыть фото' : 'Перейти к фотографиям'"
       @click="$emit('open-photos')"
@@ -20,7 +23,9 @@
         v-else-if="hasSilhouette"
         :body-type="bodyType"
         :model-image-url="modelImageUrl ?? vehicle.model_image_url ?? null"
-        :size="(modelImageUrl ?? vehicle.model_image_url) ? 72 : 52"
+        :size="(modelImageUrl ?? vehicle.model_image_url) ? 84 : 52"
+        width="100%"
+        height="100%"
       />
       <v-icon v-else icon="mdi-camera" size="36" class="vp-hero__photo-icon" />
     </div>

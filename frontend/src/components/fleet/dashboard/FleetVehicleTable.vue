@@ -20,7 +20,7 @@
               <VehicleTypeIcon
                 :body-type="item.body_type"
                 :model-image-url="item.model_image_url"
-                :size="28"
+                :size="item.model_image_url ? 32 : 28"
                 class="flex-shrink-0"
               />
               <span>{{ item.brand_model || '—' }}</span>

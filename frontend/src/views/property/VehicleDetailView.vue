@@ -578,6 +578,7 @@ watch(activeTab, (val, oldVal) => {
 @media (max-width: 768px) {
   .vp-hero { grid-template-columns: 1fr; }
   .vp-hero__status { text-align: left; }
+  .vp-hero__photo--model { width: 100%; max-width: 240px; height: 104px; }
 }
 
 /* ─── Save bar ─────────────────────────────────────────────────
@@ -604,6 +605,11 @@ watch(activeTab, (val, oldVal) => {
   background: rgba(0,0,0,0.04);
   flex-shrink: 0;
   overflow: hidden;
+}
+.vp-hero__photo--model {
+  width: 210px;
+  height: 96px;
+  padding: 6px 10px;
 }
 .vp-hero__photo--clickable { cursor: pointer; }
 .vp-hero__photo--clickable:hover { filter: brightness(0.96); }

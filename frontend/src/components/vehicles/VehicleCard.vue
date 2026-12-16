@@ -2,7 +2,10 @@
   <article class="fleet-card fleet-card--clickable" @click="goToCard" :style="orgAccentStyle">
     <!-- Hero: icon + status -->
     <div class="fleet-card__hero">
-      <div class="fleet-card__veh-icon">
+      <div
+        class="fleet-card__veh-icon"
+        :class="{ 'fleet-card__veh-icon--model': Boolean(vehicle.model_image_url) }"
+      >
         <!-- 2026-09: иконка рисуется по «Кузову» (body_type), а не по «Типу ТС» —
              единое правило с карточкой ТС (VehicleDetailView.vue hero-плашка).
              `type` намеренно не передаётся: если кузов не заполнен/не распознан,
@@ -19,7 +22,9 @@
         <VehicleTypeIcon
           :body-type="vehicle.body_type"
           :model-image-url="vehicle.model_image_url"
-          :size="60"
+          :size="vehicle.model_image_url ? 84 : 60"
+          width="100%"
+          height="100%"
         />
       </div>
       <div class="fleet-card__hero-right">
@@ -610,6 +615,7 @@ function checkState(val: boolean | null | undefined): string {
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .fleet-card__hero-right {
@@ -650,6 +656,17 @@ function checkState(val: boolean | null | undefined): string {
   align-items: center;
   justify-content: center;
   color: var(--card-icon-detail);
+}
+
+.fleet-card__veh-icon--model {
+  flex: 1 1 160px;
+  width: auto;
+  min-width: 150px;
+  max-width: 260px;
+  height: 98px;
+  padding: 6px 12px;
+  background: radial-gradient(220px 90px at 45% 45%, rgba(106,166,255,.22), transparent 72%),
+              linear-gradient(180deg, var(--icon-bg-top), var(--icon-bg-bot));
 }
 
 .fleet-card__veh-icon svg {

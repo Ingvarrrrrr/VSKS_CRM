@@ -18,7 +18,7 @@
               <VehicleTypeIcon
                 :body-type="v.body_type"
                 :model-image-url="v.model_image_url"
-                :size="44"
+                :size="v.model_image_url ? 48 : 44"
                 class="mr-1"
               />
             </template>

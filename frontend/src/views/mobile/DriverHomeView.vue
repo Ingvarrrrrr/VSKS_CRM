@@ -50,7 +50,9 @@
           <VehicleTypeIcon
             :body-type="vehicle.body_type"
             :model-image-url="vehicle.model_image_url"
-            :size="130"
+            :size="vehicle.model_image_url ? 110 : 130"
+            :width="vehicle.model_image_url ? 240 : undefined"
+            :height="vehicle.model_image_url ? 108 : undefined"
           />
         </div>
 

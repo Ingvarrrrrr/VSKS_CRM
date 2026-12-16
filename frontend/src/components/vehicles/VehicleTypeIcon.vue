@@ -1,5 +1,9 @@
 <template>
-  <span class="vti-box" :style="{ width: size + 'px', height: size + 'px' }">
+  <span
+    class="vti-box"
+    :class="{ 'vti-box--model': useModelImg }"
+    :style="boxStyle"
+  >
     <img
       v-if="useModelImg"
       :src="modelImageUrl!"
@@ -38,11 +42,17 @@ const props = withDefaults(defineProps<{
   modelImageUrl?: string | null
   /** Сторона квадратной области под иконку (px). Default 60 */
   size?: number
+  /** Явная ширина области для горизонтального профиля модели (px или CSS-значение). */
+  width?: number | string
+  /** Явная высота области для горизонтального профиля модели (px или CSS-значение). */
+  height?: number | string
 }>(), {
   type: 'other',
   bodyType: null,
   modelImageUrl: null,
   size: 60,
+  width: undefined,
+  height: undefined,
 })
 
 // Типы, у которых есть нарезанный PNG в /public/vehicle-icons/.
@@ -85,6 +95,21 @@ watch(() => props.modelImageUrl, () => {
 })
 const useModelImg = computed(() => Boolean(props.modelImageUrl && props.modelImageUrl.trim()) && !modelImgFailed.value)
 
+function toCssDim(val: number | string): string {
+  if (typeof val === 'number') return `${val}px`
+  const trimmed = val.trim()
+  return /^\d+(\.\d+)?$/.test(trimmed) ? `${trimmed}px` : trimmed
+}
+
+const boxStyle = computed(() => {
+  if (useModelImg.value) {
+    const w = props.width !== undefined ? toCssDim(props.width) : `${Math.round(props.size * 2.2)}px`
+    const h = props.height !== undefined ? toCssDim(props.height) : `${props.size}px`
+    return { width: w, height: h, maxWidth: '100%' }
+  }
+  return { width: `${props.size}px`, height: `${props.size}px` }
+})
+
 const useImg = computed(() => {
   if (bodyIcon.value) return bodyIcon.value.kind === 'img'
   return IMG_TYPES.has(props.type || 'other')
@@ -121,6 +146,8 @@ const mdiIcon = computed(() => {
   display: block;
   width: 100%;
   height: 100%;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
 }
 /* В тёмной теме PNG силуэты (чёрные) нечитаемы — инвертируем;

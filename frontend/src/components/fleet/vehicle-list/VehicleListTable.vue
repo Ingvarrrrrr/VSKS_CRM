@@ -119,7 +119,7 @@
         <VehicleTypeIcon
           :body-type="item.body_type"
           :model-image-url="item.model_image_url"
-          :size="30"
+          :size="item.model_image_url ? 34 : 30"
           class="flex-shrink-0"
         />
         <div>

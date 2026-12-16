@@ -15,14 +15,17 @@
       />
       <!-- Compact vehicle row -->
       <div v-if="vehicle" class="d-flex align-center gap-3 mb-1">
-        <div class="checklist__veh-thumb rounded-lg d-flex align-center justify-center">
+        <div
+          class="checklist__veh-thumb rounded-lg d-flex align-center justify-center"
+          :class="{ 'checklist__veh-thumb--model': Boolean(vehicle.model_image_url) }"
+        >
           <!-- 2026-09: реальное поле — body_type (не vehicle_type, которого API не
                отдаёт) — тот же дефект, что и в DriverHomeView.vue. Заодно переведено
                на «Кузов» — единое правило с остальным интерфейсом. -->
           <VehicleTypeIcon
             :body-type="vehicle.body_type"
             :model-image-url="vehicle.model_image_url"
-            :size="40"
+            :size="vehicle.model_image_url ? 38 : 40"
           />
         </div>
         <div>
@@ -468,6 +471,12 @@ onMounted(loadVehicle)
   background: rgba(var(--v-theme-surface-variant), 0.5);
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   overflow: hidden;
+  flex-shrink: 0;
+}
+.checklist__veh-thumb--model {
+  width: 96px;
+  height: 44px;
+  padding: 3px 6px;
 }
 
 .checklist__field-label {

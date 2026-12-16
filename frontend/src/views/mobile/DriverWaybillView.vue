@@ -61,7 +61,10 @@
           <div class="dwv__card" v-if="waybill.vehicle">
             <div class="dwv__card-title">Транспорт</div>
             <div class="dwv__veh">
-              <div class="dwv__veh-icon">
+              <div
+                class="dwv__veh-icon"
+                :class="{ 'dwv__veh-icon--model': Boolean(waybill.vehicle.model_image_url) }"
+              >
                 <!-- 2026-09: переведено на «Кузов» для единообразия с остальным
                      интерфейсом (см. VehicleCard.vue). ПРИМЕЧАНИЕ: этот блок сейчас
                      не рендерится ни при каком ответе GET /api/trips/{id} — эндпоинт
@@ -73,7 +76,7 @@
                 <VehicleTypeIcon
                   :body-type="waybill.vehicle.body_type"
                   :model-image-url="waybill.vehicle.model_image_url"
-                  :size="56"
+                  :size="waybill.vehicle.model_image_url ? 48 : 56"
                 />
               </div>
               <div class="dwv__veh-info">
@@ -1149,6 +1152,9 @@ onMounted(() => { loadWaybill() })
   width: 78px; height: 50px;
   background: var(--panel-2, #1a1f2c);
   border-radius: 10px; display: grid; place-items: center; flex: none;
+}
+.dwv__veh-icon--model {
+  width: 120px; height: 56px; padding: 4px 8px;
 }
 .dwv__veh-mod { color: var(--muted, #8a93a8); font-size: 11px; margin-top: 4px; }
 

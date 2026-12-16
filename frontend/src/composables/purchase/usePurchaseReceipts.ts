@@ -50,7 +50,7 @@ export function usePurchaseReceipts(
   loadPurchase: () => Promise<void>,
   openManualReceiptDialog: () => void,
   logRefetchDebug?: () => void,
-  onReceiptDeleted?: (deletedReceiptId: number) => void,
+  onReceiptDeleted?: (deletedReceiptId: number) => Promise<void> | void,
 ) {
   const receipts = ref<Receipt[]>([])
   const {
@@ -61,11 +61,9 @@ export function usePurchaseReceipts(
     deleteReceiptFile,
   } = usePurchaseReceiptFiles(purchaseId, showSnack, async ({ deletedReceiptId }) => {
     if (deletedReceiptId != null) {
-      onReceiptDeleted?.(deletedReceiptId)
+      receipts.value = receipts.value.filter(r => r.id !== deletedReceiptId)
+      await onReceiptDeleted?.(deletedReceiptId)
       await loadReceipts()
-      if (isEdit.value && purchaseId.value) {
-        await loadPurchase()
-      }
     }
   })
 
@@ -388,10 +386,11 @@ export function usePurchaseReceipts(
 
   async function deleteReceipt(id: number) {
     if (!purchaseId.value) return
-    if (!confirm('Удалить чек? Связанные позиции в закупке останутся.')) return
+    if (!confirm('Удалить чек? Связанные с ним позиции тоже будут удалены.')) return
     try {
       await apiFetch(`/purchases/${purchaseId.value}/receipts/${id}`, { method: 'DELETE' })
-      onReceiptDeleted?.(id)
+      receipts.value = receipts.value.filter(r => r.id !== id)
+      await onReceiptDeleted?.(id)
       await loadReceipts()
     } catch (e: any) {
       showSnack(e?.message || 'Ошибка удаления', 'error')

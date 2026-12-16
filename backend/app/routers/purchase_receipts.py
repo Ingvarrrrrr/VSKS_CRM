@@ -21,16 +21,15 @@ unchanged — do not remove these re-exports without updating every caller.
   POST   /import-json     — multipart upload of FNS mobile-app JSON export
   POST   /from-qr         — body { qr: "t=...&s=...&fn=..." } from QR scan
   POST   /                — manual entry (fiscal data + optional items)
-  DELETE /{receipt_id}    — remove a receipt (related PurchaseItems stay)
+  DELETE /{receipt_id}    — remove a receipt, its files and its PurchaseItems
 
 Idempotent on (fiscal_drive_number, fiscal_document_number, fiscal_sign):
 re-importing the same receipt returns the existing row, items not duplicated.
 """
-import os
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.jwt import get_current_user
@@ -41,8 +40,9 @@ from app.models.purchase_receipt import PurchaseReceipt
 from app.models.user import User
 from app.schemas.schemas import ReceiptCreate, ReceiptOut
 from app.services.purchase_file_receipts import (
+    cleanup_unreferenced_files,
+    delete_receipt_cascade,
     linked_file_ids_and_names_for_receipt,
-    remove_receipt_from_acceptance_docs,
 )
 
 # ── re-exports for external callers (see module docstring) ──────────────────
@@ -113,7 +113,6 @@ async def delete_receipt(
     # оставались висящие «призраки».
     purchase = await db.get(Purchase, purchase_id)
     linked_file_ids, expected_names = linked_file_ids_and_names_for_receipt(purchase, r)
-    remove_receipt_from_acceptance_docs(purchase, receipt_id)
 
     file_conds = [
         (PurchaseFile.file_type == "acceptance_doc") & PurchaseFile.filename.in_(expected_names)
@@ -126,22 +125,16 @@ async def delete_receipt(
             or_(*file_conds),
         )
     )).scalars().all()
-    filepaths_to_check = {pf.filepath for pf in files_to_delete if getattr(pf, "filepath", None)}
-    for attr in ("image_path", "filepath"):
-        rp = getattr(r, attr, None)
-        if rp:
-            filepaths_to_check.add(rp)
-    for pf in files_to_delete:
-        await db.delete(pf)
 
-    await db.delete(r)
+    filepaths_to_check = await delete_receipt_cascade(
+        db,
+        purchase,
+        purchase_id,
+        r,
+        files_to_delete=files_to_delete,
+    )
+    await _recompute_from_receipts_core(purchase_id, db)
     await db.commit()
 
-    for fp in filepaths_to_check:
-        if fp and os.path.exists(fp):
-            ref_count = (await db.execute(
-                select(func.count(PurchaseFile.id)).where(PurchaseFile.filepath == fp)
-            )).scalar() or 0
-            if ref_count == 0:
-                os.remove(fp)
+    await cleanup_unreferenced_files(db, filepaths_to_check)
     return {"status": "ok"}

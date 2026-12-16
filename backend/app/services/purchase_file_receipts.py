@@ -8,15 +8,18 @@
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import os
 import re
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.contract_item import ContractItem
 from app.models.purchase import Purchase
 from app.models.purchase_file import PurchaseFile
+from app.models.purchase_item import PurchaseItem
 from app.models.purchase_receipt import PurchaseReceipt
 from app.services import acceptance_docs as _acc_docs
 
@@ -208,6 +211,122 @@ def remove_receipt_from_acceptance_docs(
         purchase.acceptance_doc_date = None
         purchase.acceptance_doc_amount = None
     return removed
+
+
+async def delete_receipt_cascade(
+    db: AsyncSession,
+    purchase: Optional[Purchase],
+    purchase_id: int,
+    receipt: PurchaseReceipt,
+    *,
+    files_to_delete: Sequence[PurchaseFile] = (),
+    extra_file_id: Optional[int] = None,
+) -> Set[str]:
+    """Единая точка каскадного удаления чека (ПРАВИЛО №6).
+
+    Выполняется ДО db.delete(receipt), чтобы:
+      1) убрать чек из purchase.acceptance_docs (+ legacy-скаляры);
+      2) удалить связанные PurchaseFile (и собрать пути на диске для cleanup);
+      3) удалить ContractItem и PurchaseItem именно этого чека
+         (WHERE purchase_id = pid AND receipt_id = rid) ДО удаления самого
+         чека — иначе FK ON DELETE SET NULL обнулил бы receipt_id и позиции
+         остались бы в закупке сиротами; ручные позиции (receipt_id IS NULL)
+         и позиции других чеков не затрагиваются;
+      4) деактивировать осиротевшие auto_created FeoPlannedItem (если были);
+      5) удалить сам PurchaseReceipt и пересчитать суммы Purchase.
+    """
+    receipt_id = receipt.id
+    remove_receipt_from_acceptance_docs(purchase, receipt_id, extra_file_id=extra_file_id)
+
+    filepaths_to_check: Set[str] = set()
+    for pf in files_to_delete:
+        fp = getattr(pf, "filepath", None)
+        if fp:
+            filepaths_to_check.add(fp)
+    for attr in ("image_path", "filepath"):
+        rp = getattr(receipt, attr, None)
+        if rp:
+            filepaths_to_check.add(rp)
+
+    for pf in files_to_delete:
+        await db.delete(pf)
+
+    # Сначала находим позиции этого чека (id + feo_planned_item_id), чистим
+    # связанные ContractItem и удаляем PurchaseItem ДО db.delete(receipt).
+    pi_rows = (await db.execute(
+        select(PurchaseItem.id, PurchaseItem.feo_planned_item_id).where(
+            PurchaseItem.purchase_id == purchase_id,
+            PurchaseItem.receipt_id == receipt_id,
+        )
+    )).all()
+    pi_ids = [row[0] for row in pi_rows if row[0] is not None]
+    fpi_ids = {row[1] for row in pi_rows if len(row) > 1 and row[1] is not None}
+
+    ci_deleted = False
+    if pi_ids:
+        ci_res = await db.execute(
+            delete(ContractItem).where(
+                ContractItem.purchase_id == purchase_id,
+                ContractItem.source_item_id.in_(pi_ids),
+            )
+        )
+        ci_deleted = bool(getattr(ci_res, "rowcount", 0))
+
+    await db.execute(
+        delete(PurchaseItem).where(
+            PurchaseItem.purchase_id == purchase_id,
+            PurchaseItem.receipt_id == receipt_id,
+        )
+    )
+    await db.flush()
+
+    if fpi_ids:
+        from app.models.feo_planned_item import FeoPlannedItem
+        from app.services.plan_autoassign import deactivate_if_orphaned
+
+        fpis = (await db.execute(
+            select(FeoPlannedItem).where(FeoPlannedItem.id.in_(fpi_ids))
+        )).scalars().all()
+        for fpi in fpis:
+            await deactivate_if_orphaned(db, fpi)
+
+    await db.delete(receipt)
+    await db.flush()
+
+    if purchase is not None:
+        purchase.recompute_snapshot_hash = None
+        if pi_ids:
+            from app.routers.purchases import TZ_FROZEN_STATUSES
+            from app.services.purchase_money_writer import _is_framework_head, recalc_purchase_money
+
+            rem_pi = (await db.execute(
+                select(func.count(PurchaseItem.id)).where(PurchaseItem.purchase_id == purchase_id)
+            )).scalar() or 0
+            rem_ci = (await db.execute(
+                select(func.count(ContractItem.id)).where(ContractItem.purchase_id == purchase_id)
+            )).scalar() or 0
+
+            if ci_deleted and rem_ci == 0 and not _is_framework_head(purchase):
+                purchase.contract_price = None
+
+            if rem_pi == 0 and purchase.status not in TZ_FROZEN_STATUSES:
+                await recalc_purchase_money(db, purchase, items_total=Decimal("0"))
+                purchase.planned_quantity = 0
+            else:
+                await recalc_purchase_money(db, purchase)
+
+    return filepaths_to_check
+
+
+async def cleanup_unreferenced_files(db: AsyncSession, filepaths_to_check: Set[str]) -> None:
+    """Удаляет файлы с диска, если на них больше не ссылается ни один PurchaseFile."""
+    for fp in filepaths_to_check:
+        if fp and os.path.exists(fp):
+            ref_count = (await db.execute(
+                select(func.count(PurchaseFile.id)).where(PurchaseFile.filepath == fp)
+            )).scalar() or 0
+            if ref_count == 0:
+                os.remove(fp)
 
 
 async def load_receipt_meta_for_purchase(

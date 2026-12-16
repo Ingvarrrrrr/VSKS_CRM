@@ -5103,6 +5103,8 @@ const loadPurchase = async () => {
       final_unit_price: data.final_unit_price ? Number(data.final_unit_price) : null,
       final_total: data.final_total_amount ? Number(data.final_total_amount) : null,
     }]
+  } else {
+    items.value = []
   }
 
   // Phase 27.1 D-04: load contract_items for side-by-side
@@ -5310,6 +5312,23 @@ async function fixFeoMismatchOwnCategories() {
 const { manualReceiptDialog, openManualReceiptDialog, saveManualReceipt } =
   useManualReceipt(purchaseId, showSnack, () => loadReceipts())
 
+async function syncAfterReceiptDeleted(deletedReceiptId: number) {
+  receipts.value = receipts.value.filter(r => r.id !== deletedReceiptId)
+  items.value = items.value.filter(item => item.receipt_id !== deletedReceiptId)
+  if (serverAutosaveTimer) {
+    clearTimeout(serverAutosaveTimer)
+    serverAutosaveTimer = null
+  }
+  await loadReceiptFiles()
+  if (isEdit.value && purchaseId.value) {
+    await loadPurchase()
+  } else if (purchaseId.value) {
+    apiFetch<any[]>(`/purchases/${purchaseId.value}/files`).then(fs => {
+      if (Array.isArray(fs)) uploadedFiles.value = fs
+    }).catch(() => {})
+  }
+}
+
 const {
   receipts, sourceLabel, loadReceipts,
   receiptFiles, loadReceiptFiles, receiptFileThumbs,
@@ -5321,18 +5340,7 @@ const {
   purchaseId, formMode, isEdit, form, showSnack, guideArrowTo,
   () => save(), () => loadPurchase(), openManualReceiptDialog,
   () => console.log(`[advance] items refetched: ${items.value.length}, acceptance_docs: ${acceptanceDocs.value.length}`),
-  (deletedReceiptId: number) => {
-    for (const item of items.value) {
-      if (item.receipt_id === deletedReceiptId) {
-        item.receipt_id = null
-      }
-    }
-    if (purchaseId.value) {
-      apiFetch<any[]>(`/purchases/${purchaseId.value}/files`).then(fs => {
-        if (Array.isArray(fs)) uploadedFiles.value = fs
-      }).catch(() => {})
-    }
-  },
+  (deletedReceiptId: number) => syncAfterReceiptDeleted(deletedReceiptId),
 )
 
 handlePurchaseFileDeleted = async ({ file, deletedReceiptId }) => {
@@ -5343,14 +5351,9 @@ handlePurchaseFileDeleted = async ({ file, deletedReceiptId }) => {
     || file?.receipt_total_sum != null
     || file?.receipt_date != null
   if (deletedReceiptId != null) {
-    receipts.value = receipts.value.filter(r => r.id !== deletedReceiptId)
-    for (const item of items.value) {
-      if (item.receipt_id === deletedReceiptId) {
-        item.receipt_id = null
-      }
-    }
-  }
-  if (wasReceiptFile) {
+    await syncAfterReceiptDeleted(deletedReceiptId)
+    await loadReceipts()
+  } else if (wasReceiptFile) {
     await Promise.all([loadReceipts(), loadReceiptFiles()])
     if (isEdit.value && purchaseId.value) {
       await loadPurchase()

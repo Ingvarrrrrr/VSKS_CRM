@@ -2,7 +2,7 @@ import os
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.jwt import get_current_user
@@ -13,10 +13,11 @@ from app.models.purchase_file import PurchaseFile
 from app.models.purchase_receipt import PurchaseReceipt
 from app.schemas.schemas import PurchaseFileOut
 from app.services.purchase_file_receipts import (
+    cleanup_unreferenced_files,
+    delete_receipt_cascade,
     find_receipt_for_purchase_file,
     linked_file_ids_and_names_for_receipt,
     load_receipt_meta_for_purchase,
-    remove_receipt_from_acceptance_docs,
 )
 from app.services.purchase_files_bulk import (  # noqa: F401
     _store_purchase_file,
@@ -309,7 +310,6 @@ async def delete_file(
 
     if linked_receipt is not None:
         deleted_receipt_id = linked_receipt.id
-        remove_receipt_from_acceptance_docs(purchase, linked_receipt.id, extra_file_id=pf.id)
         linked_file_ids, expected_names = linked_file_ids_and_names_for_receipt(purchase, linked_receipt)
         seen_ids = {pf.id}
         for candidate in all_files:
@@ -324,29 +324,21 @@ async def delete_file(
             if is_linked_id or is_expected_png:
                 seen_ids.add(cid)
                 files_to_delete.append(candidate)
-                if getattr(candidate, "filepath", None):
-                    filepaths_to_check.add(candidate.filepath)
-        for attr in ("image_path", "filepath"):
-            rp = getattr(linked_receipt, attr, None)
-            if rp:
-                filepaths_to_check.add(rp)
-
-    for del_pf in files_to_delete:
-        await db.delete(del_pf)
-
-    if linked_receipt is not None:
-        await db.delete(linked_receipt)
-        await db.flush()
+        filepaths_to_check = await delete_receipt_cascade(
+            db,
+            purchase,
+            pid,
+            linked_receipt,
+            files_to_delete=files_to_delete,
+            extra_file_id=pf.id,
+        )
         await _recompute_from_receipts_core(pid, db)
+    else:
+        for del_pf in files_to_delete:
+            await db.delete(del_pf)
 
     await db.commit()
 
-    for fp in filepaths_to_check:
-        if fp and os.path.exists(fp):
-            ref_count = (await db.execute(
-                select(func.count(PurchaseFile.id)).where(PurchaseFile.filepath == fp)
-            )).scalar() or 0
-            if ref_count == 0:
-                os.remove(fp)
+    await cleanup_unreferenced_files(db, filepaths_to_check)
 
     return {"ok": True, "deleted_receipt_id": deleted_receipt_id}

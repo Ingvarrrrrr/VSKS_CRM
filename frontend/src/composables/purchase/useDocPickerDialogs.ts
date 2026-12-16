@@ -3,8 +3,17 @@
 // листа согласования или служебной записки. Вынесено из CreateOrderView.vue без
 // изменения поведения — те же apiFetch-пути. downloadDoc() остаётся в
 // CreateOrderView.vue и передаётся сюда колбэком.
-import { computed, ref, type ComputedRef, type Ref } from 'vue'
+import { computed, provide, ref, type ComputedRef, type InjectionKey, type Ref } from 'vue'
 import { apiFetch } from '@/api'
+
+export interface AcceptanceDocDisplayMeta {
+  receipt_seller_name?: string | null
+  receipt_total_sum?: number | null
+  receipt_date?: string | null
+  filename?: string | null
+}
+
+export const ACCEPTANCE_DOC_META_KEY: InjectionKey<Ref<AcceptanceDocDisplayMeta[]>> = Symbol('acceptanceDocMeta')
 
 export interface DocApprover {
   id: number; role_name: string; full_name: string; order_num: number; is_default: boolean; can_initiate: boolean
@@ -33,8 +42,132 @@ export function useDocPickerDialogs(
   const acceptanceDocPickerSelected = ref<number[]>([])
   // pending initiator_id to append after acceptance doc selection
   const acceptanceDocPickerInitiatorId = ref<number | null>(null)
+  // Свежие метаданные чеков/файлов для диалога выбора закрывающих документов (без мутации JSONB payload)
+  const acceptanceDocMeta = ref<AcceptanceDocDisplayMeta[]>([])
+  provide(ACCEPTANCE_DOC_META_KEY, acceptanceDocMeta)
+
+  async function refreshAcceptanceDocsWithMeta() {
+    if (!purchaseId.value) {
+      acceptanceDocMeta.value = []
+      return
+    }
+    try {
+      const [purchaseRes, filesRes, receiptsRes] = await Promise.allSettled([
+        apiFetch<any>(`/purchases/${purchaseId.value}`),
+        apiFetch<any[]>(`/purchases/${purchaseId.value}/files`),
+        apiFetch<any[]>(`/purchases/${purchaseId.value}/receipts`),
+      ])
+
+      const purchaseData = purchaseRes.status === 'fulfilled' ? purchaseRes.value : null
+      const filesList: any[] =
+        filesRes.status === 'fulfilled' && Array.isArray(filesRes.value)
+          ? filesRes.value
+          : (Array.isArray(purchaseData?.files) ? purchaseData.files : [])
+      const receiptsList: any[] =
+        receiptsRes.status === 'fulfilled' && Array.isArray(receiptsRes.value)
+          ? receiptsRes.value
+          : []
+
+      const filesById = new Map<number, any>()
+      const filesByName = new Map<string, any>()
+      for (const f of filesList) {
+        if (f?.id != null) filesById.set(Number(f.id), f)
+        if (f?.filename) {
+          const base = String(f.filename).split(/[/\\]/).pop() || String(f.filename)
+          if (!filesByName.has(base)) filesByName.set(base, f)
+        }
+      }
+
+      const receiptsById = new Map<number, any>()
+      const receiptsByFd = new Map<string, any>()
+      for (const r of receiptsList) {
+        if (r?.id != null) receiptsById.set(Number(r.id), r)
+        if (r?.fiscal_document_number != null && String(r.fiscal_document_number).trim() !== '') {
+          const fd = String(r.fiscal_document_number).trim()
+          if (!receiptsByFd.has(fd)) receiptsByFd.set(fd, r)
+        }
+      }
+
+      const rawDocs: any[] = purchaseData
+        ? (Array.isArray(purchaseData.acceptance_docs) ? purchaseData.acceptance_docs : [])
+        : acceptanceDocs.value
+
+      if (purchaseData) {
+        if (rawDocs.length > 0) {
+          acceptanceDocs.value = rawDocs.map((d: any) => ({
+            name: d.name || d.type || '',
+            number: d.number || '',
+            date: d.date || '',
+            amount: d.amount != null && d.amount !== '' ? Number(d.amount) : null,
+            file_id: d.file_id || null,
+          }))
+        } else {
+          const hasNonEmpty = acceptanceDocs.value.some(
+            d => d.name?.trim() || d.number?.trim() || d.date?.trim() || d.amount != null,
+          )
+          if (hasNonEmpty) {
+            acceptanceDocs.value = [{ name: '', number: '', date: '', amount: null }]
+          }
+        }
+      }
+
+      const isAdvance = (purchaseData?.purchase_method ?? form.purchase_method) === 'advance'
+      const headerContractorName: string | null =
+        !isAdvance && purchaseData?.contractor_name ? String(purchaseData.contractor_name) : null
+
+      acceptanceDocMeta.value = rawDocs.map((d: any) => {
+        const docName = String(d?.name || d?.type || '').trim()
+        const docNum = String(d?.number || '').trim()
+        const isReceiptDoc = d?.source === 'receipt' || d?.receipt_id != null || docName === 'Чек'
+
+        const matchedReceipt =
+          (d?.receipt_id != null ? receiptsById.get(Number(d.receipt_id)) : undefined) ||
+          (isReceiptDoc && docNum ? receiptsByFd.get(docNum) : undefined)
+
+        let matchedFile = d?.file_id != null ? filesById.get(Number(d.file_id)) : undefined
+        if (!matchedFile && isReceiptDoc) {
+          const fd = matchedReceipt?.fiscal_document_number != null
+            ? String(matchedReceipt.fiscal_document_number)
+            : docNum
+          if (fd) matchedFile = filesByName.get(`check_${fd}.png`)
+          if (!matchedFile && matchedReceipt?.id != null) {
+            matchedFile = filesByName.get(`check_${matchedReceipt.id}.png`)
+          }
+        }
+
+        const sellerName =
+          matchedFile?.receipt_seller_name ||
+          matchedReceipt?.seller_name ||
+          matchedReceipt?.retail_place ||
+          (!isReceiptDoc ? headerContractorName : null) ||
+          null
+
+        const totalSum =
+          d?.amount != null && d.amount !== ''
+            ? Number(d.amount)
+            : (matchedFile?.receipt_total_sum ?? (matchedReceipt?.total_sum != null ? Number(matchedReceipt.total_sum) : null))
+
+        const receiptDate =
+          d?.date ||
+          matchedFile?.receipt_date ||
+          (matchedReceipt?.receipt_datetime ? String(matchedReceipt.receipt_datetime).slice(0, 10) : null)
+
+        const filename = matchedFile?.filename || null
+
+        return {
+          receipt_seller_name: sellerName,
+          receipt_total_sum: totalSum,
+          receipt_date: receiptDate,
+          filename,
+        }
+      })
+    } catch {
+      acceptanceDocMeta.value = []
+    }
+  }
 
   async function openAcceptanceDocPicker(type: AcceptanceDocType, initiatorId: number | null) {
+    await refreshAcceptanceDocsWithMeta()
     if (acceptanceDocs.value.length > 1) {
       acceptanceDocPickerDocType.value = type
       acceptanceDocPickerInitiatorId.value = initiatorId

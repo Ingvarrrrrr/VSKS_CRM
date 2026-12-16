@@ -4035,6 +4035,8 @@ const cofinancingSubsidies = computed(() => {
 // ── Файлы к закупке — вынесено в composables/purchase/usePurchaseFiles.ts.
 // Требует contractWord (DOC_UPLOAD_SECTIONS/FILE_TYPE_LABELS используют подпись
 // «Договор»/«Заказ») — вызывается здесь, после её объявления выше, иначе TDZ. ──
+let handlePurchaseFileDeleted: ((info: { fileId: number; file?: any; deletedReceiptId?: number | null }) => Promise<void>) | null = null
+
 const {
   EDITABLE_MIME, FILE_TYPE_LABELS, FILE_TYPE_OPTIONS, fileTypeColor,
   fileInputEl, sectionFileInputEl, pendingSectionUpload,
@@ -4048,7 +4050,7 @@ const {
   downloadFile, deleteFile,
   previewDialog, previewFile, previewUrl, isPreviewable, openPreview,
   fileIcon, formatSize, formatDate,
-} = usePurchaseFiles(purchaseId, showSnack, contractWord, isEdit)
+} = usePurchaseFiles(purchaseId, showSnack, contractWord, isEdit, (info) => handlePurchaseFileDeleted?.(info))
 
 const contractNumberEditEnabled = ref(false)
 
@@ -5332,6 +5334,29 @@ const {
     }
   },
 )
+
+handlePurchaseFileDeleted = async ({ file, deletedReceiptId }) => {
+  const wasReceiptFile = deletedReceiptId != null
+    || file?.file_type === 'receipt'
+    || file?.file_type === 'acceptance_doc'
+    || file?.receipt_seller_name != null
+    || file?.receipt_total_sum != null
+    || file?.receipt_date != null
+  if (deletedReceiptId != null) {
+    receipts.value = receipts.value.filter(r => r.id !== deletedReceiptId)
+    for (const item of items.value) {
+      if (item.receipt_id === deletedReceiptId) {
+        item.receipt_id = null
+      }
+    }
+  }
+  if (wasReceiptFile) {
+    await Promise.all([loadReceipts(), loadReceiptFiles()])
+    if (isEdit.value && purchaseId.value) {
+      await loadPurchase()
+    }
+  }
+}
 
 // Владелец (п.8, 2026-09-17): нераспознанный чек — открыть тем же общим
 // диалогом просмотра вложений, что и остальные файлы закупки (previewFile/

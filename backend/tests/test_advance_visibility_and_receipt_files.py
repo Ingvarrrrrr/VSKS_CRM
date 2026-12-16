@@ -28,7 +28,10 @@ from app.models.user import User
 from app.routers import purchase_files as purchase_files_router
 from app.routers import purchase_receipts as purchase_receipts_router
 from app.services import purchase_list_visibility as plv
-from app.services.purchase_file_receipts import build_receipt_file_meta_map
+from app.services.purchase_file_receipts import (
+    build_receipt_file_meta_map,
+    find_receipt_for_purchase_file,
+)
 
 
 def _make_user(*, user_id: int, role: str, org_id: int, contour_org_ids: list[int] | None = None) -> User:
@@ -344,3 +347,153 @@ def test_receipts_upload_dir_defaults_to_app_uploads():
     assert "/data/uploads" not in recompute_src
     assert "'/app/uploads'" in creation_src
     assert "'/app/uploads'" in recompute_src
+
+
+def test_find_receipt_for_purchase_file_matches_all_link_variants(tmp_path):
+    shared_disk = str(tmp_path / "shared_check.png")
+    r_fd = MagicMock(spec=PurchaseReceipt)
+    r_fd.id = 101
+    r_fd.fiscal_document_number = 4320
+    r_fd.image_path = str(tmp_path / "receipt_img.jpg")
+
+    r_no_fd = MagicMock(spec=PurchaseReceipt)
+    r_no_fd.id = 202
+    r_no_fd.fiscal_document_number = None
+
+    purchase = Purchase(
+        id=4964,
+        purchase_method="advance",
+        acceptance_docs=[{"type": "Чек", "number": "4320", "receipt_id": 101, "file_id": 11}],
+    )
+
+    pf_acc = PurchaseFile(id=11, purchase_id=4964, filename="scan.png", filepath=shared_disk)
+    pf_img = PurchaseFile(id=12, purchase_id=4964, filename="custom.jpg", filepath=str(tmp_path / "receipt_img.jpg"))
+    pf_stem = PurchaseFile(id=13, purchase_id=4964, filename="check_4320.pdf", filepath=str(tmp_path / "check_4320.pdf"))
+    pf_id_stem = PurchaseFile(id=14, purchase_id=4964, filename="check_202.png", filepath=str(tmp_path / "check_202.png"))
+    pf_same_disk = PurchaseFile(id=15, purchase_id=4964, filename="copy.png", filepath=shared_disk)
+    pf_contract = PurchaseFile(id=16, purchase_id=4964, filename="contract.pdf", filepath=str(tmp_path / "contract.pdf"))
+
+    all_files = [pf_acc, pf_img, pf_stem, pf_id_stem, pf_same_disk, pf_contract]
+    receipts = [r_fd, r_no_fd]
+
+    assert find_receipt_for_purchase_file(purchase, receipts, pf_acc, all_files) is r_fd
+    assert find_receipt_for_purchase_file(purchase, receipts, pf_img, all_files) is r_fd
+    assert find_receipt_for_purchase_file(purchase, receipts, pf_stem, all_files) is r_fd
+    assert find_receipt_for_purchase_file(purchase, receipts, pf_id_stem, all_files) is r_no_fd
+    assert find_receipt_for_purchase_file(purchase, receipts, pf_same_disk, all_files) is r_fd
+    assert find_receipt_for_purchase_file(purchase, receipts, pf_contract, all_files) is None
+
+
+def test_delete_file_linked_to_receipt_removes_receipt_and_recomputes(tmp_path, monkeypatch):
+    app = FastAPI()
+    app.include_router(purchase_files_router.router)
+
+    owner = _make_user(user_id=1, role="account_owner", org_id=1)
+    app.dependency_overrides[get_current_user] = lambda: owner
+
+    png_path = tmp_path / "check_4320.png"
+    png_path.write_bytes(b"fake-png")
+
+    receipt = MagicMock(spec=PurchaseReceipt)
+    receipt.id = 101
+    receipt.purchase_id = 4964
+    receipt.fiscal_document_number = 4320
+
+    purchase = Purchase(
+        id=4964,
+        purchase_method="advance",
+        acceptance_doc_amount=Decimal("3199.00"),
+        acceptance_docs=[
+            {"type": "Чек", "number": "4320", "amount": 3199.0, "receipt_id": 101, "file_id": 11},
+        ],
+    )
+    pf = PurchaseFile(
+        id=11, purchase_id=4964, filename="check_4320.png",
+        filepath=str(png_path), mime_type="image/png", size=8,
+        file_type="acceptance_doc", doc_format="scan", is_active=True,
+    )
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = purchase
+
+    pf_res = MagicMock()
+    pf_res.scalar_one_or_none.return_value = pf
+    receipts_res = MagicMock()
+    receipts_res.scalars.return_value.all.return_value = [receipt]
+    all_files_res = MagicMock()
+    all_files_res.scalars.return_value.all.return_value = [pf]
+    ref_res = MagicMock()
+    ref_res.scalar.return_value = 0
+    mock_db.execute.side_effect = [pf_res, receipts_res, all_files_res, ref_res]
+    app.dependency_overrides[get_db] = lambda: mock_db
+
+    monkeypatch.setattr(purchase_files_router, "_check_upload_permission", AsyncMock(return_value=None))
+    recompute_mock = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(purchase_files_router, "_recompute_from_receipts_core", recompute_mock)
+
+    resp = TestClient(app).delete("/api/purchases/4964/files/11")
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True, "deleted_receipt_id": 101}
+
+    deleted_objs = [call.args[0] for call in mock_db.delete.await_args_list]
+    assert pf in deleted_objs
+    assert receipt in deleted_objs
+    recompute_mock.assert_awaited_once_with(4964, mock_db)
+    assert purchase.acceptance_docs == []
+    assert purchase.acceptance_doc_amount is None
+    assert not png_path.exists()
+
+
+def test_delete_regular_file_does_not_touch_receipts(tmp_path, monkeypatch):
+    app = FastAPI()
+    app.include_router(purchase_files_router.router)
+
+    owner = _make_user(user_id=1, role="account_owner", org_id=1)
+    app.dependency_overrides[get_current_user] = lambda: owner
+
+    contract_path = tmp_path / "contract.pdf"
+    contract_path.write_bytes(b"%PDF-1.4")
+
+    receipt = MagicMock(spec=PurchaseReceipt)
+    receipt.id = 101
+    receipt.purchase_id = 4964
+    receipt.fiscal_document_number = 4320
+
+    purchase = Purchase(
+        id=4964,
+        purchase_method="advance",
+        acceptance_docs=[{"type": "Чек", "number": "4320", "receipt_id": 101, "file_id": 11}],
+    )
+    contract_pf = PurchaseFile(
+        id=13, purchase_id=4964, filename="contract.pdf",
+        filepath=str(contract_path), mime_type="application/pdf", size=8,
+        file_type="contract", doc_format="scan", is_active=True,
+    )
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = purchase
+
+    pf_res = MagicMock()
+    pf_res.scalar_one_or_none.return_value = contract_pf
+    receipts_res = MagicMock()
+    receipts_res.scalars.return_value.all.return_value = [receipt]
+    all_files_res = MagicMock()
+    all_files_res.scalars.return_value.all.return_value = [contract_pf]
+    ref_res = MagicMock()
+    ref_res.scalar.return_value = 0
+    mock_db.execute.side_effect = [pf_res, receipts_res, all_files_res, ref_res]
+    app.dependency_overrides[get_db] = lambda: mock_db
+
+    monkeypatch.setattr(purchase_files_router, "_check_upload_permission", AsyncMock(return_value=None))
+    recompute_mock = AsyncMock()
+    monkeypatch.setattr(purchase_files_router, "_recompute_from_receipts_core", recompute_mock)
+
+    resp = TestClient(app).delete("/api/purchases/4964/files/13")
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True, "deleted_receipt_id": None}
+
+    deleted_objs = [call.args[0] for call in mock_db.delete.await_args_list]
+    assert deleted_objs == [contract_pf]
+    recompute_mock.assert_not_awaited()
+    assert len(purchase.acceptance_docs) == 1
+    assert not contract_path.exists()

@@ -107,7 +107,7 @@
   </v-dialog>
 
   <!-- Phase 27.2-02: Диалог выбора закрывающих документов перед скачиванием СЗ -->
-  <v-dialog v-model="acceptanceOpen" max-width="520" scrollable :fullscreen="mobile">
+  <v-dialog v-model="acceptanceOpen" max-width="640" scrollable :fullscreen="mobile">
     <v-card>
       <v-card-title class="d-flex align-center pa-4">
         <v-icon icon="mdi-file-check-outline" color="teal" class="mr-2" />
@@ -121,15 +121,50 @@
           Сумма будет сложена автоматически.
         </p>
         <v-list density="compact">
-          <v-list-item v-for="(doc, idx) in acceptanceDocs" :key="idx">
+          <v-list-item
+            v-for="(doc, idx) in acceptanceDocs"
+            :key="idx"
+            class="px-1"
+            @click="toggleAcceptanceDoc(idx)"
+          >
             <template #prepend>
-              <v-checkbox-btn v-model="acceptanceSelected" :value="idx" />
+              <span class="doc-row-index text-caption text-medium-emphasis mr-1">{{ idx + 1 }}.</span>
+              <v-checkbox-btn v-model="acceptanceSelected" :value="idx" @click.stop />
             </template>
-            <v-list-item-title class="text-body-2">
-              {{ doc.name }} {{ doc.number }} от {{ doc.date || '—' }}
+            <v-list-item-title class="text-body-2 text-wrap">
+              <template v-if="hasReceiptMeta(rowMeta(doc, idx))">
+                <span class="font-weight-medium">{{ rowSellerName(idx) || rowDocLabel(doc) }}</span>
+                <v-chip
+                  v-if="rowAmount(doc, idx) != null"
+                  size="x-small"
+                  color="teal"
+                  variant="tonal"
+                  class="ml-2 font-weight-medium"
+                >
+                  {{ formatReceiptSum(rowAmount(doc, idx)!) }}
+                </v-chip>
+                <span v-if="rowDateText(doc, idx)" class="text-caption text-medium-emphasis ml-2">
+                  от {{ rowDateText(doc, idx) }}
+                </span>
+                <span v-if="rowFilename(idx)" class="text-caption text-medium-emphasis ml-2">
+                  ({{ rowFilename(idx) }})
+                </span>
+              </template>
+              <template v-else>
+                <span class="font-weight-medium">{{ rowDocLabel(doc) }}</span>
+                <span class="text-caption text-medium-emphasis ml-2">
+                  от {{ rowDateText(doc, idx) || '—' }}
+                </span>
+                <span v-if="rowFilename(idx)" class="text-caption text-medium-emphasis ml-2">
+                  ({{ rowFilename(idx) }})
+                </span>
+              </template>
             </v-list-item-title>
-            <v-list-item-subtitle v-if="doc.amount != null">
-              {{ Number(doc.amount).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }} ₽
+            <v-list-item-subtitle
+              v-if="rowSellerName(idx) && (doc.name || doc.number)"
+              class="text-caption"
+            >
+              {{ rowDocLabel(doc) }}
             </v-list-item-subtitle>
           </v-list-item>
         </v-list>
@@ -153,7 +188,12 @@
 </template>
 
 <script setup lang="ts">
+import { inject, ref } from 'vue'
 import { useDisplay } from 'vuetify'
+import { ACCEPTANCE_DOC_META_KEY, type AcceptanceDocDisplayMeta } from '@/composables/purchase/useDocPickerDialogs'
+import { formatReceiptDate, formatReceiptSum, hasReceiptMeta, type ReceiptFileMeta } from '@/utils/formatReceiptFile'
+
+type AcceptanceDocRow = { name: string; number: string; date: string; amount: number | null; file_id?: number | null }
 
 const docPickerOpen = defineModel<boolean>('docPickerOpen', { default: false })
 const acceptanceOpen = defineModel<boolean>('acceptanceOpen', { default: false })
@@ -169,7 +209,7 @@ defineProps<{
   actAsList: { id: number; full_name: string; position?: string | null }[]
   responsibleOptions: any[]
   docLoading: string | null
-  acceptanceDocs: { name: string; number: string; date: string; amount: number | null }[]
+  acceptanceDocs: AcceptanceDocRow[]
 }>()
 
 defineEmits<{
@@ -179,4 +219,64 @@ defineEmits<{
 }>()
 
 const { mobile } = useDisplay()
+const acceptanceDocMeta = inject(ACCEPTANCE_DOC_META_KEY, () => ref<AcceptanceDocDisplayMeta[]>([]), true)
+
+function rowDisplayMeta(idx: number): AcceptanceDocDisplayMeta {
+  return acceptanceDocMeta.value[idx] || {}
+}
+
+function rowSellerName(idx: number): string | null {
+  return rowDisplayMeta(idx).receipt_seller_name || null
+}
+
+function rowFilename(idx: number): string | null {
+  return rowDisplayMeta(idx).filename || null
+}
+
+function rowAmount(doc: AcceptanceDocRow, idx: number): number | null {
+  if (doc.amount != null) return Number(doc.amount)
+  const metaSum = rowDisplayMeta(idx).receipt_total_sum
+  return metaSum != null ? Number(metaSum) : null
+}
+
+function rowMeta(doc: AcceptanceDocRow, idx: number): ReceiptFileMeta {
+  return {
+    filename: rowFilename(idx) || '',
+    receipt_seller_name: rowSellerName(idx),
+    receipt_total_sum: rowAmount(doc, idx),
+    receipt_date: doc.date || rowDisplayMeta(idx).receipt_date || null,
+  }
+}
+
+function rowDateText(doc: AcceptanceDocRow, idx: number): string {
+  const raw = doc.date || rowDisplayMeta(idx).receipt_date
+  if (!raw) return ''
+  const s = String(raw).trim()
+  if (!s) return ''
+  if (/^\d{2}\.\d{2}\.\d{4}$/.test(s)) return s
+  const formatted = formatReceiptDate(s)
+  return formatted === 'Invalid Date' ? s : formatted
+}
+
+function rowDocLabel(doc: AcceptanceDocRow): string {
+  const name = (doc.name || '').trim() || 'Документ'
+  const num = (doc.number || '').trim()
+  return num ? `${name} № ${num}` : name
+}
+
+function toggleAcceptanceDoc(idx: number) {
+  const cur = acceptanceSelected.value
+  acceptanceSelected.value = cur.includes(idx)
+    ? cur.filter(i => i !== idx)
+    : [...cur, idx]
+}
 </script>
+
+<style scoped>
+.doc-row-index {
+  min-width: 24px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+</style>

@@ -47,6 +47,7 @@ export function usePurchaseFiles(
   showSnack: (text: string, color?: ToastType, opts?: { actionText?: string; onAction?: () => void; duration?: number }) => void,
   contractWord: ComputedRef<string>,
   isEdit: ComputedRef<boolean>,
+  onFileDeleted?: (info: { fileId: number; file?: UploadedFile; deletedReceiptId?: number | null }) => Promise<void> | void,
 ) {
   const EDITABLE_MIME = new Set([
     'application/msword',
@@ -302,9 +303,15 @@ export function usePurchaseFiles(
 
   const deleteFile = async (fid: number) => {
     try {
-      await apiFetch(`/purchases/${purchaseId.value}/files/${fid}`, { method: 'DELETE' })
+      const targetFile = uploadedFiles.value.find(f => f.id === fid)
+      const res = await apiFetch<{ ok?: boolean; deleted_receipt_id?: number | null }>(
+        `/purchases/${purchaseId.value}/files/${fid}`,
+        { method: 'DELETE' },
+      )
       uploadedFiles.value = uploadedFiles.value.filter(f => f.id !== fid)
-      showSnack('Файл удалён')
+      const deletedReceiptId = res?.deleted_receipt_id ?? null
+      await onFileDeleted?.({ fileId: fid, file: targetFile, deletedReceiptId })
+      showSnack(deletedReceiptId != null ? 'Файл и связанный чек удалены' : 'Файл удалён')
     } catch {
       showSnack('Ошибка удаления', 'error')
     }

@@ -47,9 +47,11 @@
       </div>
 
       <v-list v-if="uploadedFiles.length" density="compact">
-        <v-list-item v-for="f in uploadedFiles" :key="f.id"
-          :prepend-icon="fileIcon(f.mime_type)"
-        >
+        <v-list-item v-for="(f, idx) in uploadedFiles" :key="f.id">
+          <template #prepend>
+            <span class="file-row-index text-caption text-medium-emphasis mr-2">{{ idx + 1 }}.</span>
+            <v-icon :icon="fileIcon(f.mime_type)" />
+          </template>
           <template #title>
             <template v-if="hasReceiptMeta(f)">
               <span class="text-body-2 font-weight-medium">{{ f.receipt_seller_name || 'Чек' }}</span>
@@ -150,5 +152,11 @@ defineProps<{
 }
 .doc-upload-tile-inner--dragging {
   transform: scale(1.01);
+}
+.file-row-index {
+  min-width: 24px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 </style>

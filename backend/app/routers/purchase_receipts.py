@@ -40,7 +40,10 @@ from app.models.purchase_file import PurchaseFile
 from app.models.purchase_receipt import PurchaseReceipt
 from app.models.user import User
 from app.schemas.schemas import ReceiptCreate, ReceiptOut
-from app.services import acceptance_docs as _acc_docs
+from app.services.purchase_file_receipts import (
+    linked_file_ids_and_names_for_receipt,
+    remove_receipt_from_acceptance_docs,
+)
 
 # ── re-exports for external callers (see module docstring) ──────────────────
 from app.services.receipts_parsing import (  # noqa: F401
@@ -109,17 +112,9 @@ async def delete_receipt(
     # связанный файл check_*.png (PurchaseFile), чтобы в списке файлов не
     # оставались висящие «призраки».
     purchase = await db.get(Purchase, purchase_id)
-    linked_file_ids: set[int] = set()
-    if purchase and purchase.acceptance_docs:
-        for d in purchase.acceptance_docs:
-            if isinstance(d, dict) and d.get("receipt_id") == receipt_id and d.get("file_id") is not None:
-                linked_file_ids.add(int(d["file_id"]))
-        if purchase.purchase_method == 'advance':
-            _acc_docs.remove_doc(purchase, lambda d: d.get("receipt_id") == receipt_id)
+    linked_file_ids, expected_names = linked_file_ids_and_names_for_receipt(purchase, r)
+    remove_receipt_from_acceptance_docs(purchase, receipt_id)
 
-    expected_names = [
-        f"check_{r.fiscal_document_number}.png" if r.fiscal_document_number else f"check_{receipt_id}.png"
-    ]
     file_conds = [
         (PurchaseFile.file_type == "acceptance_doc") & PurchaseFile.filename.in_(expected_names)
     ]
@@ -132,6 +127,10 @@ async def delete_receipt(
         )
     )).scalars().all()
     filepaths_to_check = {pf.filepath for pf in files_to_delete if getattr(pf, "filepath", None)}
+    for attr in ("image_path", "filepath"):
+        rp = getattr(r, attr, None)
+        if rp:
+            filepaths_to_check.add(rp)
     for pf in files_to_delete:
         await db.delete(pf)
 

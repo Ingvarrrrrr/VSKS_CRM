@@ -79,6 +79,7 @@
       <v-table v-else density="compact">
         <thead>
           <tr>
+            <th class="receipt-num-col">№</th>
             <th>Дата</th>
             <th>Продавец</th>
             <th>ИНН</th>
@@ -88,7 +89,8 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in receipts" :key="r.id">
+          <tr v-for="(r, idx) in receipts" :key="r.id">
+            <td class="receipt-num-col text-medium-emphasis">{{ idx + 1 }}</td>
             <td>{{ r.receipt_datetime ? new Date(r.receipt_datetime).toLocaleString('ru-RU') : '—' }}</td>
             <td>{{ r.seller_name || '—' }}</td>
             <td>{{ r.seller_inn || '—' }}</td>
@@ -189,6 +191,7 @@
         <v-table v-else density="compact">
           <thead>
             <tr>
+              <th class="receipt-num-col">№</th>
               <th>Дата</th>
               <th>Продавец</th>
               <th>ИНН</th>
@@ -198,7 +201,8 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in receipts" :key="r.id">
+            <tr v-for="(r, idx) in receipts" :key="r.id">
+              <td class="receipt-num-col text-medium-emphasis">{{ idx + 1 }}</td>
               <td>{{ r.receipt_datetime ? new Date(r.receipt_datetime).toLocaleString('ru-RU') : '—' }}</td>
               <td>{{ r.seller_name || '—' }}</td>
               <td>{{ r.seller_inn || '—' }}</td>
@@ -282,6 +286,7 @@
     <v-table v-else density="compact">
       <thead>
         <tr>
+          <th class="receipt-num-col">№</th>
           <th>Дата</th>
           <th>Продавец</th>
           <th>ИНН</th>
@@ -291,7 +296,8 @@
         </tr>
       </thead>
       <tbody>
-        <tr v-for="r in receipts" :key="r.id">
+        <tr v-for="(r, idx) in receipts" :key="r.id">
+          <td class="receipt-num-col text-medium-emphasis">{{ idx + 1 }}</td>
           <td>{{ r.receipt_datetime ? new Date(r.receipt_datetime).toLocaleString('ru-RU') : '—' }}</td>
           <td>{{ r.seller_name || '—' }}</td>
           <td>{{ r.seller_inn || '—' }}</td>
@@ -412,3 +418,12 @@ async function openReceiptFile(purchaseId: number | null, receiptId: number, kin
   }
 }
 </script>
+
+<style scoped>
+.receipt-num-col {
+  width: 36px;
+  min-width: 36px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+</style>

@@ -34,6 +34,7 @@ export function receiptDuplicateOpenAction(det: any) {
 export function usePurchaseReceiptFiles(
   purchaseId: ComputedRef<number | null>,
   showSnack: ReceiptSnackFn,
+  onReceiptFileDeleted?: (info: { fileId: number; deletedReceiptId?: number | null }) => Promise<void> | void,
 ) {
   const receiptFiles = ref<ReceiptFile[]>([])
   const receiptFileThumbs = ref<Record<number, string>>({})
@@ -101,9 +102,14 @@ export function usePurchaseReceiptFiles(
     if (!purchaseId.value) return
     if (!confirm('Удалить файл чека?')) return
     try {
-      await apiFetch(`/purchases/${purchaseId.value}/files/${id}`, { method: 'DELETE' })
+      const res = await apiFetch<{ ok?: boolean; deleted_receipt_id?: number | null }>(
+        `/purchases/${purchaseId.value}/files/${id}`,
+        { method: 'DELETE' },
+      )
       await loadReceiptFiles()
-      showSnack('Файл удалён')
+      const deletedReceiptId = res?.deleted_receipt_id ?? null
+      await onReceiptFileDeleted?.({ fileId: id, deletedReceiptId })
+      showSnack(deletedReceiptId != null ? 'Файл и связанный чек удалены' : 'Файл удалён')
     } catch (e: any) {
       const status = e?.status
       if (status === 403) {

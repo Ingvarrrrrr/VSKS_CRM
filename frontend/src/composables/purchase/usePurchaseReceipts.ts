@@ -59,7 +59,15 @@ export function usePurchaseReceipts(
     loadReceiptFiles,
     attachReceiptFile,
     deleteReceiptFile,
-  } = usePurchaseReceiptFiles(purchaseId, showSnack)
+  } = usePurchaseReceiptFiles(purchaseId, showSnack, async ({ deletedReceiptId }) => {
+    if (deletedReceiptId != null) {
+      onReceiptDeleted?.(deletedReceiptId)
+      await loadReceipts()
+      if (isEdit.value && purchaseId.value) {
+        await loadPurchase()
+      }
+    }
+  })
 
   function sourceLabel(s?: string | null) {
     if (!s) return '—'

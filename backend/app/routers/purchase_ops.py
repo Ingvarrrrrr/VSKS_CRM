@@ -165,7 +165,7 @@ async def bulk_delete_purchases(
             if not await can_manage_purchase(current_user, p, db):
                 failed.append({"id": pid, "reason": "Нет прав на удаление"})
                 continue
-            await delete_purchase_core(p, db)
+            await delete_purchase_core(p, db, delete_linked_wishes=True)
             await db.flush()
             deleted.append(pid)
         except HTTPException as he:

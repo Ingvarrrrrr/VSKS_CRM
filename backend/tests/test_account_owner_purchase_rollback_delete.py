@@ -59,6 +59,10 @@ from app.models.task import Task
 from app.models.user import User
 from app.models.vehicle_repair import VehicleRepair
 from app.models.wish import Wish
+from app.models.wish_approval import WishApproval
+from app.models.wish_item import WishItem
+from app.models.wish_member import WishMember
+from app.routers import purchase_ops as purchase_ops_router
 from app.routers import purchase_receipts as purchase_receipts_router
 from app.routers import purchase_transitions as purchase_transitions_router
 from app.routers import purchases as purchases_router
@@ -197,6 +201,19 @@ async def _make_async_sqlite_session():
         return _SyncAsyncEngine(sync_engine), _session_factory
 
 
+def _make_client(Session, user, *routers) -> TestClient:
+    async def _override_db():
+        async with Session() as s:
+            yield s
+
+    app = FastAPI()
+    for r in routers:
+        app.include_router(r)
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db] = _override_db
+    return TestClient(app)
+
+
 def _seed_4958_sync(session_maker):
     import asyncio
 
@@ -228,10 +245,13 @@ def _seed_4958_sync(session_maker):
             await db.flush()
             db.add(Wish(id=801, org_id=1, title="Возмещение 4958", status="converted", source="advance_report", purchase_id=4958, created_by=99))
             await db.flush()
+            db.add(WishItem(id=811, wish_id=801, item_name="Канцтовары", quantity=Decimal("1"), unit="шт", unit_price=Decimal("1500.00"), total_price=Decimal("1500.00")))
+            db.add(WishApproval(id=821, wish_id=801, user_id=5, order_num=0, status="approved"))
+            db.add(WishMember(id=831, wish_id=801, user_id=99, role="participant"))
             p.wish_id = 801
             db.add(PurchaseReceipt(id=701, purchase_id=4958, fiscal_document_number=501, total_sum=Decimal("1500.00"), source="qr_scan"))
             await db.flush()
-            pi = PurchaseItem(id=601, purchase_id=4958, item_name="Канцтовары", quantity=Decimal("1"), unit="шт", unit_price=Decimal("1500.00"), total_price=Decimal("1500.00"), receipt_id=701)
+            pi = PurchaseItem(id=601, purchase_id=4958, wish_item_id=811, item_name="Канцтовары", quantity=Decimal("1"), unit="шт", unit_price=Decimal("1500.00"), total_price=Decimal("1500.00"), receipt_id=701)
             db.add(pi)
             await db.flush()
             ci = ContractItem(id=611, purchase_id=4958, source_item_id=601, name="Канцтовары", quantity=Decimal("1"), unit="шт", unit_price=Decimal("1500.00"), total=Decimal("1500.00"))
@@ -248,23 +268,13 @@ def _seed_4958_sync(session_maker):
 
 
 def test_account_owner_can_rollback_delivered_advance_purchase(monkeypatch):
-    """account_owner откатывает статус delivered -> wishes и contracted без 500 MissingGreenlet."""
+    """account_owner откатывает статус delivered -> wishes и contracted; Wish(801) остаётся."""
     import asyncio
     engine, Session = asyncio.run(_make_async_sqlite_session())
     try:
         _seed_4958_sync(Session)
         owner = _make_user(5, "account_owner", org_id=1)
 
-        async def _override_db():
-            async with Session() as s:
-                yield s
-
-        app = FastAPI()
-        app.include_router(purchase_transitions_router.router)
-        app.dependency_overrides[get_current_user] = lambda: owner
-        app.dependency_overrides[get_db] = _override_db
-
-        # Мокаем visibility & amounts на минимальный pass-through для SQLite
         from app.auth import object_visibility
         monkeypatch.setattr(object_visibility, "ensure_purchase_visible", AsyncMock(return_value=MagicMock()))
         from app.services import purchase_amounts
@@ -274,12 +284,17 @@ def test_account_owner_can_rollback_delivered_advance_purchase(monkeypatch):
             AsyncMock(return_value={4958: purchase_amounts.PurchaseAmounts(plan=Decimal("1500"), contract=Decimal("1500"), fact=Decimal("1500"), paid=None, effective=Decimal("1500"), effective_source="fact")}),
         )
 
-        client = TestClient(app)
+        client = _make_client(Session, owner, purchase_transitions_router.router)
         resp = client.post("/api/purchases/4958/transition?status=wishes")
         assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["id"] == 4958
-        assert body["status"] == "wishes"
+        assert resp.json()["id"] == 4958
+        assert resp.json()["status"] == "wishes"
+
+        async def _check_wish():
+            async with Session() as s:
+                assert await s.get(Wish, 801) is not None
+
+        asyncio.run(_check_wish())
 
         resp2 = client.post("/api/purchases/4958/transition?status=contracted")
         assert resp2.status_code == 200, resp2.text
@@ -296,19 +311,10 @@ def test_employee_cannot_rollback_delivered_purchase(monkeypatch):
         _seed_4958_sync(Session)
         emp = _make_user(99, "employee", org_id=1)
 
-        async def _override_db():
-            async with Session() as s:
-                yield s
-
-        app = FastAPI()
-        app.include_router(purchase_transitions_router.router)
-        app.dependency_overrides[get_current_user] = lambda: emp
-        app.dependency_overrides[get_db] = _override_db
-
         from app.auth import object_visibility
         monkeypatch.setattr(object_visibility, "ensure_purchase_visible", AsyncMock(return_value=MagicMock()))
 
-        client = TestClient(app)
+        client = _make_client(Session, emp, purchase_transitions_router.router)
         resp = client.post("/api/purchases/4958/transition?status=wishes")
         assert resp.status_code in (403, 422), resp.text
     finally:
@@ -316,28 +322,19 @@ def test_employee_cannot_rollback_delivered_purchase(monkeypatch):
 
 
 def test_account_owner_can_delete_delivered_advance_with_fks(monkeypatch):
-    """account_owner удаляет закупку 4958 (delivered) со всеми FK-связями без 500."""
+    """account_owner удаляет закупку 4958 (delivered): Wish(801) 1-к-1 удаляется вместе с ней."""
     import asyncio
     engine, Session = asyncio.run(_make_async_sqlite_session())
     try:
         _seed_4958_sync(Session)
         owner = _make_user(5, "account_owner", org_id=1)
 
-        async def _override_db():
-            async with Session() as s:
-                yield s
-
-        app = FastAPI()
-        app.include_router(purchases_router.router)
-        app.dependency_overrides[get_current_user] = lambda: owner
-        app.dependency_overrides[get_db] = _override_db
-
         from app.auth import object_visibility
         async def _vis(user, pid, db):
             return await db.get(Purchase, pid)
         monkeypatch.setattr(object_visibility, "ensure_purchase_visible", _vis)
 
-        client = TestClient(app)
+        client = _make_client(Session, owner, purchases_router.router)
         resp = client.delete("/api/purchases/4958")
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"ok": True}
@@ -345,8 +342,10 @@ def test_account_owner_can_delete_delivered_advance_with_fks(monkeypatch):
         async def _verify():
             async with Session() as s:
                 assert await s.get(Purchase, 4958) is None
-                w = await s.get(Wish, 801)
-                assert w is not None and w.purchase_id is None
+                assert await s.get(Wish, 801) is None
+                assert await s.get(WishItem, 811) is None
+                assert await s.get(WishApproval, 821) is None
+                assert await s.get(WishMember, 831) is None
                 bp = await s.get(BankPayment, 311)
                 assert bp is not None and bp.matched_purchase_id is None and bp.matched_confirmed is False
                 assert await s.get(Payment, 321) is None
@@ -365,21 +364,12 @@ def test_employee_cannot_delete_foreign_delivered_purchase(monkeypatch):
         _seed_4958_sync(Session)
         stranger = _make_user(777, "employee", org_id=1)
 
-        async def _override_db():
-            async with Session() as s:
-                yield s
-
-        app = FastAPI()
-        app.include_router(purchases_router.router)
-        app.dependency_overrides[get_current_user] = lambda: stranger
-        app.dependency_overrides[get_db] = _override_db
-
         from app.auth import object_visibility
         async def _vis(user, pid, db):
             return await db.get(Purchase, pid)
         monkeypatch.setattr(object_visibility, "ensure_purchase_visible", _vis)
 
-        client = TestClient(app)
+        client = _make_client(Session, stranger, purchases_router.router)
         resp = client.delete("/api/purchases/4958")
         assert resp.status_code == 403, resp.text
     finally:
@@ -394,16 +384,7 @@ def test_account_owner_can_delete_receipt_in_delivered_advance(monkeypatch):
         _seed_4958_sync(Session)
         owner = _make_user(5, "account_owner", org_id=1)
 
-        async def _override_db():
-            async with Session() as s:
-                yield s
-
-        app = FastAPI()
-        app.include_router(purchase_receipts_router.router)
-        app.dependency_overrides[get_current_user] = lambda: owner
-        app.dependency_overrides[get_db] = _override_db
-
-        client = TestClient(app)
+        client = _make_client(Session, owner, purchase_receipts_router.router)
         resp = client.delete("/api/purchases/4958/receipts/701")
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"status": "ok"}
@@ -414,5 +395,75 @@ def test_account_owner_can_delete_receipt_in_delivered_advance(monkeypatch):
                 assert await s.get(PurchaseItem, 601) is None
 
         asyncio.run(_verify())
+    finally:
+        asyncio.run(engine.dispose())
+
+
+def test_delete_purchase_core_false_keeps_wish():
+    """delete_purchase_core(..., delete_linked_wishes=False) отвязывает Wish, не удаляя её."""
+    import asyncio
+    engine, Session = asyncio.run(_make_async_sqlite_session())
+    try:
+        _seed_4958_sync(Session)
+
+        async def _run():
+            async with Session() as s:
+                p = await s.get(Purchase, 4958)
+                await purchases_router.delete_purchase_core(p, s, delete_linked_wishes=False)
+                await s.commit()
+            async with Session() as s:
+                assert await s.get(Purchase, 4958) is None
+                w = await s.get(Wish, 801)
+                assert w is not None and w.purchase_id is None
+
+        asyncio.run(_run())
+    finally:
+        asyncio.run(engine.dispose())
+
+
+def test_delete_multi_split_keeps_wish_until_last_purchase_deleted(monkeypatch):
+    """Для multi-split заявки Wish сохраняется, пока жива вторая закупка; bulk удаляет последнюю -> Wish удаляется."""
+    import asyncio
+    engine, Session = asyncio.run(_make_async_sqlite_session())
+    try:
+        _seed_4958_sync(Session)
+
+        async def _add_second():
+            async with Session() as s:
+                s.add(Purchase(id=4959, subsidy_id=10, status="planned", wish_id=801, subject="Часть 2"))
+                await s.commit()
+
+        asyncio.run(_add_second())
+        owner = _make_user(5, "account_owner", org_id=1)
+
+        from app.auth import object_visibility, permissions
+        async def _vis(user, pid, db):
+            return await db.get(Purchase, pid)
+        monkeypatch.setattr(object_visibility, "ensure_purchase_visible", _vis)
+        monkeypatch.setattr(permissions, "_has_key_in_any_org", AsyncMock(return_value=True))
+
+        client = _make_client(Session, owner, purchase_ops_router.router, purchases_router.router)
+
+        resp = client.delete("/api/purchases/4958")
+        assert resp.status_code == 200, resp.text
+
+        async def _check_kept():
+            async with Session() as s:
+                assert await s.get(Purchase, 4958) is None
+                w = await s.get(Wish, 801)
+                assert w is not None and w.purchase_id is None
+
+        asyncio.run(_check_kept())
+
+        resp_bulk = client.request("DELETE", "/api/purchases/bulk", json=[4959])
+        assert resp_bulk.status_code == 200, resp_bulk.text
+        assert resp_bulk.json() == {"deleted": [4959], "failed": []}
+
+        async def _check_deleted():
+            async with Session() as s:
+                assert await s.get(Purchase, 4959) is None
+                assert await s.get(Wish, 801) is None
+
+        asyncio.run(_check_deleted())
     finally:
         asyncio.run(engine.dispose())

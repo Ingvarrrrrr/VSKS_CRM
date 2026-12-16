@@ -2554,7 +2554,9 @@ async def _recalc_purchase_totals(p: Purchase, db: AsyncSession) -> None:
     await recalc_purchase_money(db, p)
 
 
-async def delete_purchase_core(p: Purchase, db: AsyncSession) -> None:
+async def delete_purchase_core(
+    p: Purchase, db: AsyncSession, *, delete_linked_wishes: bool = False
+) -> None:
     """Тело удаления ОДНОЙ закупки — единственная реализация (ПРАВИЛО №6),
     переиспользуется `delete_purchase` (DELETE /api/purchases/{pid}),
     `bulk_delete_purchases` и `app.routers.wish_distribution_reset`
@@ -2563,9 +2565,11 @@ async def delete_purchase_core(p: Purchase, db: AsyncSession) -> None:
     создало их заново по target_column_key).
     Связанные ссылки без безопасного DB-каскада зачищаются через
     `cleanup_purchase_before_delete`; остальные каскады — на уровне БД/ORM.
+    При `delete_linked_wishes=True` (ручное удаление) также удаляет связанные
+    заявки `Wish`, если к ним не привязаны другие живые закупки.
     Commit НЕ делает — это на вызывающем."""
     from app.services.purchase_delete import cleanup_purchase_before_delete
-    await cleanup_purchase_before_delete(p.id, db)
+    await cleanup_purchase_before_delete(p.id, db, delete_linked_wishes=delete_linked_wishes)
     await db.delete(p)
 
 
@@ -2581,7 +2585,7 @@ async def delete_purchase(
     from app.auth.permissions import can_manage_purchase
     if not await can_manage_purchase(current_user, p, db):
         raise HTTPException(403, "Нет прав на удаление: нужна вкладка «Закупки» (роль менеджер и выше) либо авторство своего авансового отчёта")
-    await delete_purchase_core(p, db)
+    await delete_purchase_core(p, db, delete_linked_wishes=True)
     await db.commit()
     return {"ok": True}
 

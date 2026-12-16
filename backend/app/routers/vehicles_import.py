@@ -29,7 +29,7 @@ from urllib.parse import quote as _url_quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.permissions import require_action, require_tab
@@ -290,11 +290,19 @@ async def commit_import(
             # через _VEHICLE_FIELDS (это не колонки Vehicle).
             row_props: dict = row.get("props") or {}
 
-            # Check existing
-            existing_result = await db.execute(
-                select(Vehicle).where(Vehicle.plate == plate)
-            )
-            existing: Optional[Vehicle] = existing_result.scalar_one_or_none()
+            # Check existing: сначала по нормализованному plate, затем по VIN
+            existing: Optional[Vehicle] = None
+            if plate:
+                existing_result = await db.execute(
+                    select(Vehicle).where(Vehicle.plate == plate)
+                )
+                existing = existing_result.scalar_one_or_none()
+            vin = fields.get("vin")
+            if existing is None and vin:
+                existing_result = await db.execute(
+                    select(Vehicle).where(func.upper(Vehicle.vin) == vin.upper()).limit(1)
+                )
+                existing = existing_result.scalar_one_or_none()
 
             row_passes: dict = row.get("passes") or {}
 

@@ -179,7 +179,17 @@
                 <tbody>
                   <tr v-for="row in preview.preview_items" :key="row.row_n">
                     <td>{{ row.plate }}</td>
-                    <td>{{ [row.brand, row.model].filter(Boolean).join(' ') || '—' }}</td>
+                    <td>
+                      <div class="d-flex align-center gap-2">
+                        <VehicleTypeIcon
+                          :body-type="row.body_type"
+                          :model-image-url="row.model_image_url"
+                          :size="32"
+                          class="flex-shrink-0"
+                        />
+                        <span>{{ [row.brand, row.model].filter(Boolean).join(' ') || '—' }}</span>
+                      </div>
+                    </td>
                     <td>
                       <div>{{ orgNameById(row.owner_org_id) || row.owner_text || '—' }}</div>
                       <div v-if="row.owner_match_method" class="text-caption text-medium-emphasis">
@@ -288,6 +298,7 @@ import { ref, reactive, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import { apiFetch } from '@/api'
 import FileDropZone from '@/components/FileDropZone.vue'
+import VehicleTypeIcon from '@/components/vehicles/VehicleTypeIcon.vue'
 import { MAX_UPLOAD_SIZE_MB } from '@/constants/uploadLimits'
 
 const { mobile } = useDisplay()
@@ -328,8 +339,11 @@ interface PreviewRow {
   assigned_org_id?: number | null
   assigned_match_method?: 'inn' | 'name' | null
   type?: string
+  body_type?: string | null
   state?: string
   fuel_type?: string
+  model_image_id?: string | null
+  model_image_url?: string | null
 }
 
 interface ImportPreviewResponse {

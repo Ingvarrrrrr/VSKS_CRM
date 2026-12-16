@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm as _Cm
 
@@ -49,12 +50,69 @@ def _clear_paragraph_to_empty(para) -> None:
             p_el.remove(child)
 
 
-def _insert_table_at_paragraph(para, table) -> None:
+def _set_row_cant_split(row) -> None:
+    """Запрещает Word разрывать отдельную строку таблицы чеков пополам между страницами."""
+    tr = row._tr
+    trPr = tr.find(qn("w:trPr"))
+    if trPr is None:
+        trPr = OxmlElement("w:trPr")
+        tr.insert(0, trPr)
+    if trPr.find(qn("w:cantSplit")) is None:
+        trPr.append(OxmlElement("w:cantSplit"))
+
+
+def _is_container_only_table(tbl_el, marker: str) -> bool:
+    """True, если таблица лежит прямо в <w:body> и не содержит ничего, кроме одного маркера."""
+    tbl_parent = tbl_el.getparent()
+    if tbl_parent is None or tbl_parent.tag != qn("w:body"):
+        return False
+    if (
+        tbl_el.find(".//" + qn("w:tbl")) is not None
+        or tbl_el.find(".//" + qn("w:drawing")) is not None
+        or tbl_el.find(".//" + qn("w:pict")) is not None
+        or tbl_el.find(".//" + qn("w:object")) is not None
+    ):
+        return False
+    full_text = "".join(t.text or "" for t in tbl_el.iter(qn("w:t")))
+    return full_text.replace(marker, "", 1).strip() == ""
+
+
+def _strip_row_cant_split_and_floating(tc_el) -> None:
+    """Снимает w:cantSplit со строки и w:tblpPr с внешней таблицы для переноса на следующие страницы."""
+    cur = tc_el.getparent()
+    while cur is not None and cur.tag != qn("w:body"):
+        if cur.tag == qn("w:tr"):
+            trPr = cur.find(qn("w:trPr"))
+            if trPr is not None:
+                for cs in trPr.findall(qn("w:cantSplit")):
+                    trPr.remove(cs)
+        elif cur.tag == qn("w:tbl"):
+            tblPr = cur.find(qn("w:tblPr"))
+            if tblPr is not None:
+                for tp in tblPr.findall(qn("w:tblpPr")):
+                    tblPr.remove(tp)
+        cur = cur.getparent()
+
+
+def _insert_table_at_paragraph(para, table, marker: str = "") -> None:
     """Переносит `table._tbl` на место `para._p` (в body или внутри ячейки `<w:tc>`)."""
     target_xml = para._p
     table_xml = table._tbl
     parent = target_xml.getparent()
     if parent is not None and parent.tag == qn("w:tc"):
+        tr_el = parent.getparent()
+        outer_tbl = tr_el.getparent() if tr_el is not None and tr_el.tag == qn("w:tr") else None
+        if (
+            outer_tbl is not None
+            and outer_tbl.tag == qn("w:tbl")
+            and marker
+            and _is_container_only_table(outer_tbl, marker)
+        ):
+            outer_tbl.addprevious(table_xml)
+            outer_tbl.getparent().remove(outer_tbl)
+            return
+
+        _strip_row_cant_split_and_floating(parent)
         # В OOXML ячейка <w:tc> обязана содержать хотя бы один <w:p> после <w:tbl>.
         target_xml.addprevious(table_xml)
         w_p = qn("w:p")
@@ -110,6 +168,7 @@ def _insert_receipts_table_if_marker(
         table = doc.add_table(rows=rows, cols=eff_cols)
         table.autofit = False
         for row in table.rows:
+            _set_row_cant_split(row)
             for c_idx in range(eff_cols):
                 row.cells[c_idx].width = _Cm(eff_col_w)
 
@@ -121,6 +180,6 @@ def _insert_receipts_table_if_marker(
                 run.text = ""
             para.add_run().add_picture(png_path, width=_Cm(eff_img_w))
 
-        _insert_table_at_paragraph(target_para, table)
+        _insert_table_at_paragraph(target_para, table, marker=marker)
 
     return True

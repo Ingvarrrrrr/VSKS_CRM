@@ -14,6 +14,14 @@
         <v-card variant="outlined" class="h-100 d-flex flex-column" hover
           @click="router.push(`/property/vehicles/${v.id}`)">
           <v-card-item class="pb-1">
+            <template #prepend>
+              <VehicleTypeIcon
+                :body-type="v.body_type"
+                :model-image-url="v.model_image_url"
+                :size="44"
+                class="mr-1"
+              />
+            </template>
             <v-card-title class="text-body-2 font-weight-bold">
               <LicensePlate :model-value="v.plate" :readonly="true" size="sm" />
             </v-card-title>
@@ -72,6 +80,7 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 import LicensePlate from '@/components/vehicles/LicensePlate.vue'
+import VehicleTypeIcon from '@/components/vehicles/VehicleTypeIcon.vue'
 import type { VehicleListItem } from '@/composables/fleet/vehicle-list/vehicleListTypes'
 import {
   typeLabel, typeColor, stateLabel, stateColor, fuelTypeLabel,

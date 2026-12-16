@@ -53,7 +53,12 @@
                   @click="$emit('go-to-vehicle', v.vehicle_id)"
                 >
                   <!-- 2026-09: иконка по «Кузову» — единое правило (см. VehicleCard.vue) -->
-                  <VehicleTypeIcon :body-type="v.body_type" :size="22" class="rv-popup__veh-ic" />
+                  <VehicleTypeIcon
+                    :body-type="v.body_type"
+                    :model-image-url="v.model_image_url"
+                    :size="26"
+                    class="rv-popup__veh-ic"
+                  />
                   <LicensePlate :modelValue="v.plate" size="sm" />
                   <span class="rv-popup__veh-nm">{{ v.brand_model || '—' }}</span>
                 </div>

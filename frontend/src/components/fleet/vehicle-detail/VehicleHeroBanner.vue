@@ -19,7 +19,8 @@
       <VehicleTypeIcon
         v-else-if="hasSilhouette"
         :body-type="bodyType"
-        :size="52"
+        :model-image-url="modelImageUrl ?? vehicle.model_image_url ?? null"
+        :size="(modelImageUrl ?? vehicle.model_image_url) ? 72 : 52"
       />
       <v-icon v-else icon="mdi-camera" size="36" class="vp-hero__photo-icon" />
     </div>
@@ -86,6 +87,7 @@ defineProps<{
   photoUrl: string | null
   hasSilhouette: boolean
   bodyType: string | null
+  modelImageUrl?: string | null
   isInsuranceExpiringSoon: boolean
   isToSoon: boolean
   formatDate: (d?: string | null) => string

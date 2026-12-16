@@ -134,6 +134,7 @@
             :photo-url="heroPhotoUrl"
             :has-silhouette="heroHasSilhouette"
             :body-type="heroBodyType"
+            :model-image-url="heroModelImageUrl"
             :is-insurance-expiring-soon="isInsuranceExpiringSoon"
             :is-to-soon="isToSoon"
             :format-date="formatDate"
@@ -508,10 +509,11 @@ const { isInsuranceExpiringSoon, isToSoon, daysLeft, docDotClass, respInitials, 
 // запасной вариант vehicle.body_type. «Тип ТС» на картинку больше не влияет:
 // это характеристика из ПТС, а не источник силуэта (запрос владельца, 2026-09).
 const heroBodyType = computed(() => form.body_type || vehicle.value?.body_type || null)
+const heroModelImageUrl = computed(() => vehicle.value?.model_image_url ?? null)
 
-// Есть ли что показать силуэтом по кузову — иначе заглушка-камера.
+// Есть ли что показать силуэтом по кузову или 3D-картинкой модели — иначе заглушка-камера.
 // resolveBodyTypeIcon сам отсеивает пустое значение и NO_DATA_LABEL.
-const heroHasSilhouette = computed(() => !!resolveBodyTypeIcon(heroBodyType.value))
+const heroHasSilhouette = computed(() => Boolean(heroModelImageUrl.value) || !!resolveBodyTypeIcon(heroBodyType.value))
 
 // ─────────────── Error dialog ───────────────
 

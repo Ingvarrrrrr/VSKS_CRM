@@ -35,6 +35,7 @@ from app.services.fleet_dashboard_helpers import (
     _dedup_key,
     _state_rank,
 )
+from app.services.vehicle_model_images import resolve_vehicle_model_image_payload
 
 router = APIRouter(prefix="/api/vehicles-dashboard", tags=["vehicles"])
 
@@ -108,6 +109,9 @@ async def all_vehicles_summary(
             Vehicle.vin,
             Vehicle.brand,
             Vehicle.model,
+            Vehicle.type,
+            Vehicle.body_type,
+            Vehicle.props,
             Vehicle.state,
             Vehicle.insurance_until,
             Vehicle.assigned_text,
@@ -133,10 +137,17 @@ async def all_vehicles_summary(
     seen: dict[str, dict] = {}
     for r in rows:
         norm = _dedup_key(getattr(r, "vin", None), r.plate, r.id)
+        img_payload = resolve_vehicle_model_image_payload(
+            brand=r.brand, model=r.model, props=r.props,
+        )
         item = {
             "vehicle_id": r.id,
             "plate": r.plate or "",
             "brand_model": f"{r.brand or ''} {r.model or ''}".strip() or (r.plate or ""),
+            "type": r.type,
+            "body_type": r.body_type,
+            "model_image_id": img_payload["model_image_id"],
+            "model_image_url": img_payload["model_image_url"],
             "state": r.state or "unknown",
             "owner_org_name": r.owner_org_name or "",
             "assigned_text": r.assigned_text or "",

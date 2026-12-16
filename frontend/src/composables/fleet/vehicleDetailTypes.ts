@@ -138,6 +138,8 @@ export interface Vehicle {
   // ── Вычисляемые read-only (не колонки) ──
   owner_inn?: string | null
   operator_inn?: string | null
+  model_image_id?: string | null
+  model_image_url?: string | null
 }
 
 export interface TransferHistoryItem {

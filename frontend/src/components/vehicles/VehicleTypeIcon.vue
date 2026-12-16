@@ -1,9 +1,16 @@
 <template>
   <span class="vti-box" :style="{ width: size + 'px', height: size + 'px' }">
     <img
-      v-if="useImg"
+      v-if="useModelImg"
+      :src="modelImageUrl!"
+      class="vti vti--model-img"
+      alt=""
+      @error="modelImgFailed = true"
+    />
+    <img
+      v-else-if="useImg"
       :src="imgSrc"
-      :alt="type"
+      :alt="type || ''"
       class="vti vti--img"
     />
     <v-icon
@@ -16,7 +23,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useBodyTypeIconOverrides } from '@/composables/useBodyTypeIconOverrides'
 
 const props = withDefaults(defineProps<{
@@ -27,11 +34,14 @@ const props = withDefaults(defineProps<{
    * точнее). Необязательный проп: старые вызовы без него ведут себя как раньше.
    */
   bodyType?: string | null
+  /** URL цветной 3D-картинки модели машины (/vehicle-models/<id>.png). Приоритетнее силуэтов. */
+  modelImageUrl?: string | null
   /** Сторона квадратной области под иконку (px). Default 60 */
   size?: number
 }>(), {
   type: 'other',
   bodyType: null,
+  modelImageUrl: null,
   size: 60,
 })
 
@@ -69,6 +79,12 @@ const { resolveIcon, loadOverrides } = useBodyTypeIconOverrides()
 onMounted(() => { loadOverrides() })
 const bodyIcon = computed(() => resolveIcon(props.bodyType))
 
+const modelImgFailed = ref(false)
+watch(() => props.modelImageUrl, () => {
+  modelImgFailed.value = false
+})
+const useModelImg = computed(() => Boolean(props.modelImageUrl && props.modelImageUrl.trim()) && !modelImgFailed.value)
+
 const useImg = computed(() => {
   if (bodyIcon.value) return bodyIcon.value.kind === 'img'
   return IMG_TYPES.has(props.type || 'other')
@@ -101,8 +117,18 @@ const mdiIcon = computed(() => {
   height: auto;
   object-fit: contain;
 }
-/* В тёмной теме PNG силуэты (чёрные) нечитаемы — инвертируем */
+.vti--model-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+/* В тёмной теме PNG силуэты (чёрные) нечитаемы — инвертируем;
+   цветные 3D-рендеры (.vti--model-img) не инвертируем! */
 .v-theme--dark .vti--img {
   filter: invert(1) brightness(0.95);
+}
+.v-theme--dark .vti--model-img {
+  filter: none;
 }
 </style>

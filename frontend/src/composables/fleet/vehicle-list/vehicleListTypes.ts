@@ -19,6 +19,9 @@ export interface VehicleListItem {
   plate: string
   vin?: string | null
   type?: string | null
+  body_type?: string | null
+  model_image_id?: string | null
+  model_image_url?: string | null
   state?: string | null
   fuel_type?: string | null
   current_odometer_km?: number | null

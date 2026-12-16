@@ -33,6 +33,7 @@ from app.schemas.fleet_document import (
     FleetDocumentOut,
     FleetDocumentSummary,
 )
+from app.services.vehicle_model_images import resolve_vehicle_model_image_url
 
 router = APIRouter(prefix="/api/fleet-documents", tags=["fleet-documents"])
 
@@ -110,7 +111,7 @@ async def list_fleet_documents(
     q = (
         select(
             FleetDocument, Vehicle.plate, Vehicle.brand, Vehicle.model, Vehicle.type,
-            AssignedOrg.name.label("op_name"), Vehicle.body_type,
+            AssignedOrg.name.label("op_name"), Vehicle.body_type, Vehicle.props,
         )
         .outerjoin(Vehicle, Vehicle.id == FleetDocument.vehicle_id)
         .outerjoin(AssignedOrg, AssignedOrg.id == Vehicle.assigned_org_id)
@@ -146,6 +147,9 @@ async def list_fleet_documents(
         out.vehicle_type = row[4]
         out.operator_org_name = row[5]
         out.vehicle_body_type = row[6]
+        out.vehicle_model_image_url = resolve_vehicle_model_image_url(
+            brand=row[2], model=row[3], props=row[7],
+        )
         out.has_file = bool(doc.file_url or doc.file_name)
         result.append(out)
     return result

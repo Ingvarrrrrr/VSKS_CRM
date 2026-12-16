@@ -34,11 +34,17 @@ from app.services.fleet_dashboard_helpers import (
     _visibility_filter,
     _STATE_LABELS,
 )
+from app.services.vehicle_model_images import resolve_vehicle_model_image_payload
 
 router = APIRouter(prefix="/api/vehicles-dashboard", tags=["vehicles"])
 
 
 def _vehicle_item(r, fuel_cost: float = 0.0, repair_cost: float = 0.0) -> dict:
+    img_payload = resolve_vehicle_model_image_payload(
+        brand=getattr(r, "brand", None),
+        model=getattr(r, "model", None),
+        props=getattr(r, "props", None),
+    )
     return {
         "vehicle_id": r.id,
         "plate": r.plate or "",
@@ -54,6 +60,8 @@ def _vehicle_item(r, fuel_cost: float = 0.0, repair_cost: float = 0.0) -> dict:
         # иконку, что и остальной интерфейс (по кузову, не по типу); раньше эндпоинт
         # отдавал только type (см. комментарий выше про #3), body_type не было вовсе.
         "body_type": r.body_type if hasattr(r, "body_type") else None,
+        "model_image_id": img_payload["model_image_id"],
+        "model_image_url": img_payload["model_image_url"],
         "owner_org_name": r.owner_org_name if hasattr(r, "owner_org_name") else "",
         "fuel_cost": round(fuel_cost, 2),
         "repair_cost": round(repair_cost, 2),
@@ -88,6 +96,7 @@ async def drill_vehicles(
             Vehicle.owner_org_id,
             Vehicle.type,
             Vehicle.body_type,
+            Vehicle.props,
         )
     )
     base_q = _apply_visibility(base_q, current_user)

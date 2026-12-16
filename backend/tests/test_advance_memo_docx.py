@@ -626,10 +626,22 @@ def test_receipts_table_and_receipts_list_markers_render_15_receipts_and_cell_pl
     assert (len(doc1.tables[0].rows), len(doc1.tables[0].columns)) == (15, 1)
     assert _count_inline_pictures_in_table(doc1.tables[0]) == 15
 
-    # 3. Маркер внутри ячейки таблицы шаблона
+    # 3. Маркер внутри ячейки таблицы шаблона с другим текстом (остаётся вложенной, но без cantSplit/tblpPr)
+    from docx.oxml import OxmlElement
+
     dc = docx.Document()
-    outer = dc.add_table(rows=1, cols=1)
-    outer.rows[0].cells[0].text = "{{ receipts_table }}"
+    outer = dc.add_table(rows=1, cols=2)
+    outer.rows[0].cells[0].text = "Чеки:"
+    outer.rows[0].cells[1].text = "{{ receipts_table }}"
+    outer_tblPr = outer._tbl.find(qn("w:tblPr"))
+    if outer_tblPr is None:
+        outer_tblPr = OxmlElement("w:tblPr")
+        outer._tbl.insert(0, outer_tblPr)
+    outer_tblPr.append(OxmlElement("w:tblpPr"))
+    outer_trPr = OxmlElement("w:trPr")
+    outer_trPr.append(OxmlElement("w:cantSplit"))
+    outer.rows[0]._tr.insert(0, outer_trPr)
+
     bc = BytesIO()
     dc.save(bc)
     bc.seek(0)
@@ -639,10 +651,12 @@ def test_receipts_table_and_receipts_list_markers_render_15_receipts_and_cell_pl
     outc = BytesIO()
     tc.save(outc)
     doc_c = _assert_valid_ooxml_docx(outc.getvalue())
-    nested_tables = doc_c.tables[0].rows[0].cells[0].tables
+    nested_tables = doc_c.tables[0].rows[0].cells[1].tables
     assert len(nested_tables) == 1
     assert (len(nested_tables[0].rows), len(nested_tables[0].columns)) == (2, 2)
     assert _count_inline_pictures_in_table(nested_tables[0]) == 3
+    assert doc_c.tables[0]._tbl.find(qn("w:tblPr")).find(qn("w:tblpPr")) is None
+    assert doc_c.tables[0].rows[0]._tr.find(qn("w:trPr")).find(qn("w:cantSplit")) is None
 
     # 4. Non-advance (пустой маркер) не печатает заглушку и не оставляет жёлтый след
     de = docx.Document()
@@ -742,3 +756,48 @@ def test_updated_service_note_advance_template_renders_15_receipts_contractors_a
         res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=60)
         assert res.returncode == 0, f"Word COM failed: {res.stderr}"
         assert "WORD_COM_OK:1:15" in res.stdout
+
+
+def test_receipts_table_inside_1x1_container_table_is_unwrapped_to_body_with_cant_split(tmp_path):
+    """Если {{ receipts_table }} лежит в 1x1 внешней таблице-контейнере без другого текста,
+    таблица чеков (7x2 на 14 чеков) выносится на верхний уровень <w:body>, внешняя 1x1
+    таблица удаляется, а каждая строка <w:tr> получает <w:trPr><w:cantSplit/></w:trPr>."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    _, _, pngs = _make_15_receipts_fixture(tmp_path)
+    pngs_14 = pngs[:14]
+
+    d = docx.Document()
+    d.add_paragraph("Приложение:")
+    outer = d.add_table(rows=1, cols=1)
+    outer.rows[0].cells[0].text = "{{ receipts_table }}"
+    outer_tblPr = outer._tbl.find(qn("w:tblPr"))
+    if outer_tblPr is None:
+        outer_tblPr = OxmlElement("w:tblPr")
+        outer._tbl.insert(0, outer_tblPr)
+    outer_tblPr.append(OxmlElement("w:tblpPr"))
+    outer_trPr = OxmlElement("w:trPr")
+    outer_trPr.append(OxmlElement("w:cantSplit"))
+    outer.rows[0]._tr.insert(0, outer_trPr)
+
+    buf = BytesIO()
+    d.save(buf)
+    buf.seek(0)
+    tpl = DocxTemplate(buf)
+    render_docx(tpl, {"receipts_table": RECEIPTS_TABLE_MARKER})
+    assert _insert_receipts_table_if_marker(tpl.docx, pngs_14) is True
+
+    out = BytesIO()
+    tpl.save(out)
+    rendered = _assert_valid_ooxml_docx(out.getvalue())
+
+    assert len(rendered.tables) == 1
+    tbl = rendered.tables[0]
+    assert tbl._tbl.getparent().tag == qn("w:body")
+    assert (len(tbl.rows), len(tbl.columns)) == (7, 2)
+    assert _count_inline_pictures_in_table(tbl) == 14
+    for row in tbl.rows:
+        assert not row.cells[0].tables
+        trPr = row._tr.find(qn("w:trPr"))
+        assert trPr is not None and trPr.find(qn("w:cantSplit")) is not None

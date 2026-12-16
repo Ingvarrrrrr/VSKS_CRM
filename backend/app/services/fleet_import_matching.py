@@ -19,6 +19,7 @@ from app.services.vehicle_org_matching import (
     build_name_index,
     resolve_org_for_text,
 )
+from app.services.vehicle_model_images import resolve_vehicle_model_image_payload
 
 async def _apply_row_passes(db: AsyncSession, vehicle_id: int, row_passes: Dict[str, dict]) -> None:
     """Записать пропуска строки импорта в vehicle_passes (2026-09).
@@ -117,6 +118,11 @@ def _build_preview_payload(
         assigned_txt = row.get("assigned_text") or ""
         owner_match = matched_owners.get(owner_txt)
         assigned_match = matched_orgs.get(assigned_txt)
+        img_payload = resolve_vehicle_model_image_payload(
+            brand=row.get("brand"),
+            model=row.get("model"),
+            props=row.get("props"),
+        )
         preview_items.append({
             "row_n": row["_row_n"],
             "plate": row.get("plate"),
@@ -129,8 +135,11 @@ def _build_preview_payload(
             "assigned_org_id": assigned_match["org_id"] if assigned_match else None,
             "assigned_match_method": assigned_match["method"] if assigned_match else None,
             "type": row.get("type"),
+            "body_type": row.get("body_type"),
             "state": row.get("state"),
             "fuel_type": row.get("fuel_type"),
+            "model_image_id": img_payload["model_image_id"],
+            "model_image_url": img_payload["model_image_url"],
         })
 
     def _stats(matched: Dict[str, dict]) -> dict:

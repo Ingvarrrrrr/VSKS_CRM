@@ -70,7 +70,11 @@
                      поэтому `v-if="waybill.vehicle"` выше всегда ложен. Отдельный
                      предсуществующий дефект, не относится к задаче про иконки —
                      чинить его значит переписывать формат ответа /api/trips/{id}. -->
-                <VehicleTypeIcon :body-type="waybill.vehicle.body_type" :size="56" />
+                <VehicleTypeIcon
+                  :body-type="waybill.vehicle.body_type"
+                  :model-image-url="waybill.vehicle.model_image_url"
+                  :size="56"
+                />
               </div>
               <div class="dwv__veh-info">
                 <LicensePlate :modelValue="waybill.vehicle.license_plate ?? ''" />
@@ -516,6 +520,8 @@ interface Vehicle {
   year?: number | null
   vehicle_type?: string | null
   body_type?: string | null
+  model_image_id?: string | null
+  model_image_url?: string | null
   fuel_norm?: number | null
 }
 

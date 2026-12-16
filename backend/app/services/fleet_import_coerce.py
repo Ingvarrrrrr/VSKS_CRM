@@ -5,6 +5,7 @@ app/routers/vehicles_import.py (Правило №5, разрезание 2026-0
 без HTTP/DB. Используются app/services/fleet_import_parser.py.
 """
 from datetime import datetime
+import re
 from typing import Any, Optional, Tuple
 
 from app.services.vehicle_enum_labels import (
@@ -14,6 +15,44 @@ from app.services.vehicle_enum_labels import (
     resolve_vehicle_state,
 )
 from app.services.fleet_import_columns import _MAX_LEN
+
+_NO_PLATE_MARKERS = {
+    "на учете не стоит",
+    "на учёте не стоит",
+    "не стоит на учете",
+    "не стоит на учёте",
+    "без номера",
+    "б/н",
+    "нет",
+    "отсутствует",
+    "отсуствует",
+    "-",
+    "—",
+}
+
+
+def _normalize_plate_import(val: Any) -> Optional[str]:
+    """Нормализует госномер (без пробелов, UPPER); заглушки 'на учете не стоит' → None."""
+    if val is None:
+        return None
+    s = re.sub(r"\s+", " ", str(val).replace("\xa0", " ")).strip()
+    if not s or s.lower() in _NO_PLATE_MARKERS:
+        return None
+    normalized = re.sub(r"\s+", "", s).upper()
+    max_len = _MAX_LEN.get("plate") or 20
+    return normalized[:max_len] or None
+
+
+def _normalize_vin_import(val: Any) -> Optional[str]:
+    """Нормализует VIN (без пробелов, UPPER); пустое / 'нет' → None."""
+    if val is None:
+        return None
+    s = re.sub(r"\s+", " ", str(val).replace("\xa0", " ")).strip()
+    if not s or s.lower() in _NO_PLATE_MARKERS:
+        return None
+    normalized = re.sub(r"\s+", "", s).upper()
+    max_len = _MAX_LEN.get("vin") or 17
+    return normalized[:max_len] or None
 
 def _coerce_bool(val: Any) -> Optional[bool]:
     if val is None:

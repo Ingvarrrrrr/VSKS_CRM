@@ -47,7 +47,11 @@
                прежний биндинг никогда не совпадал с реальным полем, иконка молча
                уходила на нейтральную заглушку. Заодно переведено на «Кузов» —
                единое правило с остальным интерфейсом (см. VehicleCard.vue). -->
-          <VehicleTypeIcon :body-type="vehicle.body_type" :size="130" />
+          <VehicleTypeIcon
+            :body-type="vehicle.body_type"
+            :model-image-url="vehicle.model_image_url"
+            :size="130"
+          />
         </div>
 
         <!-- Plate + model -->

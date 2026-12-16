@@ -19,7 +19,11 @@
           <!-- 2026-09: реальное поле — body_type (не vehicle_type, которого API не
                отдаёт) — тот же дефект, что и в DriverHomeView.vue. Заодно переведено
                на «Кузов» — единое правило с остальным интерфейсом. -->
-          <VehicleTypeIcon :body-type="vehicle.body_type" :size="40" />
+          <VehicleTypeIcon
+            :body-type="vehicle.body_type"
+            :model-image-url="vehicle.model_image_url"
+            :size="40"
+          />
         </div>
         <div>
           <LicensePlate :model-value="vehicle.license_plate || ''" size="sm" />

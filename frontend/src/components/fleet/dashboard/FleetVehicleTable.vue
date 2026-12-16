@@ -15,6 +15,17 @@
           <template #item.plate="{ item }">
             <LicensePlate :model-value="item.plate" />
           </template>
+          <template #item.brand_model="{ item }">
+            <div class="d-flex align-center gap-2">
+              <VehicleTypeIcon
+                :body-type="item.body_type"
+                :model-image-url="item.model_image_url"
+                :size="28"
+                class="flex-shrink-0"
+              />
+              <span>{{ item.brand_model || '—' }}</span>
+            </div>
+          </template>
           <template #item.state="{ item }">
             <span class="fleet-state-chip" :class="`fleet-state-chip--${item.state}`">
               {{ stateLabels[item.state] || item.state }}
@@ -33,6 +44,7 @@
 
 <script setup lang="ts">
 import LicensePlate from '@/components/vehicles/LicensePlate.vue'
+import VehicleTypeIcon from '@/components/vehicles/VehicleTypeIcon.vue'
 import type { AllVehicleRow } from '@/composables/fleet/dashboard/useFleetVehicles'
 
 defineProps<{

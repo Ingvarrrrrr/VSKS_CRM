@@ -23,6 +23,9 @@ export interface AllVehicleRow {
   last_report_at?: string
   vin?: string
   type?: string
+  body_type?: string | null
+  model_image_id?: string | null
+  model_image_url?: string | null
   year?: number
   color?: string
   odometer_km?: number
@@ -53,6 +56,9 @@ export function toCardData(v: AllVehicleRow) {
     year: v.year,
     color: v.color,
     type: v.type,
+    body_type: v.body_type ?? null,
+    model_image_id: v.model_image_id ?? null,
+    model_image_url: v.model_image_url ?? null,
     state: v.state,
     vin: v.vin,
     owner_org_name: v.owner_org_name,

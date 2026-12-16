@@ -40,6 +40,7 @@ from app.schemas.vehicle import (
     VehicleTransferHistoryOut,
 )
 from app.services.vehicle_fields import get_field_label, get_string_column_limits
+from app.services.vehicle_model_images import resolve_vehicle_model_image_payload
 
 router = APIRouter(prefix="/api/vehicles", tags=["vehicles"])
 
@@ -280,6 +281,11 @@ def _enrich_vehicle_out(vehicle: Vehicle, org_map: dict[int, str], org_data: Opt
         org_map.get(vehicle.assigned_org_id) if vehicle.assigned_org_id
         else org_map.get(vehicle.owner_org_id)
     )
+    img_payload = resolve_vehicle_model_image_payload(
+        brand=vehicle.brand, model=vehicle.model, props=vehicle.props,
+    )
+    out.model_image_id = img_payload["model_image_id"]
+    out.model_image_url = img_payload["model_image_url"]
     return out
 
 
@@ -297,6 +303,11 @@ def _enrich_list_item(vehicle: Vehicle, org_map: dict[int, str], org_data: Optio
         org_map.get(vehicle.assigned_org_id) if vehicle.assigned_org_id
         else org_map.get(vehicle.owner_org_id)
     )
+    img_payload = resolve_vehicle_model_image_payload(
+        brand=vehicle.brand, model=vehicle.model, props=vehicle.props,
+    )
+    out.model_image_id = img_payload["model_image_id"]
+    out.model_image_url = img_payload["model_image_url"]
     return out
 
 

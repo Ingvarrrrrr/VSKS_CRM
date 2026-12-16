@@ -115,8 +115,18 @@
 
     <!-- brand_model computed cell -->
     <template #item.brand_model="{ item }">
-      <span>{{ [item.brand, item.model].filter(Boolean).join(' ') || '—' }}</span>
-      <div v-if="item.color" class="text-caption text-medium-emphasis">{{ item.color }}</div>
+      <div class="d-flex align-center gap-2">
+        <VehicleTypeIcon
+          :body-type="item.body_type"
+          :model-image-url="item.model_image_url"
+          :size="30"
+          class="flex-shrink-0"
+        />
+        <div>
+          <span>{{ [item.brand, item.model].filter(Boolean).join(' ') || '—' }}</span>
+          <div v-if="item.color" class="text-caption text-medium-emphasis">{{ item.color }}</div>
+        </div>
+      </div>
     </template>
 
     <!-- type_label -->
@@ -248,6 +258,7 @@
 <script setup lang="ts">
 import ColumnHeaderMenu from '@/components/ColumnHeaderMenu.vue'
 import LicensePlate from '@/components/vehicles/LicensePlate.vue'
+import VehicleTypeIcon from '@/components/vehicles/VehicleTypeIcon.vue'
 import type { VehicleListItem } from '@/composables/fleet/vehicle-list/vehicleListTypes'
 import {
   typeLabel, typeColor, stateLabel, stateColor, fuelTypeLabel,

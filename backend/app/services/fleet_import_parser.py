@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional
 from fastapi import HTTPException
 
 from app.services.fleet_import_columns import (
+    _BODY_TYPE_ALT_FIELD,
     _BOOL_COLS,
     _BRAND_MODEL_SPLIT_FIELD,
     _DATE_COLS,
@@ -24,6 +25,7 @@ from app.services.fleet_import_columns import (
     _PASS_STATUS_MARK,
     _PASS_UNTIL_MARK,
     _PROPS_KEYS,
+    _REGION_FALLBACK_FIELD,
     _REPAIR_REQUIRED_FIELD,
     _resolve_header_columns,
 )
@@ -35,8 +37,11 @@ from app.services.fleet_import_coerce import (
     _coerce_repair_required,
     _coerce_state_value,
     _ENUM_LABEL_FIELDS,
+    _normalize_plate_import,
+    _normalize_vin_import,
     _split_brand_model,
 )
+from app.services.vehicle_model_images import resolve_vehicle_model_spec
 from app.services.vehicle_sheet_dictionaries import (
     FIELD_LABELS as _DICT_FIELD_LABELS,
     NO_DATA_LABEL as _NO_DATA_LABEL,
@@ -101,6 +106,9 @@ def _parse_xlsx_to_rows(file_bytes: bytes) -> tuple[list[dict], list[str]]:
         passes_data: dict[str, dict[str, Any]] = {}
         state_note: Optional[str] = None
         dict_notes: list[str] = []
+        raw_brand_model: Optional[str] = None
+        region_fallback: Optional[str] = None
+        body_type_alt_raw: Optional[str] = None
 
         for ci, field in col_field.items():
             val = raw_row[ci] if ci < len(raw_row) else None
@@ -151,9 +159,20 @@ def _parse_xlsx_to_rows(file_bytes: bytes) -> tuple[list[dict], list[str]]:
                     )
                 continue
 
+            if field == _REGION_FALLBACK_FIELD:
+                if val is not None and str(val).strip():
+                    region_fallback = str(val).strip()
+                continue
+
+            if field == _BODY_TYPE_ALT_FIELD:
+                if val is not None and str(val).strip():
+                    body_type_alt_raw = str(val).strip()
+                continue
+
             if field == _BRAND_MODEL_SPLIT_FIELD:
                 if val is not None and str(val).strip():
-                    brand, model = _split_brand_model(str(val))
+                    raw_brand_model = str(val).strip()
+                    brand, model = _split_brand_model(raw_brand_model)
                     # Не перезаписываем, если отдельные колонки "Марка"/"Модель" уже есть
                     row_data.setdefault("brand", brand)
                     row_data.setdefault("model", model)
@@ -322,6 +341,38 @@ def _parse_xlsx_to_rows(file_bytes: bytes) -> tuple[list[dict], list[str]]:
                 if max_len:
                     row_data["tech_condition_info"] = row_data["tech_condition_info"][:max_len]
 
+        # Дубль колонки «Кузов» (E приоритетнее B в сводном реестре ВСКС):
+        # если вторая колонка (body_type_alt_raw) даёт валидное значение из
+        # словаря, она уточняет первую (в ЛНР первая колонка ошибочно заполнена
+        # словом 'минивэн' даже для КАМАЗов, а вторая содержит точный кузов).
+        if body_type_alt_raw is not None:
+            alt_matched = match_dictionary_value("body_type", body_type_alt_raw)
+            if alt_matched is not None and alt_matched != _NO_DATA_LABEL:
+                row_data["body_type"] = alt_matched
+            elif not row_data.get("body_type"):
+                dict_notes.append(f"Кузов из файла: {body_type_alt_raw}")
+
+        if not row_data.get("assigned_text") and region_fallback:
+            row_data["assigned_text"] = region_fallback
+
+        # Нормализация plate / vin и привязка картинки модели (Правило №6)
+        row_data["plate"] = _normalize_plate_import(row_data.get("plate"))
+        if "vin" in row_data:
+            row_data["vin"] = _normalize_vin_import(row_data.get("vin"))
+
+        model_spec = resolve_vehicle_model_spec(
+            brand=row_data.get("brand"),
+            model=row_data.get("model"),
+            raw_brand_model=raw_brand_model,
+        )
+        if model_spec is not None:
+            props_data["model_image_id"] = model_spec.id
+            props_data["model_image_url"] = model_spec.image_url
+            if not row_data.get("body_type") and model_spec.default_body_type:
+                row_data["body_type"] = model_spec.default_body_type
+            if not row_data.get("type") and model_spec.default_type:
+                row_data["type"] = model_spec.default_type
+
         # Домержить исходные тексты несопоставленных значений справочника
         # (см. _DICT_STRING_FIELDS/_DICT_BOOL_FIELDS выше) в props.note — та же
         # логика "не перезаписывать уже занесённое", что и для state_note выше,
@@ -352,10 +403,10 @@ def _parse_xlsx_to_rows(file_bytes: bytes) -> tuple[list[dict], list[str]]:
                 f"собственности ({_own_date}) — проверьте, обе даты сохранены как есть"
             )
 
-        # plate is mandatory
+        # Строку пропускаем только если нет ни госномера, ни VIN, ни марки/модели
         plate = row_data.get("plate")
-        if not plate:
-            warnings.append(f"Строка {row_n}: госномер отсутствует, пропущена")
+        if not plate and not row_data.get("vin") and not row_data.get("brand") and not row_data.get("model"):
+            warnings.append(f"Строка {row_n}: госномер, VIN и модель отсутствуют, пропущена")
             row_data["_skip"] = True
 
         parsed_rows.append(row_data)

@@ -16,7 +16,11 @@
              Состояние уже читается рядом по statusLabel/statusClass (плашка
              «Рабочее»/«В ремонте»/...) — второй, непоследовательный сигнал
              цветом на самой иконке был лишним. -->
-        <VehicleTypeIcon :body-type="vehicle.body_type" :size="60" />
+        <VehicleTypeIcon
+          :body-type="vehicle.body_type"
+          :model-image-url="vehicle.model_image_url"
+          :size="60"
+        />
       </div>
       <div class="fleet-card__hero-right">
         <div class="fleet-status" :class="statusClass">
@@ -253,6 +257,8 @@ interface VehicleCardData {
   color?: string
   type?: string
   body_type?: string | null
+  model_image_id?: string | null
+  model_image_url?: string | null
   state?: string
   vin?: string
   owner_org_name?: string

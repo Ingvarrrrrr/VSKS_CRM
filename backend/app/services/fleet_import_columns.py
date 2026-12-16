@@ -40,6 +40,8 @@ from app.services.vehicle_sheet_dictionaries import FIELD_OPTIONS as _DICT_FIELD
 # Специальный маркер поля: колонка «Марка и модель ТС» разбирается по первому
 # пробелу на brand/model (§6).
 _BRAND_MODEL_SPLIT_FIELD = "__brand_model__"
+_BODY_TYPE_ALT_FIELD = "__body_type_alt__"
+_REGION_FALLBACK_FIELD = "__region_fallback__"
 
 # Поля, чьё реальное хранилище — vehicles.props (JSONB), а не колонка.
 # Ключ словаря = ключ внутри props (совпадает с services/vehicle_fields.py).
@@ -54,6 +56,7 @@ _COL_MAP: Dict[str, str] = {
     "гос номер": "plate",
     "регистрационный знак": "plate",
     "гос. рег. знак": "plate",
+    "регион": _REGION_FALLBACK_FIELD,
     "марка": "brand",
     "модель": "model",
     "марка и модель тс": _BRAND_MODEL_SPLIT_FIELD,
@@ -427,6 +430,12 @@ def _resolve_header_columns(header_raw: tuple) -> tuple[Dict[int, str], list[str
         else:
             occ_key = field
         if occ_key in occupied:
+            if field == "body_type":
+                # В сводном реестре ВСКС две колонки «Кузов» (B и E):
+                # часть регионов заполняет только одну из них — сохраняем
+                # вторую под маркером _BODY_TYPE_ALT_FIELD для fallback.
+                col_field[ci] = _BODY_TYPE_ALT_FIELD
+                continue
             unresolved.append(raw_text)
             continue
 

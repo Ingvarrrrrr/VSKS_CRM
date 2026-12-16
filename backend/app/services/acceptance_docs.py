@@ -36,9 +36,10 @@ total_amount() НАПРЯМУЮ (единый читатель, вычисляе
   replace_docs(p, docs)       — заменить весь список (dedup + flag_modified +
                                  sync_scalars).
   sum_docs_amount(docs)       — Σ amount по списку документов (без обращения к Purchase).
-  derived_scalars(p)          — {name, number, date, amount} ПЕРВОГО документа
-                                 (docs[0]) с фолбэком на текущие значения
-                                 скаляров, если acceptance_docs пуст.
+  derived_scalars(p)          — {name, number, date} ПЕРВОГО документа
+                                 (docs[0]) + amount = Σ amount по ВСЕМ
+                                 документам (sum_docs_amount), с фолбэком на
+                                 текущие значения скаляров, если acceptance_docs пуст.
   sync_scalars(p)             — пишет derived_scalars(p) в 4 колонки-кэш
                                  (единственное разрешённое место записи).
   total_amount(p)             — Σ amount по ВСЕМ документам с фолбэком на
@@ -100,14 +101,25 @@ def dedup(docs: list) -> list:
     return kept
 
 
+def _clear_scalars(p) -> None:
+    p.acceptance_doc_name = None
+    p.acceptance_doc_number = None
+    p.acceptance_doc_date = None
+    p.acceptance_doc_amount = None
+
+
 def replace_docs(p, docs: list) -> None:
     """Заменить весь acceptance_docs целиком — с дедупом + flag_modified +
     sync_scalars. Единственный способ ЗАПИСАТЬ acceptance_docs, которым
     обязаны пользоваться все писатели (PUT/PATCH закупки, импорт,
     авто-добавление чека)."""
+    had_docs = bool(getattr(p, "acceptance_docs", None))
     p.acceptance_docs = dedup(list(docs or []))
     flag_modified(p, "acceptance_docs")
-    sync_scalars(p)
+    if not p.acceptance_docs and had_docs:
+        _clear_scalars(p)
+    else:
+        sync_scalars(p)
 
 
 def add_doc(p, doc: dict) -> bool:
@@ -136,7 +148,10 @@ def remove_doc(p, predicate: Callable[[dict], bool]) -> list:
     if removed:
         p.acceptance_docs = kept
         flag_modified(p, "acceptance_docs")
-        sync_scalars(p)
+        if not kept:
+            _clear_scalars(p)
+        else:
+            sync_scalars(p)
     return removed
 
 
@@ -172,11 +187,11 @@ def _parse_doc_date(raw: Any) -> Optional[_date]:
 
 
 def derived_scalars(p) -> dict:
-    """{name, number, date, amount} — ПЕРВЫЙ документ (docs[0], в порядке
-    списка — так их писал purchase_import_parser.py при заполнении ОБОИХ
-    хранилищ одновременно, и так их добавляет purchase_receipts.py) с
-    фолбэком на legacy-скаляры, если acceptance_docs пуст (немигрированные
-    закупки до backfill / до этой волны).
+    """{name, number, date, amount} — name/number/date ПЕРВОГО документа
+    (docs[0]), а amount = sum_docs_amount(docs) (Σ по ВСЕМ закрывающим
+    документам, чтобы при мульти-чеках/мульти-актах скалярный кэш и API
+    отдавали полную сумму, а не сумму одного первого чека); с фолбэком
+    на legacy-скаляры, если acceptance_docs пуст.
     """
     docs = list(getattr(p, "acceptance_docs", None) or [])
     if docs and isinstance(docs[0], dict):
@@ -185,7 +200,7 @@ def derived_scalars(p) -> dict:
             "name": first.get("name") or None,
             "number": first.get("number") or None,
             "date": _parse_doc_date(first.get("date")),
-            "amount": _dec(first.get("amount")),
+            "amount": sum_docs_amount(docs),
         }
     return {
         "name": getattr(p, "acceptance_doc_name", None),

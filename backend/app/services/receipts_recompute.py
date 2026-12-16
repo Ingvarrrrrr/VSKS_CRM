@@ -22,38 +22,13 @@ from app.services.receipts_parsing import (
     _merge_duplicate_receipt_items,
     _nds_code_to_rate_str,
 )
+from app.services.receipts_recompute_helpers import (
+    _compute_purchase_snapshot_hash,
+    _dedup_contract_items_exact,
+    _dedup_purchase_items_core,
+    _sync_and_relink_contract_items,
+)
 from app.services.receipts_render import _render_receipt_png
-
-
-async def _compute_purchase_snapshot_hash(purchase_id: int, db: AsyncSession) -> str:
-    """Phase 26-YY: SHA-1 от состояния items+receipts закупки.
-
-    Используется как cheap-gate перед запуском fuzzy/autocreate/dedup в
-    _recompute_from_receipts_core. Если hash не изменился — пропускаем O(N×M×K).
-    """
-    import hashlib
-    from app.models.purchase_item import PurchaseItem as _PI
-    from app.models.purchase_receipt import PurchaseReceipt as _PR
-    items_q = await db.execute(
-        select(_PI.id, _PI.item_name, _PI.total_price, _PI.receipt_id, _PI.contractor_id, _PI.match_confirmed)
-        .where(_PI.purchase_id == purchase_id)
-        .order_by(_PI.id.asc())
-    )
-    items_parts = [
-        f"i:{r[0]}:{r[1] or ''}:{r[2] or 0}:{r[3] or 0}:{r[4] or 0}:{int(bool(r[5]))}"
-        for r in items_q.all()
-    ]
-    receipts_q = await db.execute(
-        select(_PR.id, _PR.fiscal_document_number, _PR.total_sum, _PR.seller_inn)
-        .where(_PR.purchase_id == purchase_id)
-        .order_by(_PR.id.asc())
-    )
-    receipts_parts = [
-        f"r:{r[0]}:{r[1] or ''}:{r[2] or 0}:{r[3] or ''}"
-        for r in receipts_q.all()
-    ]
-    payload = "|".join(items_parts + receipts_parts)
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
 async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, force: bool = False) -> dict:
@@ -95,6 +70,18 @@ async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, forc
     receipts = receipts_q.scalars().all()
 
     if not receipts:
+        if p.purchase_method == "advance":
+            from decimal import Decimal
+            from app.services.purchase_money_writer import recalc_purchase_money
+            rem_pi = (await db.execute(
+                select(func.count(PurchaseItem.id)).where(PurchaseItem.purchase_id == purchase_id)
+            )).scalar() or 0
+            if rem_pi == 0:
+                await recalc_purchase_money(db, p, items_total=Decimal("0"), force_plan=True)
+                p.planned_quantity = 0
+            else:
+                await recalc_purchase_money(db, p, force_plan=True)
+            await db.commit()
         return {"ok": True, "message": "Чеков нет — нечего пересчитывать", "items_updated": 0, "files_attached": 0, "acceptance_docs_added": 0}
 
     items_updated = 0
@@ -420,161 +407,8 @@ async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, forc
     if docs_changed:
         _acc_docs.replace_docs(p, existing_docs)
 
-    # Phase 26-II / Phase 27.1.12: ContractItem find-or-update вместо create-always
-    # (устранение дублей для advance-закупок при повторном recompute)
-    contract_items_created = 0
-    try:
-        if p.purchase_method == 'advance':
-            from app.models.contract_item import ContractItem as _CI
-            all_items = (await db.execute(
-                select(PurchaseItem).where(PurchaseItem.purchase_id == purchase_id)
-            )).scalars().all()
-            # Загрузить все существующие CI для этой закупки (один запрос)
-            all_existing_ci = (await db.execute(
-                select(_CI).where(_CI.purchase_id == purchase_id)
-            )).scalars().all()
-            for pi in all_items:
-                existing_ci = None
-                # Pass 1: exact match по source_item_id
-                for ci in all_existing_ci:
-                    if ci.source_item_id == pi.id:
-                        existing_ci = ci
-                        break
-                # Pass 2: fallback по name (orphan source_item_id)
-                if not existing_ci and pi.item_name:
-                    for ci in all_existing_ci:
-                        if (ci.source_item_id is None or ci.source_item_id not in {x.id for x in all_items}):
-                            if ci.name and ci.name.strip().lower() == pi.item_name.strip().lower():
-                                existing_ci = ci
-                                break
-                if existing_ci:
-                    # Update — link к актуальному PI + sync contract_id если NULL
-                    if existing_ci.source_item_id != pi.id:
-                        existing_ci.source_item_id = pi.id
-                    if existing_ci.contract_id is None and p.contract_id is not None:
-                        existing_ci.contract_id = p.contract_id
-                    # NEW Phase 27.1.17: auto-fill vat_rate если пустое
-                    if existing_ci.vat_rate is None and pi.vat_rate:
-                        existing_ci.vat_rate = pi.vat_rate
-                    # Не перезаписывать name/qty/price — это могут быть user edits
-                else:
-                    db.add(_CI(
-                        purchase_id=purchase_id,
-                        contract_id=p.contract_id,
-                        source_item_id=pi.id,
-                        name=pi.item_name or "Позиция",
-                        quantity=pi.quantity,
-                        unit=pi.unit or 'Штука',
-                        unit_price=pi.unit_price,
-                        total=pi.total_price,
-                        vat_rate=pi.vat_rate,  # NEW Phase 27.1.17
-                        match_confirmed=True,
-                    ))
-                    contract_items_created += 1
-            # Владелец (30.09.2026): каждый пересчёт из чеков — тоже «сохранение»
-            # авансового отчёта (тот же хук, что create/update/patch позиции) —
-            # позиции с уже проставленной шапочной категорией ФЭО, но без
-            # привязки к плану, получают СВОЮ авто-плановую позицию, БЕЗ
-            # матчинга по имени (см. app/services/advance_auto_plan.py).
-            if p.feo_category_id:
-                from app.services.advance_auto_plan import sync_advance_auto_plan_items
-                await sync_advance_auto_plan_items(
-                    all_items, p.feo_category_id, db,
-                    note="авансовым отчётом (пересчёт из чеков)",
-                )
-    except Exception as _ci_exc:
-        import logging as _logging
-        _logging.getLogger(__name__).warning(f"recompute contract_items autocreate skipped: {_ci_exc}")
-
-    # Phase 27.1.8: после dedup/recreate PI — relink ContractItem.source_item_id
-    # где старые id'шки были обнулены dedup'ером или остались orphan'ами.
-    # Inline relink устраняет orphan'ы на корню в той же транзакции.
-    try:
-        from app.models.contract_item import ContractItem as _CI_
-        from sqlalchemy import select as _sel_ci, func as _func_ci
-
-        # Найти все CI этого purchase у которых source_item_id = NULL (обнулены dedup'ером)
-        # или указывают на несуществующий PI (orphan после пересоздания)
-        all_ci_q = await db.execute(
-            _sel_ci(_CI_).where(_CI_.purchase_id == purchase_id)
-        )
-        all_ci_for_purchase = all_ci_q.scalars().all()
-
-        # Текущие PI для этого purchase (после всех операций выше)
-        current_pi_rows = (await db.execute(
-            _sel_ci(_PI).where(_PI.purchase_id == purchase_id)
-        )).scalars().all()
-        current_pi_ids = {pi.id for pi in current_pi_rows}
-
-        ci_to_relink = [
-            ci for ci in all_ci_for_purchase
-            if ci.source_item_id is None or ci.source_item_id not in current_pi_ids
-        ]
-
-        relinked_inline = 0
-        for ci in ci_to_relink:
-            candidate = None
-
-            # Pass 1: exact name match
-            if ci.name:
-                for pi in current_pi_rows:
-                    if pi.item_name == ci.name:
-                        candidate = pi
-                        break
-
-            # Pass 2: case-insensitive trimmed match
-            if not candidate and ci.name:
-                normalized = ci.name.strip().lower()
-                for pi in current_pi_rows:
-                    if pi.item_name and pi.item_name.strip().lower() == normalized:
-                        candidate = pi
-                        break
-
-            # Pass 3: 1-to-1 fallback
-            if not candidate:
-                other_orphans = [c for c in ci_to_relink if c.purchase_id == purchase_id]
-                if len(current_pi_rows) == 1 and len(other_orphans) == 1:
-                    candidate = current_pi_rows[0]
-
-            # Pass 4: qty + unit_price exact match
-            if not candidate and ci.quantity is not None and ci.unit_price is not None:
-                for pi in current_pi_rows:
-                    if pi.quantity == ci.quantity and pi.unit_price == ci.unit_price:
-                        candidate = pi
-                        break
-
-            if candidate:
-                ci.source_item_id = candidate.id
-                relinked_inline += 1
-    except Exception as _relink_e:
-        import logging as _lg
-        _lg.getLogger(__name__).warning(f"recompute inline ci relink skipped: {_relink_e}")
-
-    # Прод-инцидент РЕЕ-2026-00962, вторая половина: relink Pass 1/2 ВЫШЕ
-    # намеренно разрешает нескольким ContractItem с ОДИНАКОВЫМ именем занимать
-    # одну и ту же PurchaseItem — это легальный сценарий «разбиение позиции»
-    # (D-05, см. app/services/contract_item_link.py). Но пока Ошибка 1 не была
-    # исправлена, автосоздание ContractItem на каждый чек (receipts_creation.py)
-    # плодило РОВНО такие «одноимённые» ContractItem-дубли из раздутых
-    # PurchaseItem, которые затем _dedup_purchase_items_core схлопывал в одну
-    # PurchaseItem — и relink выше честно, но ошибочно, притягивал все осиротевшие
-    # ContractItem-дубли к этой одной PurchaseItem как «разбиение».
-    # Настоящее разбиение отличается от артефакта именно тем, что у частей
-    # разные quantity/unit_price (иначе зачем делить); поэтому здесь удаляем
-    # ТОЛЬКО ContractItem-строки с одним source_item_id, которые ТОЧНО
-    # совпадают по (name, quantity, unit_price) — то есть не разбиение, а
-    # буквальный дубль, оставляя min(id).
-    try:
-        _ci_dedup_res = await _dedup_contract_items_exact(purchase_id, db)
-        if _ci_dedup_res.get("deduplicated"):
-            import logging as _lg
-            _lg.getLogger(__name__).info(
-                "recompute: удалено %d дублей ContractItem (одинаковые name+qty+price на одну позицию) для закупки #%s",
-                _ci_dedup_res["deduplicated"], purchase_id,
-            )
-    except Exception as _ci_dedup_e:
-        import logging as _lg
-        _lg.getLogger(__name__).warning(f"recompute contract_items exact-dedup skipped: {_ci_dedup_e}")
+    # Phase 26-II / 27.1.8 / 27.1.12 / РЕЕ-2026-00962: ContractItem sync + relink + exact-dedup
+    contract_items_created = await _sync_and_relink_contract_items(purchase_id, p, db)
 
     # Phase 26-YY: сохранить новый snapshot hash чтобы следующий GET без изменений
     # данных skip'нул всю эту работу.
@@ -585,6 +419,9 @@ async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, forc
     except Exception as _save_e:
         import logging as _lg
         _lg.getLogger(__name__).warning(f"snapshot hash save failed: {_save_e}")
+
+    from app.services.purchase_money_writer import recalc_purchase_money
+    await recalc_purchase_money(db, p, force_plan=(p.purchase_method == "advance"))
 
     await db.commit()
     return {
@@ -599,90 +436,3 @@ async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, forc
         "files_attached": files_attached,
         "acceptance_docs_added": acceptance_docs_added,
     }
-
-
-# ── dedup helper (Phase 26-WW-2) ─────────────────────────────────────────────
-
-async def _dedup_purchase_items_core(purchase_id: int, db: AsyncSession) -> dict:
-    """Удаляет точные дубликаты PurchaseItem (name+total+receipt_id), оставляя min(id).
-    Идемпотентно. НЕ commit — caller отвечает."""
-    from sqlalchemy import select as _sel, update as _sa_upd, delete as _sa_del
-    from app.models.purchase_item import PurchaseItem as _PI
-    from app.models.contract_item import ContractItem as _CI
-
-    def _norm_total(v):
-        try:
-            return round(float(v or 0), 2)
-        except Exception:
-            return 0.0
-
-    rows = (await db.execute(
-        _sel(_PI.id, _PI.item_name, _PI.total_price, _PI.receipt_id)
-        .where(_PI.purchase_id == purchase_id)
-        .order_by(_PI.id.asc())
-    )).all()
-    seen = {}
-    ids_to_delete = []
-    for r in rows:
-        iid, name, total, rid = r
-        key = (str(name or '').strip().lower(), _norm_total(total), rid)
-        if key in seen:
-            ids_to_delete.append(iid)
-        else:
-            seen[key] = iid
-    if not ids_to_delete:
-        return {"ok": True, "deduplicated": 0, "kept": len(seen)}
-    # Снять FK ContractItem.source_item_id → SET NULL
-    try:
-        await db.execute(
-            _sa_upd(_CI).where(_CI.source_item_id.in_(ids_to_delete)).values(source_item_id=None)
-        )
-    except Exception:
-        pass
-    await db.execute(_sa_del(_PI).where(_PI.id.in_(ids_to_delete)))
-    await db.flush()
-    return {"ok": True, "deduplicated": len(ids_to_delete), "kept": len(seen)}
-
-
-# ── dedup helper (прод-инцидент РЕЕ-2026-00962) ──────────────────────────────
-
-async def _dedup_contract_items_exact(purchase_id: int, db: AsyncSession) -> dict:
-    """Удаляет ContractItem-строки, которые указывают на ОДНУ и ту же
-    PurchaseItem (тот же ``source_item_id``, не NULL) и при этом ТОЧНО
-    совпадают по (name, quantity, unit_price) — оставляет min(id).
-
-    Легальное разбиение позиции (D-05, см. app/services/contract_item_link.py)
-    этим НЕ затрагивается: у разбитых строк quantity и/или unit_price как раз
-    РАЗНЫЕ (иначе разбиение не имело бы смысла) — совпадать может только имя,
-    а этого для удаления недостаточно.
-
-    Идемпотентна. НЕ commit — вызывающий (``_recompute_from_receipts_core``)
-    отвечает за commit."""
-    from sqlalchemy import select as _sel, delete as _sa_del
-    from app.models.contract_item import ContractItem as _CI
-
-    def _norm(v):
-        try:
-            return round(float(v or 0), 2)
-        except Exception:
-            return 0.0
-
-    rows = (await db.execute(
-        _sel(_CI.id, _CI.source_item_id, _CI.name, _CI.quantity, _CI.unit_price)
-        .where(_CI.purchase_id == purchase_id, _CI.source_item_id.is_not(None))
-        .order_by(_CI.id.asc())
-    )).all()
-    seen: dict = {}
-    ids_to_delete = []
-    for row in rows:
-        cid, source_item_id, name, quantity, unit_price = row
-        key = (source_item_id, str(name or '').strip().lower(), _norm(quantity), _norm(unit_price))
-        if key in seen:
-            ids_to_delete.append(cid)
-        else:
-            seen[key] = cid
-    if not ids_to_delete:
-        return {"ok": True, "deduplicated": 0, "kept": len(seen)}
-    await db.execute(_sa_del(_CI).where(_CI.id.in_(ids_to_delete)))
-    await db.flush()
-    return {"ok": True, "deduplicated": len(ids_to_delete), "kept": len(seen)}

@@ -149,6 +149,7 @@ async def recalc_purchase_money(
 
     frozen = (purchase.status in TZ_FROZEN_STATUSES) and not force_plan
     is_head = _is_framework_head(purchase)
+    is_advance = getattr(purchase, "purchase_method", None) == "advance"
 
     # План (planned_total_price/total_nmck/nmck) пересчитывается ТОЛЬКО пока
     # закупка не заморожена И только если у неё вообще есть PurchaseItem-строки
@@ -171,10 +172,24 @@ async def recalc_purchase_money(
         if not is_head:
             purchase.contract_price = contract_items_total
         # рамочная голова — ручное значение, не перезаписываем (см. докстринг)
+    elif is_advance and not is_head:
+        # Авансовый отчёт без ContractItem: если позиций больше нет (0) —
+        # очищаем contract_price в None; если позиции есть, а contract_price
+        # уже был проставлен (напр. от предыдущих чеков/сохранения формы) —
+        # синхронизируем с items_total, чтобы не застревала сумма удалённого чека.
+        if items_total is not None and items_total <= Decimal("0"):
+            purchase.contract_price = None
+        elif items_total is not None and purchase.contract_price is not None:
+            purchase.contract_price = items_total
     elif frozen and not is_head and purchase.contract_price is None:
         item_value = items_total if items_total is not None else Decimal("0")
         purchase.contract_price = item_value
     # иначе (до договора, нет ContractItem) — НЕ пишем contract_price вообще.
+
+    if is_advance:
+        # Legacy-колонка economy больше не пишется (расчёт — purchase_economy);
+        # сбрасываем возможный устаревший кэш, чтобы не показывалась отрицательная экономия.
+        purchase.economy = None
 
 
 async def bulk_recalc_purchase_money(db: AsyncSession, purchases: list[Purchase]) -> None:

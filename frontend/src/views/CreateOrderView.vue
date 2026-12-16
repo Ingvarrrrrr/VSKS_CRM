@@ -4200,8 +4200,8 @@ async function onPlatformWinnerApplied(payload: {
 // Auto-sync contract_price when mode is auto
 function syncContractPriceIfSingle() {
   if (contractPriceMode.value === 'manual') return
-  if (isSinglePurchase.value && displayNmck.value > 0) {
-    form.contract_price = displayNmck.value
+  if (isSinglePurchase.value) {
+    form.contract_price = displayNmck.value > 0 ? displayNmck.value : null
   }
 }
 
@@ -5210,6 +5210,10 @@ const loadPurchase = async () => {
 
   fetchRemaining()
 
+  nmckMode.value = 'auto'
+  nmckManualValue.value = null
+  contractPriceMode.value = 'auto'
+
   // Restore manual НМЦД if saved value differs from items total
   if (savedNmck.value != null && !isContracted.value) {
     const itemsTotal = items.value.reduce((s, i) => s + (i.total_price || 0), 0)
@@ -5226,9 +5230,15 @@ const loadPurchase = async () => {
   // отличающаяся от текущей суммы позиций, считается осознанно введённой
   // вручную (contractPriceMode='manual', не перебиваем) — иначе (пусто или
   // совпадает) остаёмся в «Авто» и подтягиваем/держим её равной сумме.
+  // Для авансового отчёта (purchase_method === 'advance') цена всегда равна
+  // сумме актуальных позиций/чеков — не фиксируем устаревшее contract_price как manual.
   if (isSinglePurchase.value && !isContracted.value) {
     const itemsTotal = items.value.reduce((s, i) => s + (i.total_price || 0), 0)
-    if (form.contract_price != null && Math.abs(Number(form.contract_price) - itemsTotal) > 0.01) {
+    if (
+      form.purchase_method !== 'advance'
+      && form.contract_price != null
+      && Math.abs(Number(form.contract_price) - itemsTotal) > 0.01
+    ) {
       contractPriceMode.value = 'manual'
     } else {
       syncContractPriceIfSingle()
@@ -5310,7 +5320,10 @@ async function fixFeoMismatchOwnCategories() {
 // Ручной ввод чека остаётся в composables/purchase/useManualReceipt.ts (не дублируется).
 // ---------------------------------------------------------------------------
 const { manualReceiptDialog, openManualReceiptDialog, saveManualReceipt } =
-  useManualReceipt(purchaseId, showSnack, () => loadReceipts())
+  useManualReceipt(purchaseId, showSnack, async () => {
+    await loadReceipts()
+    if (isEdit.value && purchaseId.value) await loadPurchase()
+  })
 
 async function syncAfterReceiptDeleted(deletedReceiptId: number) {
   receipts.value = receipts.value.filter(r => r.id !== deletedReceiptId)

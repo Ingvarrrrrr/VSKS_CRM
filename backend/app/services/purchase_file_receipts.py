@@ -309,11 +309,14 @@ async def delete_receipt_cascade(
             if ci_deleted and rem_ci == 0 and not _is_framework_head(purchase):
                 purchase.contract_price = None
 
-            if rem_pi == 0 and purchase.status not in TZ_FROZEN_STATUSES:
-                await recalc_purchase_money(db, purchase, items_total=Decimal("0"))
+            is_advance = getattr(purchase, "purchase_method", None) == "advance"
+            if rem_pi == 0 and (purchase.status not in TZ_FROZEN_STATUSES or is_advance):
+                await recalc_purchase_money(
+                    db, purchase, items_total=Decimal("0"), force_plan=is_advance,
+                )
                 purchase.planned_quantity = 0
             else:
-                await recalc_purchase_money(db, purchase)
+                await recalc_purchase_money(db, purchase, force_plan=is_advance)
 
     return filepaths_to_check
 

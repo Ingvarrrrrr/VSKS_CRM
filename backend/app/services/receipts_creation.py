@@ -418,6 +418,10 @@ async def _create_receipt_with_items(
             if updated_docs != existing_docs:
                 _acc_docs.replace_docs(p, updated_docs)
 
+        from app.services.purchase_money_writer import recalc_purchase_money
+        await recalc_purchase_money(db, p, force_plan=True)
+        changed = True
+
         if changed:
             await db.commit()
 

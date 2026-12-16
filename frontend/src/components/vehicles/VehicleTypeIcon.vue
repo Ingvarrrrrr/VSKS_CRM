@@ -6,7 +6,7 @@
   >
     <img
       v-if="useModelImg"
-      :src="modelImageUrl!"
+      :src="resolvedModelImageUrl!"
       class="vti vti--model-img"
       alt=""
       @error="modelImgFailed = true"
@@ -89,11 +89,23 @@ const { resolveIcon, loadOverrides } = useBodyTypeIconOverrides()
 onMounted(() => { loadOverrides() })
 const bodyIcon = computed(() => resolveIcon(props.bodyType))
 
+const VEHICLE_MODEL_IMAGE_VERSION = '2'
+
+const resolvedModelImageUrl = computed(() => {
+  const raw = props.modelImageUrl?.trim()
+  if (!raw) return null
+  if (raw.startsWith('/vehicle-models/') && !raw.includes('?v=') && !raw.includes('&v=')) {
+    const sep = raw.includes('?') ? '&' : '?'
+    return `${raw}${sep}v=${VEHICLE_MODEL_IMAGE_VERSION}`
+  }
+  return raw
+})
+
 const modelImgFailed = ref(false)
 watch(() => props.modelImageUrl, () => {
   modelImgFailed.value = false
 })
-const useModelImg = computed(() => Boolean(props.modelImageUrl && props.modelImageUrl.trim()) && !modelImgFailed.value)
+const useModelImg = computed(() => Boolean(resolvedModelImageUrl.value) && !modelImgFailed.value)
 
 function toCssDim(val: number | string): string {
   if (typeof val === 'number') return `${val}px`

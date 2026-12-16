@@ -27,6 +27,22 @@
         <v-divider />
       </template>
 
+      <!-- Группа «Выгрузка» -->
+      <v-list-subheader>Выгрузка</v-list-subheader>
+      <v-list-item prepend-icon="mdi-file-excel-outline" @click="openExportVersionsDialog">
+        <v-list-item-title>Выгрузить ФЭО</v-list-item-title>
+      </v-list-item>
+      <v-list-item prepend-icon="mdi-microsoft-excel" @click="exportPlanGraphExcel">
+        <v-list-item-title>Экспорт в Excel (.xlsx)</v-list-item-title>
+      </v-list-item>
+      <v-list-item prepend-icon="mdi-microsoft-word" @click="exportPlanGraphDocx">
+        <v-list-item-title>Экспорт в Word (шаблон)</v-list-item-title>
+      </v-list-item>
+      <v-list-item prepend-icon="mdi-file-pdf-box" @click="exportFeoPdf">
+        <v-list-item-title>Экспорт в PDF (как на экране)</v-list-item-title>
+      </v-list-item>
+      <v-divider />
+
       <!-- Группа «Шаблоны» -->
       <v-list-subheader>Шаблоны</v-list-subheader>
       <v-list-item prepend-icon="mdi-download-outline"

@@ -12,7 +12,7 @@ enrich-from-fns/{contractor_id} и enrich-all-fns вызывают lookup_inn
 второго механизма ЕГРЮЛ/ФНС-поиска не заводим.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -46,7 +46,7 @@ async def lookup_inn(
     # Step 0: check local DB first (skip if force_egrul requested)
     if not force_egrul:
         local = await db.execute(
-            select(Contractor).where(Contractor.inn == inn).limit(1)
+            select(Contractor).where(func.trim(Contractor.inn) == inn).limit(1)
         )
         local_contractor = local.scalar_one_or_none()
     else:

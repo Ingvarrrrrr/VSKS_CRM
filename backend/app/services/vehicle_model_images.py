@@ -18,6 +18,27 @@ import re
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 
+VEHICLE_MODEL_IMAGE_VERSION = "2"
+
+
+def build_vehicle_model_image_url(model_id: str) -> str:
+    return f"/vehicle-models/{model_id}.png?v={VEHICLE_MODEL_IMAGE_VERSION}"
+
+
+def ensure_vehicle_model_image_version(url: Optional[str]) -> Optional[str]:
+    if not url:
+        return None
+    clean = str(url).strip()
+    if not clean:
+        return None
+    if not clean.startswith("/vehicle-models/"):
+        return clean
+    if "?v=" in clean or "&v=" in clean:
+        return re.sub(r"([?&]v=)[^&]*", rf"\g<1>{VEHICLE_MODEL_IMAGE_VERSION}", clean)
+    sep = "&" if "?" in clean else "?"
+    return f"{clean}{sep}v={VEHICLE_MODEL_IMAGE_VERSION}"
+
+
 @dataclass(frozen=True)
 class VehicleModelSpec:
     id: str
@@ -28,7 +49,7 @@ class VehicleModelSpec:
 
     @property
     def image_url(self) -> str:
-        return f"/vehicle-models/{self.id}.png"
+        return build_vehicle_model_image_url(self.id)
 
 
 # 24 модели из preview_gallery.html / vsks_cars_manifest.json
@@ -352,9 +373,13 @@ def resolve_vehicle_model_image_url(
     model_id = resolve_vehicle_model_image_id(
         brand=brand, model=model, raw_brand_model=raw_brand_model, props=props,
     )
-    if not model_id:
-        return None
-    return _BY_ID[model_id].image_url
+    if model_id:
+        return _BY_ID[model_id].image_url
+    if isinstance(props, dict):
+        saved_url = props.get("model_image_url")
+        if isinstance(saved_url, str):
+            return ensure_vehicle_model_image_version(saved_url)
+    return None
 
 
 def resolve_vehicle_model_image_payload(
@@ -366,7 +391,14 @@ def resolve_vehicle_model_image_payload(
     model_id = resolve_vehicle_model_image_id(
         brand=brand, model=model, raw_brand_model=raw_brand_model, props=props,
     )
+    url = (
+        _BY_ID[model_id].image_url
+        if model_id
+        else resolve_vehicle_model_image_url(
+            brand=brand, model=model, raw_brand_model=raw_brand_model, props=props,
+        )
+    )
     return {
         "model_image_id": model_id,
-        "model_image_url": _BY_ID[model_id].image_url if model_id else None,
+        "model_image_url": url,
     }

@@ -96,9 +96,16 @@ async def list_contractors(
             (Contractor.name.ilike(prefix), 0),
             (func.trim(Contractor.inn).ilike(prefix), 1),
             (Contractor.name.ilike(term), 2),
-            else_=3,
+            (Contractor.full_name.ilike(term), 3),
+            else_=4,
         )
-        q = q.where(or_(Contractor.name.ilike(term), func.trim(Contractor.inn).ilike(term)))
+        q = q.where(
+            or_(
+                Contractor.name.ilike(term),
+                Contractor.full_name.ilike(term),
+                func.trim(Contractor.inn).ilike(term),
+            )
+        )
         q = q.order_by(ru_inn_priority, relevance, Contractor.name)
     else:
         q = q.order_by(ru_inn_priority, Contractor.name)

@@ -11,8 +11,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.contractor import Contractor
 from app.auth.jwt import get_current_user
+from app.services.contractor_lookup import get_org_contractor_ids
 
 router = APIRouter(prefix="/api/contractors", tags=["contractors"])
+
+
+def _fill_empty_egrul_requisites(target: Contractor, source: Contractor) -> bool:
+    """Дозаполняет пустые реквизиты контрагента из результата ЕГРЮЛ."""
+    changed = False
+    for field in ("ogrn", "kpp", "address", "org_type", "signatory"):
+        val = getattr(source, field, None)
+        if val and not getattr(target, field, None):
+            setattr(target, field, val)
+            changed = True
+    return changed
 
 
 @router.post("/enrich-all-from-egrul")
@@ -40,14 +52,21 @@ async def enrich_all_contractors_from_egrul(
         .limit(limit)
     )).scalars().all()
 
+    org_contractor_ids = await get_org_contractor_ids(db)
     enriched = 0
     skipped = 0
     failed = 0
     for c in rows:
         try:
             new_c = await _create_or_enrich_contractor_from_receipt(c.inn, c.name, db)
-            # Применяем только если ЕГРЮЛ реально дал более короткое имя
-            if new_c.name and new_c.name != c.name and len(new_c.name) < len(c.name):
+            is_own_org = c.id in org_contractor_ids
+            # Применяем смену имени только если ЕГРЮЛ дал более короткое имя и это не своя организация
+            if (
+                not is_own_org
+                and new_c.name
+                and new_c.name != c.name
+                and len(new_c.name) < len(c.name)
+            ):
                 # Сохраняем старое длинное в full_name если оно ещё пустое
                 if not c.full_name:
                     c.full_name = c.name
@@ -55,17 +74,19 @@ async def enrich_all_contractors_from_egrul(
                 # Если ЕГРЮЛ вернул более точное full_name — используем его
                 if new_c.full_name:
                     c.full_name = new_c.full_name
-                if not c.ogrn and new_c.ogrn:
-                    c.ogrn = new_c.ogrn
-                if not c.kpp and new_c.kpp:
-                    c.kpp = new_c.kpp
-                if not c.address and new_c.address:
-                    c.address = new_c.address
-                if not c.org_type and new_c.org_type:
-                    c.org_type = new_c.org_type
-                if not c.signatory and new_c.signatory:
-                    c.signatory = new_c.signatory
+                _fill_empty_egrul_requisites(c, new_c)
                 enriched += 1
+            elif is_own_org:
+                changed = False
+                if not c.full_name and new_c.full_name:
+                    c.full_name = new_c.full_name
+                    changed = True
+                if _fill_empty_egrul_requisites(c, new_c):
+                    changed = True
+                if changed:
+                    enriched += 1
+                else:
+                    skipped += 1
             else:
                 skipped += 1
         except Exception:
@@ -111,6 +132,7 @@ async def enrich_contractors_from_receipts(
     )
     inns = [r[0] for r in inns_q.all() if r[0]]
 
+    org_contractor_ids = await get_org_contractor_ids(db)
     enriched = 0
     name_shortened = 0
     not_found = 0
@@ -118,7 +140,7 @@ async def enrich_contractors_from_receipts(
     for inn in inns:
         try:
             c_row = (await db.execute(
-                select(Contractor).where(Contractor.inn == inn).limit(1)
+                select(Contractor).where(func.trim(Contractor.inn) == inn.strip()).limit(1)
             )).scalar_one_or_none()
             if not c_row:
                 not_found += 1
@@ -127,27 +149,22 @@ async def enrich_contractors_from_receipts(
             if not new_c.name:
                 failed += 1
                 continue
-            # ПЕРЕЗАПИСЫВАЕМ name на короткое из ЕГРЮЛ (Phase 26-CCC-2)
-            if new_c.name != c_row.name:
+            is_own_org = c_row.id in org_contractor_ids
+            # ПЕРЕЗАПИСЫВАЕМ name на короткое из ЕГРЮЛ (Phase 26-CCC-2), кроме собственных организаций
+            if not is_own_org and new_c.name != c_row.name:
                 # Сохраняем длинное в full_name если оно ещё пустое
                 if not c_row.full_name and len(c_row.name) > len(new_c.name):
                     c_row.full_name = c_row.name
                 c_row.name = new_c.name
                 name_shortened += 1
-            # full_name обновляем если ЕГРЮЛ дал более полное
-            if new_c.full_name and (not c_row.full_name or len(new_c.full_name) > len(c_row.full_name or '')):
+            # full_name обновляем если ЕГРЮЛ дал более полное (для собственных организаций — только если пусто)
+            if new_c.full_name and (
+                not c_row.full_name
+                or (not is_own_org and len(new_c.full_name) > len(c_row.full_name or ''))
+            ):
                 c_row.full_name = new_c.full_name
             # Прочие поля — только если пусты
-            if not c_row.ogrn and new_c.ogrn:
-                c_row.ogrn = new_c.ogrn
-            if not c_row.kpp and new_c.kpp:
-                c_row.kpp = new_c.kpp
-            if not c_row.address and new_c.address:
-                c_row.address = new_c.address
-            if not c_row.org_type and new_c.org_type:
-                c_row.org_type = new_c.org_type
-            if not c_row.signatory and new_c.signatory:
-                c_row.signatory = new_c.signatory
+            _fill_empty_egrul_requisites(c_row, new_c)
             enriched += 1
         except Exception:
             failed += 1

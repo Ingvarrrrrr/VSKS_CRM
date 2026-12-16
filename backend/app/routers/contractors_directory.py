@@ -70,9 +70,16 @@ async def list_contractors_with_stats(
     q = select(Contractor).order_by(Contractor.name)
     # Контрагенты — общий справочник юрлиц (см. фикс в list_contractors:1071).
     # Org-фильтр снят: ContractorsView и autocomplete показывают всех.
-    if search:
-        term = f"%{search}%"
-        q = q.where(or_(Contractor.name.ilike(term), Contractor.inn.ilike(term)))
+    search_clean = search.strip() if search else ""
+    if search_clean:
+        term = f"%{search_clean}%"
+        q = q.where(
+            or_(
+                Contractor.name.ilike(term),
+                Contractor.full_name.ilike(term),
+                func.trim(Contractor.inn).ilike(term),
+            )
+        )
     if category:
         # Filter by manual_product_categories JSONB contains, or "Все"
         from sqlalchemy.dialects.postgresql import JSONB

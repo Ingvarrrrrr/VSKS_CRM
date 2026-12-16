@@ -70,6 +70,49 @@ async def _check_npd_status(inn: str) -> dict:
     return {"state": "no", "message": data.get("message") or ""}
 
 
+def _is_active_egrul_row(row: dict) -> bool:
+    """Проверяет, что запись ЕГРЮЛ/ЕГРИП действующая (нет даты прекращения `e` и статуса ликвидации)."""
+    if str(row.get("e") or "").strip():
+        return False
+    status = str(row.get("s") or "").strip().lower()
+    if "ликвид" in status or "прекращ" in status or "прекрат" in status:
+        return False
+    return True
+
+
+def select_egrul_row(rows: list[dict] | None, inn: str) -> dict | None:
+    """Выбирает из ответа egrul.nalog.ru строку со строгим совпадением ИНН (`i == inn`).
+
+    При нескольких записях с нужным ИНН предпочитает действующую (без даты
+    прекращения `e` и статуса ликвидации), иначе возвращает первую с точным `i == inn`.
+    Если ни одна строка не совпадает по ИНН — возвращает None.
+    """
+    target_inn = str(inn or "").strip()
+    if not target_inn or not rows:
+        return None
+    matched = [
+        r for r in rows
+        if isinstance(r, dict) and str(r.get("i") or "").strip() == target_inn
+    ]
+    if not matched:
+        return None
+    for row in matched:
+        if _is_active_egrul_row(row):
+            return row
+    return matched[0]
+
+
+async def get_org_contractor_ids(db) -> set[int]:
+    """Возвращает множество `Contractor.id`, привязанных к собственным организациям."""
+    from sqlalchemy import select
+    from app.models.organization import Organization
+
+    res = await db.execute(
+        select(Organization.contractor_id).where(Organization.contractor_id.is_not(None))
+    )
+    return {row[0] for row in res.all() if row[0] is not None}
+
+
 async def fetch_egrul_row(
     inn: str,
     *,
@@ -77,13 +120,14 @@ async def fetch_egrul_row(
     max_attempts: int = 5,
     poll_delay: float = 1,
 ) -> dict | None:
-    """Ищет `inn` в ЕГРЮЛ/ЕГРИП (egrul.nalog.ru), возвращает первую строку
-    сырого ответа ФНС (ключи c/n/i/o/p/a/g/s/r — короткое/полное имя, ИНН,
-    ОГРН, КПП, адрес, руководитель, статус, дата регистрации) либо None,
-    если ничего не нашлось ИЛИ запрос не удался (сеть/таймаут/нет токена) —
-    сетевая ошибка здесь НЕ бросает исключение, вызывающий сам решает, что
-    делать при None (lookup_inn — 404 с проверкой НПД; создание контрагента
-    из чека — fallback на данные чека, см. receipts_creation.py).
+    """Ищет `inn` в ЕГРЮЛ/ЕГРИП (egrul.nalog.ru), возвращает строку
+    сырого ответа ФНС со строгим совпадением ИНН (ключи c/n/i/o/p/a/g/s/r —
+    короткое/полное имя, ИНН, ОГРН, КПП, адрес, руководитель, статус,
+    дата регистрации) либо None, если ничего не нашлось ИЛИ запрос не
+    удался (сеть/таймаут/нет токена) — сетевая ошибка здесь НЕ бросает
+    исключение, вызывающий сам решает, что делать при None (lookup_inn —
+    404 с проверкой НПД; создание контрагента из чека — fallback на данные
+    чека, см. receipts_creation.py).
 
     `timeout` — httpx-таймаут на один HTTP-запрос; общее время может быть
     больше (max_attempts * poll_delay опроса по токену) — вызывающий с более
@@ -95,11 +139,14 @@ async def fetch_egrul_row(
     import logging
 
     logger = logging.getLogger(__name__)
+    target_inn = str(inn or "").strip()
+    if not target_inn:
+        return None
     try:
         async with httpx.AsyncClient(timeout=timeout, verify=False) as client:
             resp1 = await client.post(
                 "https://egrul.nalog.ru/",
-                json={"query": inn, "region": "", "page": ""},
+                json={"query": target_inn, "region": "", "page": ""},
             )
             token = resp1.json().get("t")
             if not token:
@@ -109,8 +156,8 @@ async def fetch_egrul_row(
                 resp2 = await client.get(f"https://egrul.nalog.ru/search-result/{token}")
                 rows = resp2.json().get("rows", [])
                 if rows:
-                    return rows[0]
+                    return select_egrul_row(rows, target_inn)
     except Exception as e:
-        logger.warning("fetch_egrul_row: lookup failed for INN %s: %s", inn, e)
+        logger.warning("fetch_egrul_row: lookup failed for INN %s: %s", target_inn, e)
         return None
     return None

@@ -17,6 +17,7 @@ from app.services.fleet_import_coerce import _split_brand_model  # noqa: E402
 from app.services.fleet_import_parser import _parse_xlsx_to_rows  # noqa: E402
 from app.services.vehicle_model_images import (  # noqa: E402
     VEHICLE_MODEL_CATALOG,
+    VEHICLE_MODEL_IMAGE_VERSION,
     resolve_vehicle_model_image_id,
     resolve_vehicle_model_image_payload,
     resolve_vehicle_model_image_url,
@@ -85,7 +86,7 @@ def test_catalog_has_24_unique_models_and_png_files_exist():
     assert len(set(ids)) == 24
 
     for spec in VEHICLE_MODEL_CATALOG:
-        assert spec.image_url == f"/vehicle-models/{spec.id}.png"
+        assert spec.image_url == f"/vehicle-models/{spec.id}.png?v={VEHICLE_MODEL_IMAGE_VERSION}"
         png_path = PUBLIC_MODELS_DIR / f"{spec.id}.png"
         assert png_path.is_file(), f"Не найден PNG файл для модели {spec.id}: {png_path}"
         assert png_path.stat().st_size > 0, f"Пустой PNG файл: {png_path}"
@@ -102,7 +103,7 @@ def test_all_24_models_and_aliases_resolve(expected_id: str, raw_name: str):
     brand, model = _split_brand_model(raw_name)
     payload = resolve_vehicle_model_image_payload(brand=brand, model=model)
     assert payload["model_image_id"] == expected_id
-    assert payload["model_image_url"] == f"/vehicle-models/{expected_id}.png"
+    assert payload["model_image_url"] == f"/vehicle-models/{expected_id}.png?v={VEHICLE_MODEL_IMAGE_VERSION}"
 
 
 def test_every_catalog_title_and_alias_covered():
@@ -118,7 +119,20 @@ def test_props_fallback_and_unknown_model():
     ) == "tigr"
     assert resolve_vehicle_model_image_url(
         brand="Unknown", model="Custom", props={"model_image_id": "tigr"}
-    ) == "/vehicle-models/tigr.png"
+    ) == f"/vehicle-models/tigr.png?v={VEHICLE_MODEL_IMAGE_VERSION}"
+    # Старый URL без ?v= (или со старой версией) в props должен обновляться до текущей версии
+    assert resolve_vehicle_model_image_url(
+        brand="Unknown", model="Custom", props={"model_image_url": "/vehicle-models/tigr.png"}
+    ) == f"/vehicle-models/tigr.png?v={VEHICLE_MODEL_IMAGE_VERSION}"
+    assert resolve_vehicle_model_image_url(
+        brand="Unknown", model="Custom", props={"model_image_url": "/vehicle-models/tigr.png?v=1"}
+    ) == f"/vehicle-models/tigr.png?v={VEHICLE_MODEL_IMAGE_VERSION}"
+    assert resolve_vehicle_model_image_payload(
+        brand="Unknown", model="Custom", props={"model_image_url": "/vehicle-models/tigr.png"}
+    ) == {
+        "model_image_id": None,
+        "model_image_url": f"/vehicle-models/tigr.png?v={VEHICLE_MODEL_IMAGE_VERSION}",
+    }
     assert resolve_vehicle_model_image_id(brand="Unknown", model="NoSuchModel") is None
     assert resolve_vehicle_model_image_url(brand="Unknown", model="NoSuchModel") is None
 
@@ -175,7 +189,7 @@ def test_real_vsks_excel_70_rows_100_percent_images():
         img_id = props.get("model_image_id")
         img_url = props.get("model_image_url")
         assert img_id in catalog_ids, f"Строка {row.get('_row_n')}: нет model_image_id ({row.get('brand')} {row.get('model')})"
-        assert img_url == f"/vehicle-models/{img_id}.png"
+        assert img_url == f"/vehicle-models/{img_id}.png?v={VEHICLE_MODEL_IMAGE_VERSION}"
 
     # Проверка дедупликации из скрипта перезагрузки (52 уникальных ТС, 17 дублей по номеру + 1 по VIN)
     scripts_dir = BACKEND_DIR / "scripts"

@@ -26,6 +26,7 @@ from app.auth.jwt import get_current_user, get_single_org_id
 from app.auth.permissions import require_tab
 from app.models.user import User
 from app.services.contractor_file_parsing import _parse_file_to_rows, _map_kv_key, _KV_LABEL_TO_FIELD
+from app.services.contractor_lookup import get_org_contractor_ids
 
 try:
     from openpyxl import load_workbook
@@ -445,11 +446,12 @@ async def contractors_import_mapped(
         limit = _limits.get(field)
         return s[:limit] if limit else s
 
-    # Collect existing contractors by INN for merge
+    # Collect existing contractors by INN for merge and protected own-org IDs
     inn_result = await db.execute(
         select(Contractor).where(Contractor.inn.isnot(None))
     )
     existing_by_inn: dict[str, Contractor] = {c.inn: c for c in inn_result.scalars().all() if c.inn}
+    org_contractor_ids = await get_org_contractor_ids(db)
 
     _updatable_fields = [
         'kpp', 'ogrn', 'address', 'postal_address', 'signatory', 'signatory_basis',
@@ -495,8 +497,12 @@ async def contractors_import_mapped(
                     if merged != old_cats:
                         existing.manual_product_categories = merged
                         changed_fields.append('categories')
-                # Update name if existing is shorter/empty
-                if name and (not existing.name or len(name) > len(existing.name)):
+                # Update name if existing is shorter/empty (never overwrite own organization's name)
+                if (
+                    existing.id not in org_contractor_ids
+                    and name
+                    and (not existing.name or len(name) > len(existing.name))
+                ):
                     existing.name = name
                     changed_fields.append('name')
                 if changed_fields:

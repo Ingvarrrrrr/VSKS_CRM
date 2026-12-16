@@ -11,6 +11,9 @@ export interface UploadedFile {
   id: number; purchase_id: number; filename: string; mime_type?: string; size?: number
   file_type?: string; doc_format?: string; is_active?: boolean
   uploaded_by_name?: string | null; created_at?: string | null
+  receipt_seller_name?: string | null
+  receipt_total_sum?: number | null
+  receipt_date?: string | null
 }
 
 const FILE_TYPE_LABELS_BASE: Record<string, string> = {

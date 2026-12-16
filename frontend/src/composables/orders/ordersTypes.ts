@@ -144,7 +144,16 @@ export interface FilterPreset {
 
 export interface ExportColumn { key: string; label: string; group: string }
 
-export interface QuickFile { id: number; filename: string; mime_type?: string; size?: number; file_type?: string }
+export interface QuickFile {
+  id: number
+  filename: string
+  mime_type?: string
+  size?: number
+  file_type?: string
+  receipt_seller_name?: string | null
+  receipt_total_sum?: number | null
+  receipt_date?: string | null
+}
 
 export interface ImportError { row: number; name: string; missing?: string[]; message?: string }
 export interface ImportPreviewPurchase {

@@ -135,6 +135,7 @@ def _purchase_to_full(
     contract=None, tz_waived_by_map: dict | None = None, sn_map: dict | None = None,
     economy_map: dict | None = None, subsidy_sandbox_map: dict | None = None,
     ceiling_map: dict | None = None, light_items: bool = False,
+    receipt_file_meta_map: dict | None = None,
 ) -> PurchaseOutFull:
     # Ленивый импорт — избежать цикла на уровне модуля: purchases.py (ядро)
     # импортирует _purchase_to_full ОТСЮДА, поэтому этот модуль не может
@@ -178,6 +179,7 @@ def _purchase_to_full(
         )
         for i in (p.items or [])
     ]
+    _rfm = receipt_file_meta_map or {}
     files = [
         PurchaseFileOut(
             id=f.id,
@@ -191,6 +193,9 @@ def _purchase_to_full(
             content_hash=f.content_hash,
             uploaded_by_id=f.uploaded_by_id,
             created_at=str(f.created_at) if f.created_at else None,
+            receipt_seller_name=(_rfm.get(f.id) or {}).get("receipt_seller_name"),
+            receipt_total_sum=(_rfm.get(f.id) or {}).get("receipt_total_sum"),
+            receipt_date=(_rfm.get(f.id) or {}).get("receipt_date"),
         )
         for f in (p.files or [])
     ]

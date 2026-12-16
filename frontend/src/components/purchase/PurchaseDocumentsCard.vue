@@ -51,7 +51,17 @@
           :prepend-icon="fileIcon(f.mime_type)"
         >
           <template #title>
-            <span class="text-body-2">{{ f.filename }}</span>
+            <template v-if="hasReceiptMeta(f)">
+              <span class="text-body-2 font-weight-medium">{{ f.receipt_seller_name || 'Чек' }}</span>
+              <v-chip v-if="f.receipt_total_sum != null" size="x-small" color="teal" variant="tonal" class="ml-2 font-weight-medium">
+                {{ formatReceiptSum(f.receipt_total_sum) }}
+              </v-chip>
+              <span v-if="f.receipt_date" class="text-caption text-medium-emphasis ml-2">
+                от {{ formatReceiptDate(f.receipt_date) }}
+              </span>
+              <span class="text-caption text-medium-emphasis ml-2">({{ f.filename }})</span>
+            </template>
+            <span v-else class="text-body-2">{{ f.filename }}</span>
             <v-chip size="x-small" class="ml-2" :color="fileTypeColor(f.file_type)" variant="tonal"
               style="cursor:pointer" @click="openFileTypeEdit(f)">
               {{ fileTypeLabels[f.file_type || 'other'] || 'Прочее' }}
@@ -96,13 +106,15 @@
 // автосвязывание без ref-форвардинга; т.к. inputs display:none, расположение
 // в DOM визуально не отличимо.
 import FileDropZone from '@/components/FileDropZone.vue'
+import type { UploadedFile } from '@/composables/purchase/usePurchaseFiles'
+import { hasReceiptMeta, formatReceiptSum, formatReceiptDate } from '@/utils/formatReceiptFile'
 
 defineProps<{
   purchaseId: number | null
   uploading: boolean
   pendingSectionUpload: string | null
   docUploadSections: Array<{ type: string; label: string; icon: string; color: string }>
-  uploadedFiles: any[]
+  uploadedFiles: UploadedFile[]
   fileTypeLabels: Record<string, string>
   uploadFilesForType: (files: File[], type: string) => void
   filesByType: (type: string) => any[]

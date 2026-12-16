@@ -135,6 +135,20 @@ async def ensure_purchase_visible(user: User, purchase_id: int, db: AsyncSession
             select(UserSubsidyAccess.subsidy_id).where(UserSubsidyAccess.user_id == user.id)
         )).scalars().all())
         subsidy_ok = p.subsidy_id in granted_ids
+    if not subsidy_ok and p.subsidy_id is None:
+        from app.auth.jwt import get_org_filter
+        from app.services.purchase_list_visibility import null_subsidy_org_clause
+        org_ids = get_org_filter(user)
+        if org_ids is None:
+            subsidy_ok = True
+        else:
+            ns_match = (await db.execute(
+                select(Purchase.id).where(
+                    Purchase.id == purchase_id,
+                    null_subsidy_org_clause(org_ids, user, allow_unassigned=True),
+                )
+            )).scalar_one_or_none()
+            subsidy_ok = ns_match is not None
     if not subsidy_ok:
         raise HTTPException(404, "Закупка не найдена")
 

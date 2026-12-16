@@ -26,15 +26,17 @@ unchanged — do not remove these re-exports without updating every caller.
 Idempotent on (fiscal_drive_number, fiscal_document_number, fiscal_sign):
 re-importing the same receipt returns the existing row, items not duplicated.
 """
+import os
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.jwt import get_current_user
 from app.database import get_db
 from app.models.purchase import Purchase
+from app.models.purchase_file import PurchaseFile
 from app.models.purchase_receipt import PurchaseReceipt
 from app.models.user import User
 from app.schemas.schemas import ReceiptCreate, ReceiptOut
@@ -103,11 +105,44 @@ async def delete_receipt(
     if not r or r.purchase_id != purchase_id:
         raise HTTPException(404, "Чек не найден")
 
-    # U-4: при удалении чека — убрать запись из acceptance_docs (если авансовый)
+    # U-4: при удалении чека — убрать запись из acceptance_docs и удалить
+    # связанный файл check_*.png (PurchaseFile), чтобы в списке файлов не
+    # оставались висящие «призраки».
     purchase = await db.get(Purchase, purchase_id)
-    if purchase and purchase.purchase_method == 'advance' and purchase.acceptance_docs:
-        _acc_docs.remove_doc(purchase, lambda d: d.get("receipt_id") == receipt_id)
+    linked_file_ids: set[int] = set()
+    if purchase and purchase.acceptance_docs:
+        for d in purchase.acceptance_docs:
+            if isinstance(d, dict) and d.get("receipt_id") == receipt_id and d.get("file_id") is not None:
+                linked_file_ids.add(int(d["file_id"]))
+        if purchase.purchase_method == 'advance':
+            _acc_docs.remove_doc(purchase, lambda d: d.get("receipt_id") == receipt_id)
+
+    expected_names = [
+        f"check_{r.fiscal_document_number}.png" if r.fiscal_document_number else f"check_{receipt_id}.png"
+    ]
+    file_conds = [
+        (PurchaseFile.file_type == "acceptance_doc") & PurchaseFile.filename.in_(expected_names)
+    ]
+    if linked_file_ids:
+        file_conds.append(PurchaseFile.id.in_(linked_file_ids))
+    files_to_delete = (await db.execute(
+        select(PurchaseFile).where(
+            PurchaseFile.purchase_id == purchase_id,
+            or_(*file_conds),
+        )
+    )).scalars().all()
+    filepaths_to_check = {pf.filepath for pf in files_to_delete if getattr(pf, "filepath", None)}
+    for pf in files_to_delete:
+        await db.delete(pf)
 
     await db.delete(r)
     await db.commit()
+
+    for fp in filepaths_to_check:
+        if fp and os.path.exists(fp):
+            ref_count = (await db.execute(
+                select(func.count(PurchaseFile.id)).where(PurchaseFile.filepath == fp)
+            )).scalar() or 0
+            if ref_count == 0:
+                os.remove(fp)
     return {"status": "ok"}

@@ -281,7 +281,7 @@ async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, forc
     # 3. acceptance_docs + PurchaseFile для каждого receipt
     import os as _os, hashlib as _hashlib
     from app.models.purchase_file import PurchaseFile as _PF
-    UPLOAD_DIR = _os.environ.get('UPLOAD_DIR', '/data/uploads')
+    UPLOAD_DIR = _os.environ.get('UPLOAD_DIR', '/app/uploads')
     existing_docs = list(p.acceptance_docs or [])
     docs_changed = False
 

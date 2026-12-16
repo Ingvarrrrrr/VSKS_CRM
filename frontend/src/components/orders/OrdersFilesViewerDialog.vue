@@ -22,7 +22,15 @@
             class="py-2"
           >
             <template #title>
-              <span class="text-body-2">{{ f.filename }}</span>
+              <template v-if="hasReceiptMeta(f)">
+                <span class="text-body-2 font-weight-medium">{{ f.receipt_seller_name || 'Чек' }}</span>
+                <v-chip v-if="f.receipt_total_sum != null" size="x-small" color="teal" variant="tonal" class="ml-2 font-weight-medium">
+                  {{ formatReceiptSum(f.receipt_total_sum) }}
+                </v-chip>
+                <span v-if="f.receipt_date" class="text-caption text-medium-emphasis ml-2">от {{ formatReceiptDate(f.receipt_date) }}</span>
+                <span class="text-caption text-medium-emphasis ml-2">({{ f.filename }})</span>
+              </template>
+              <span v-else class="text-body-2">{{ f.filename }}</span>
             </template>
             <template #subtitle>
               <v-chip size="x-small" :color="fileTypeColor(f.file_type)" variant="tonal" class="mr-1">
@@ -48,6 +56,7 @@ import { reactive } from 'vue'
 import { apiFetch } from '@/api'
 import type { ToastType } from '@/composables/useToast'
 import type { Purchase, QuickFile } from '@/composables/orders/ordersTypes'
+import { hasReceiptMeta, formatReceiptSum, formatReceiptDate } from '@/utils/formatReceiptFile'
 
 const props = defineProps<{
   showSnack: (text: string, color?: ToastType) => void

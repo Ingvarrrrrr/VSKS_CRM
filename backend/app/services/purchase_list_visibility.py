@@ -25,7 +25,7 @@ apply_purchase_visibility(q, ...) ПЕРЕД остальными, контен�
 потолка это решение не нужно (им важны только статусы из PRE_CONTRACT_STATUSES,
 которые 'wishes' включают намеренно — см. purchase_ceiling_block.py).
 """
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.jwt import get_org_filter, ADMIN_ROLES
@@ -35,6 +35,47 @@ from app.models.subsidy import Subsidy
 from app.models.user import User
 
 _SCOPED_TABS = {"purchases", "advance_reports", "service_notes"}
+
+
+def null_subsidy_org_clause(
+    target_org_ids: list[int] | set[int],
+    current_user: User,
+    *,
+    allow_unassigned: bool = False,
+):
+    """Условие принадлежности закупки с subsidy_id IS NULL орг-контуру.
+
+    Сохраняет изоляцию между организациями: проверяет принадлежность
+    assigned_user_id / reimbursement_user_id пользователям target_org_ids
+    (или current_user.id, если его org_id входит в target_org_ids / не задан).
+    При allow_unassigned=True разрешает assigned_user_id IS NULL только если
+    reimbursement_user_id также не принадлежит чужой организации.
+    """
+    from sqlalchemy import select as _select
+
+    org_users_sq = _select(User.id).where(User.org_id.in_(target_org_ids))
+    user_clauses = [
+        Purchase.assigned_user_id.in_(org_users_sq),
+        Purchase.reimbursement_user_id.in_(org_users_sq),
+    ]
+    user_org_id = getattr(current_user, "org_id", None)
+    if user_org_id is None or user_org_id in target_org_ids:
+        user_clauses.append(Purchase.assigned_user_id == current_user.id)
+        user_clauses.append(Purchase.reimbursement_user_id == current_user.id)
+    if allow_unassigned:
+        reimb_self_or_org = [
+            Purchase.reimbursement_user_id.is_(None),
+            Purchase.reimbursement_user_id.in_(org_users_sq),
+        ]
+        if user_org_id is None or user_org_id in target_org_ids:
+            reimb_self_or_org.append(Purchase.reimbursement_user_id == current_user.id)
+        user_clauses.append(
+            and_(
+                Purchase.assigned_user_id.is_(None),
+                or_(*reimb_self_or_org),
+            )
+        )
+    return and_(Purchase.subsidy_id.is_(None), or_(*user_clauses))
 
 
 async def apply_purchase_visibility(
@@ -54,17 +95,30 @@ async def apply_purchase_visibility(
     if scope is not None and scope in _SCOPED_TABS and org_id is None:
         vis = await get_visible_subsidy_ids(current_user, db, scope)
         if vis is not None:
-            q = q.join(Subsidy, Purchase.subsidy_id == Subsidy.id)
-            q = q.where(Subsidy.id.in_(vis))
+            q = q.outerjoin(Subsidy, Purchase.subsidy_id == Subsidy.id)
+            if org_ids is not None:
+                q = q.where(or_(
+                    Subsidy.id.in_(vis),
+                    null_subsidy_org_clause(org_ids, current_user, allow_unassigned=True),
+                ))
+            else:
+                q = q.where(or_(Subsidy.id.in_(vis), Purchase.subsidy_id.is_(None)))
     else:
         if needs_subsidy_join:
-            q = q.join(Subsidy, Purchase.subsidy_id == Subsidy.id)
+            q = q.outerjoin(Subsidy, Purchase.subsidy_id == Subsidy.id)
             if org_id is not None:
                 if org_ids is not None and org_id not in org_ids:
                     return None
-                q = q.where(Subsidy.org_id == org_id)
+                q = q.where(or_(
+                    Subsidy.org_id == org_id,
+                    null_subsidy_org_clause([org_id], current_user, allow_unassigned=False),
+                ))
             elif org_ids is not None:
-                q = q.where(or_(Subsidy.org_id.in_(org_ids), Subsidy.id.in_(granted_ids)))
+                q = q.where(or_(
+                    Subsidy.org_id.in_(org_ids),
+                    Subsidy.id.in_(granted_ids),
+                    null_subsidy_org_clause(org_ids, current_user, allow_unassigned=False),
+                ))
     clause = await build_visibility_clause(current_user, db, 'purchase')
     if clause is not None:
         vuids = await get_visible_user_ids(current_user, db)

@@ -322,7 +322,7 @@ async def _create_receipt_with_items(
         try:
             import os as _os, hashlib as _hashlib
             from app.models.purchase_file import PurchaseFile as _PF
-            UPLOAD_DIR = _os.environ.get('UPLOAD_DIR', '/data/uploads')
+            UPLOAD_DIR = _os.environ.get('UPLOAD_DIR', '/app/uploads')
             png_bytes = _render_receipt_png(receipt)
             content_hash = _hashlib.sha256(png_bytes).hexdigest()
             # Dedup: если файл с таким hash уже привязан к этой закупке — переиспользовать

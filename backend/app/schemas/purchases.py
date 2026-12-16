@@ -140,6 +140,9 @@ class PurchaseFileOut(BaseModel):
     created_at: Optional[datetime] = None
     uploaded_by_id: Optional[int] = None
     uploaded_by_name: Optional[str] = None
+    receipt_seller_name: Optional[str] = None
+    receipt_total_sum: Optional[float] = None
+    receipt_date: Optional[str] = None
     model_config = {"from_attributes": True}
 
 # SubsidyAllocation

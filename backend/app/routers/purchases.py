@@ -825,6 +825,11 @@ async def get_purchase(pid: int, db: AsyncSession = Depends(get_db), current_use
     from app.services.purchase_economy import purchase_economy_bulk as _purchase_economy_bulk_single
     _single_economy_map = await _purchase_economy_bulk_single(db, [p.id])
 
+    _receipt_file_meta_map: dict = {}
+    if p.files:
+        from app.services.purchase_file_receipts import load_receipt_meta_for_purchase
+        _receipt_file_meta_map = await load_receipt_meta_for_purchase(db, p.id, p.files, purchase=p)
+
     out = _purchase_to_full(
         p, contractors, subsidies, allocations=allocations, contractor_inns=contractor_inns_single,
         ru_map=single_ru_map, su_map=single_su_map,
@@ -835,6 +840,7 @@ async def get_purchase(pid: int, db: AsyncSession = Depends(get_db), current_use
         ceiling_map=_single_ceiling_map,
         subsidy_sandbox_map=subsidy_sandbox_map_single,
         economy_map=_single_economy_map,
+        receipt_file_meta_map=_receipt_file_meta_map,
     )
     # phase26-m: populate framework_contract_total for single purchase view
     if p.contract_id and p.purchase_contract_type in ('framework_cumulative', 'framework_with_amount'):

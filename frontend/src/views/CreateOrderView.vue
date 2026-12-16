@@ -5325,6 +5325,11 @@ const {
         item.receipt_id = null
       }
     }
+    if (purchaseId.value) {
+      apiFetch<any[]>(`/purchases/${purchaseId.value}/files`).then(fs => {
+        if (Array.isArray(fs)) uploadedFiles.value = fs
+      }).catch(() => {})
+    }
   },
 )
 

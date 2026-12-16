@@ -170,10 +170,11 @@ async def _check_upload_permission(purchase_id: int, current_user, db: AsyncSess
     )
 
 
-def _file_out(pf: PurchaseFile) -> PurchaseFileOut:
+def _file_out(pf: PurchaseFile, receipt_meta: Optional[Dict[str, Any]] = None) -> PurchaseFileOut:
     uploaded_by_name = None
     if pf.uploaded_by:
         uploaded_by_name = pf.uploaded_by.full_name or pf.uploaded_by.username
+    meta = receipt_meta or {}
     return PurchaseFileOut(
         id=pf.id,
         purchase_id=pf.purchase_id,
@@ -187,6 +188,9 @@ def _file_out(pf: PurchaseFile) -> PurchaseFileOut:
         created_at=pf.created_at,
         uploaded_by_id=pf.uploaded_by_id,
         uploaded_by_name=uploaded_by_name,
+        receipt_seller_name=meta.get("receipt_seller_name"),
+        receipt_total_sum=meta.get("receipt_total_sum"),
+        receipt_date=meta.get("receipt_date"),
     )
 
 
@@ -703,7 +707,9 @@ async def update_file_meta(
         pf.is_active = is_active.lower() in ('true', '1', 'yes')
     await db.commit()
     await db.refresh(pf)
-    return _file_out(pf)
+    from app.services.purchase_file_receipts import load_receipt_meta_for_purchase
+    meta_map = await load_receipt_meta_for_purchase(db, pid, [pf])
+    return _file_out(pf, meta_map.get(pf.id))
 
 
 @router.get("/{pid}/files", response_model=List[PurchaseFileOut])
@@ -714,9 +720,12 @@ async def list_files(
 ):
     # ИСПРАВЛЕНИЕ К2 (19.10.2026): см. object_visibility.py.
     from app.auth.object_visibility import ensure_purchase_visible
-    await ensure_purchase_visible(current_user, pid, db)
+    purchase = await ensure_purchase_visible(current_user, pid, db)
     result = await db.execute(select(PurchaseFile).where(PurchaseFile.purchase_id == pid))
-    return [_file_out(f) for f in result.scalars().all()]
+    files = result.scalars().all()
+    from app.services.purchase_file_receipts import load_receipt_meta_for_purchase
+    meta_map = await load_receipt_meta_for_purchase(db, pid, files, purchase=purchase)
+    return [_file_out(f, meta_map.get(f.id)) for f in files]
 
 
 async def _try_regen_receipt_png(db, pid: int, fid: int, pf) -> bool:

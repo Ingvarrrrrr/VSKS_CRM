@@ -6,6 +6,10 @@
       :purchase-loaded="purchaseLoaded"
       :page-title="pageTitle"
       :is-saas="isSaas"
+      :is-admin="isAdminLevel"
+      :can-delete="isAdminLevel && isEdit && !!purchaseId"
+      :deleting="deletingPurchase"
+      :on-delete-purchase="() => { deletePurchaseDialog = true }"
       :purchase-id="purchaseId"
       :status-order="STATUS_ORDER"
       :status-label="STATUS_LABEL"
@@ -2119,6 +2123,23 @@
       :to-els="validationArrowTargets"
       @dismiss="dismissValidationArrows"
     />
+
+    <v-dialog v-model="deletePurchaseDialog" max-width="420">
+      <v-card>
+        <v-card-title class="text-h6 pt-4 px-6 d-flex align-center ga-2">
+          <v-icon icon="mdi-alert-circle-outline" color="error" />
+          Удалить закупку
+        </v-card-title>
+        <v-card-text class="px-6">
+          Удалить <strong>{{ form.subject || form.registry_number || `#${purchaseId}` }}</strong>? Действие нельзя отменить.
+        </v-card-text>
+        <v-card-actions class="px-6 pb-4">
+          <v-spacer />
+          <v-btn variant="text" @click="deletePurchaseDialog = false">Отмена</v-btn>
+          <v-btn color="error" :loading="deletingPurchase" @click="executeDeletePurchase">Удалить</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </v-container>
 
   <!-- Guide arrow overlay — летящая стрелка с пунктирным следом -->
@@ -2172,7 +2193,7 @@ import { apiFetch } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { contractorPickerSubtitle } from '@/composables/contractors/contractorsTypes'
 import { ACTIONS } from '@/constants/permissionActions'
-import { ADMIN_ROLES, MANAGER_ROLES } from '@/constants/roles'
+import { ADMIN_ROLES, MANAGER_ROLES, SAAS_ROLES } from '@/constants/roles'
 import { useContractorsStore } from '@/stores/contractors'
 import { useToast, type ToastType } from '@/composables/useToast'
 import { useFundingSources } from '@/composables/subsidies/useFundingSources'
@@ -2430,15 +2451,15 @@ let _undoRedo: ReturnType<typeof useUndoRedo> | null = null
 let _pendingUndoBlur: { field: string; before: unknown } | null = null
 
 // Role-based visibility
-const userRole = localStorage.getItem('user_role') || 'employee'
-const isEmployee = computed(() => userRole === 'employee')
-const isManager = computed(() => userRole === 'manager')
-const isAdminLevel = computed(() => ADMIN_ROLES.includes(userRole as typeof ADMIN_ROLES[number]))
-const isSuperadmin = computed(() => userRole === 'superadmin')
+const userRole = computed(() => authStore.userRole || localStorage.getItem('user_role') || 'employee')
+const isEmployee = computed(() => userRole.value === 'employee')
+const isManager = computed(() => userRole.value === 'manager')
+const isAdminLevel = computed(() => ADMIN_ROLES.includes(userRole.value as typeof ADMIN_ROLES[number]))
+const isSuperadmin = computed(() => userRole.value === 'superadmin')
 // Владелец (2026-09-02): «раньше суперадмин мог двигать закупки по статусам
 // самостоятельно, куда делось это поле» — то же правило, что isSaas в WishesView.vue.
-const isSaas = computed(() => ['superadmin', 'account_owner'].includes(userRole))
-const isManagerLevel = computed(() => MANAGER_ROLES.includes(userRole as typeof MANAGER_ROLES[number]))
+const isSaas = computed(() => SAAS_ROLES.includes(userRole.value as typeof SAAS_ROLES[number]))
+const isManagerLevel = computed(() => MANAGER_ROLES.includes(userRole.value as typeof MANAGER_ROLES[number]))
 const canPublish = computed(() =>
   isAdminLevel.value ||
   authStore.hasAction('publication.create') ||
@@ -6100,6 +6121,24 @@ const doTransition = async () => {
 // В отличие от обычного doTransition — минует все workflow-проверки, на любой
 // статус, в обе стороны.
 const forcingOrderStatus = ref(false)
+const deletePurchaseDialog = ref(false)
+const deletingPurchase = ref(false)
+
+async function executeDeletePurchase() {
+  if (!purchaseId.value) return
+  deletingPurchase.value = true
+  try {
+    await apiFetch(`/purchases/${purchaseId.value}`, { method: 'DELETE' })
+    deletePurchaseDialog.value = false
+    showSnack('Закупка удалена', 'warning')
+    router.push(backRoute.value)
+  } catch (e: any) {
+    showSnack(e?.detail || e?.payload?.message || e?.message || 'Ошибка удаления', 'error')
+  } finally {
+    deletingPurchase.value = false
+  }
+}
+
 async function forceOrderStatus(status: string) {
   if (!purchaseId.value || status === form.status) return
   if (!confirm(`Принудительно установить статус «${STATUS_LABEL.value[status]}»? Workflow-проверки будут пропущены.`)) return

@@ -153,7 +153,9 @@
       :toggle-order-selected="toggleOrderSelected"
       :is-admin="isAdmin"
       :transitioning="transitioning"
+      :status-items="statusItems"
       @transition="doTransition"
+      @force-status="doForceStatus"
       @delete-one="confirmDeleteOne"
       @open-files="item => filesViewerRef?.open(item)"
       @stop-purchase="stopAction.openStop"
@@ -202,7 +204,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import { useAuthStore } from '@/stores/auth'
-import { ADMIN_ROLES } from '@/constants/roles'
+import { ADMIN_ROLES, SAAS_ROLES } from '@/constants/roles'
 import { useGlobalSubsidy } from '@/composables/useGlobalSubsidy'
 import { useToast, type ToastType } from '@/composables/useToast'
 import { usePageCache } from '@/composables/usePageCache'
@@ -247,8 +249,8 @@ const { mobile } = useDisplay()
 const viewMode = ref<'table' | 'cards'>((localStorage.getItem('orders_view_mode') as 'table' | 'cards') || 'table')
 watch(viewMode, v => localStorage.setItem('orders_view_mode', v))
 const effectiveView = computed(() => (mobile.value ? 'cards' : viewMode.value))
-const userRole = localStorage.getItem('user_role') || ''
-const isAdmin = ADMIN_ROLES.includes(userRole as typeof ADMIN_ROLES[number])
+const userRole = computed(() => authStore.userRole || localStorage.getItem('user_role') || '')
+const isAdmin = computed(() => ADMIN_ROLES.includes(userRole.value as typeof ADMIN_ROLES[number]))
 
 // Snackbar — единый механизм (useToast + ToastContainer, смонтирован в App.vue).
 // duration=0 по умолчанию: результат действия (смена статуса, удаление и т.п.)
@@ -320,8 +322,7 @@ const batchPublishDialogRef = ref<InstanceType<typeof BatchPlatformPublishDialog
 const exportDialogRef = ref<InstanceType<typeof OrdersExportDialog> | null>(null)
 
 const canMergePurchases = computed(() =>
-  ['superadmin', 'account_owner'].includes(authStore.user?.role || '') ||
-  !!authStore.user?.can_merge_purchases ||
+  SAAS_ROLES.includes(userRole.value as typeof SAAS_ROLES[number]) ||
   localStorage.getItem('can_merge_purchases') === 'true'
 )
 

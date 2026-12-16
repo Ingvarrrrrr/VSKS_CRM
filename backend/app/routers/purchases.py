@@ -2556,13 +2556,16 @@ async def _recalc_purchase_totals(p: Purchase, db: AsyncSession) -> None:
 
 async def delete_purchase_core(p: Purchase, db: AsyncSession) -> None:
     """Тело удаления ОДНОЙ закупки — единственная реализация (ПРАВИЛО №6),
-    переиспользуется `delete_purchase` (DELETE /api/purchases/{pid}) и
-    `app.routers.wish_distribution_reset` (DELETE /api/wishes/{id}/distribution,
-    сброс разбивки заявки — удаляет «пустые» скрытые закупки заявки целиком,
-    чтобы повторное согласование создало их заново по target_column_key).
-    Каскады (purchase_items/purchase_members/чаты/файлы/комментарии/...) — на
-    уровне БД (ondelete=CASCADE, см. соответствующие модели), не копируются
-    здесь. Commit НЕ делает — это на вызывающем."""
+    переиспользуется `delete_purchase` (DELETE /api/purchases/{pid}),
+    `bulk_delete_purchases` и `app.routers.wish_distribution_reset`
+    (DELETE /api/wishes/{id}/distribution, сброс разбивки заявки — удаляет
+    «пустые» скрытые закупки заявки целиком, чтобы повторное согласование
+    создало их заново по target_column_key).
+    Связанные ссылки без безопасного DB-каскада зачищаются через
+    `cleanup_purchase_before_delete`; остальные каскады — на уровне БД/ORM.
+    Commit НЕ делает — это на вызывающем."""
+    from app.services.purchase_delete import cleanup_purchase_before_delete
+    await cleanup_purchase_before_delete(p.id, db)
     await db.delete(p)
 
 
@@ -2572,10 +2575,8 @@ async def delete_purchase(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    result = await db.execute(select(Purchase).where(Purchase.id == pid))
-    p = result.scalar_one_or_none()
-    if not p:
-        raise HTTPException(404, "Not found")
+    from app.auth.object_visibility import ensure_purchase_visible
+    p = await ensure_purchase_visible(current_user, pid, db)
     # 27.4-09: авансовый owner может удалить свой отчёт; остальным нужен tab 'purchases'
     from app.auth.permissions import can_manage_purchase
     if not await can_manage_purchase(current_user, p, db):

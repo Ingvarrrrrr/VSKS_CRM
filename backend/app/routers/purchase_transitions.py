@@ -68,6 +68,35 @@ TRANSITION_REQUIRED: dict[str, list[str]] = {
 from app.services.purchase_transition_core import _autofill_accepted_fields  # noqa: F401 — ПРАВИЛО №6: единый источник в purchase_transition_core
 
 
+async def _load_and_serialize_purchase(
+    pid: int, db: AsyncSession, excess_warnings: list[dict] | None = None,
+) -> PurchaseOutFull:
+    """Единая перечитка и сериализация Purchase -> PurchaseOutFull после commit."""
+    result = await db.execute(
+        select(Purchase)
+        .options(
+            selectinload(Purchase.contractor),
+            selectinload(Purchase.feo_category),
+            selectinload(Purchase.items).selectinload(PurchaseItem.product),
+            selectinload(Purchase.files),
+            selectinload(Purchase.event),
+            selectinload(Purchase.contract),
+        )
+        .where(Purchase.id == pid)
+    )
+    p = result.scalar_one()
+    subsidies_r = await db.execute(select(Subsidy))
+    subsidies = {s.id: s.name for s in subsidies_r.scalars().all()}
+    contractors_r = await db.execute(select(Contractor))
+    contractors = {c.id: c.name for c in contractors_r.scalars().all()}
+    from app.services.purchase_amounts import load_purchase_amounts as _load_purchase_amounts
+    _amounts_map = await _load_purchase_amounts(db, [p.id])
+    out = _purchase_to_full(p, contractors, subsidies, amounts_map=_amounts_map)
+    if excess_warnings:
+        out.excess_warnings = excess_warnings
+    return out
+
+
 @router.post("/{pid}/transition", response_model=PurchaseOutFull)
 async def transition_status(
     pid: int,
@@ -149,6 +178,7 @@ async def transition_status(
 
     # SaaS-bypass: superadmin/account_owner — force-set статус минуя любые guard'ы.
     if current_user.role in OWNER_ROLES:
+        old_status = p.status
         p.status = target_status
         if target_status == "delivered":
             await _autofill_accepted_fields(p, db)
@@ -157,14 +187,23 @@ async def transition_status(
         # не должен обходить присвоение номера (см. докстринг там же).
         if target_status == "work_in_progress" and p.contract_id and p.purchase_contract_type in FRAMEWORK_TYPES:
             await _assign_framework_seq(p, db)
+        try:
+            from app.models.purchase_event import PurchaseEvent
+            db.add(PurchaseEvent(
+                purchase_id=pid,
+                user_id=getattr(current_user, "id", None),
+                event_type="status_changed",
+                data={"from": old_status, "to": target_status, "force": True},
+            ))
+        except Exception:
+            pass
         await db.commit()
         if _is_advance_paid_decision:
             from app.services.advance_payment_decision import (
                 record_advance_payment_decision, DECISION_PAID,
             )
             await record_advance_payment_decision(db, p, current_user, DECISION_PAID)
-        await db.refresh(p)
-        return p
+        return await _load_and_serialize_purchase(pid, db)
 
     current_idx = STATUS_ORDER.index(p.status) if p.status in STATUS_ORDER else 0
     target_idx = STATUS_ORDER.index(target_status)
@@ -214,15 +253,15 @@ async def transition_status(
     # Framework skip: рамочные договоры пропускают стадию «Заключён договор».
     # Данные берутся из головного рамочного договора — отдельный договор не заключается.
     _is_framework = p.purchase_contract_type in FRAMEWORK_TYPES
-    if _is_framework and target_status == "contracted" and current_user.role not in OWNER_ROLES:
+    if target_idx > current_idx and _is_framework and target_status == "contracted" and current_user.role not in OWNER_ROLES:
         raise HTTPException(
             422,
             "Закупка по рамочному договору не проходит стадию «Заключён договор»: "
             "используйте переход сразу в «Поставлено»."
         )
 
-    # Approval guard: block contracted transition if approval is pending/rejected
-    if target_status == "contracted" and p.approval_status and p.approval_status not in ("approved",):
+    # Approval guard: block forward contracted transition if approval is pending/rejected
+    if target_idx > current_idx and target_status == "contracted" and p.approval_status and p.approval_status not in ("approved",):
         raise HTTPException(
             422,
             f"Закупка должна быть согласована перед заключением договора. "
@@ -248,29 +287,7 @@ async def transition_status(
         await record_advance_payment_decision(db, p, current_user, DECISION_PAID)
 
     # Re-fetch with eager loads after commit
-    result2 = await db.execute(
-        select(Purchase)
-        .options(
-            selectinload(Purchase.contractor),
-            selectinload(Purchase.feo_category),
-            selectinload(Purchase.items).selectinload(PurchaseItem.product),
-            selectinload(Purchase.files),
-            selectinload(Purchase.event),
-        )
-        .where(Purchase.id == pid)
-    )
-    p = result2.scalar_one()
-    subsidies_r = await db.execute(select(Subsidy))
-    subsidies = {s.id: s.name for s in subsidies_r.scalars().all()}
-    contractors_r = await db.execute(select(Contractor))
-    contractors = {c.id: c.name for c in contractors_r.scalars().all()}
-    # ПРАВИЛО №6 (2026-09-05): единый расчёт суммы закупки — см. _purchase_to_full.
-    from app.services.purchase_amounts import load_purchase_amounts as _load_purchase_amounts
-    _amounts_map = await _load_purchase_amounts(db, [p.id])
-    out = _purchase_to_full(p, contractors, subsidies, amounts_map=_amounts_map)
-    if _excess_warnings:
-        out.excess_warnings = _excess_warnings
-    return out
+    return await _load_and_serialize_purchase(pid, db, excess_warnings=_excess_warnings)
 
 
 @router.post("/{pid}/convert-to-order", response_model=PurchaseOutFull)

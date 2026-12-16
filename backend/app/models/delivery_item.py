@@ -1,5 +1,5 @@
 from sqlalchemy import Column, Integer, String, Text, Numeric, ForeignKey, DateTime, Date, text
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import backref, relationship
 from sqlalchemy.sql import func
 from app.database import Base
 
@@ -38,7 +38,11 @@ class DeliveryItem(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False,
     )
 
-    purchase = relationship("Purchase", backref="delivery_items")
+    purchase = relationship(
+        "Purchase",
+        backref=backref("delivery_items", cascade="all, delete-orphan", passive_deletes=True),
+        passive_deletes=True,
+    )
     contract_item = relationship("ContractItem")
     purchase_item = relationship("PurchaseItem")
     product = relationship("Product")

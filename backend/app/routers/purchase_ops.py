@@ -152,19 +152,24 @@ async def cascade_purchase_approvers(
 async def bulk_delete_purchases(
     ids: List[int] = Body(...),
     db: AsyncSession = Depends(get_db),
-    _=Depends(require_tab('purchases')),
+    current_user: User = Depends(require_tab('purchases')),
 ):
+    from app.auth.object_visibility import ensure_purchase_visible
+    from app.auth.permissions import can_manage_purchase
+    from app.routers.purchases import delete_purchase_core
+
     deleted, failed = [], []
     for pid in ids:
         try:
-            result = await db.execute(select(Purchase).where(Purchase.id == pid))
-            p = result.scalar_one_or_none()
-            if not p:
-                failed.append({"id": pid, "reason": "Не найдено"})
+            p = await ensure_purchase_visible(current_user, pid, db)
+            if not await can_manage_purchase(current_user, p, db):
+                failed.append({"id": pid, "reason": "Нет прав на удаление"})
                 continue
-            await db.delete(p)
+            await delete_purchase_core(p, db)
             await db.flush()
             deleted.append(pid)
+        except HTTPException as he:
+            failed.append({"id": pid, "reason": str(he.detail)[:200]})
         except Exception as e:
             await db.rollback()
             failed.append({"id": pid, "reason": str(e)[:200]})

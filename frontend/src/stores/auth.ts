@@ -5,6 +5,7 @@ import { apiFetch } from '../api'
 export const useAuthStore = defineStore('auth', () => {
   const effectiveTabs = ref<Set<string>>(new Set())
   const effectiveActions = ref<Set<string>>(new Set())
+  const userRole = ref<string>(localStorage.getItem('user_role') || '')
   const loaded = ref(false)
   // 152-ФЗ (владелец, 2026-10-14): Telegram выключен на сервере —
   // единственный источник истины settings.TELEGRAM_ENABLED, читаем его
@@ -20,7 +21,12 @@ export const useAuthStore = defineStore('auth', () => {
       effectiveActions.value = new Set(me?.permissions?.actions ?? [])
       loaded.value = true
       telegramEnabled.value = me?.telegram_enabled === true
-      if (me?.role) localStorage.setItem('user_role', me.role)
+      if (me?.role) {
+        localStorage.setItem('user_role', me.role)
+        userRole.value = me.role
+      } else {
+        userRole.value = localStorage.getItem('user_role') || ''
+      }
     } catch (e) {
       console.warn('[auth] loadPermissions failed', e)
       effectiveTabs.value = new Set()
@@ -31,13 +37,13 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function hasTab(key: string): boolean {
-    const role = localStorage.getItem('user_role')
+    const role = userRole.value || localStorage.getItem('user_role')
     if (role === 'superadmin') return true
     return effectiveTabs.value.has(key)
   }
 
   function hasAction(key: string): boolean {
-    const role = localStorage.getItem('user_role')
+    const role = userRole.value || localStorage.getItem('user_role')
     if (role === 'superadmin') return true
     return effectiveActions.value.has(key)
   }
@@ -45,9 +51,10 @@ export const useAuthStore = defineStore('auth', () => {
   function clear() {
     effectiveTabs.value = new Set()
     effectiveActions.value = new Set()
+    userRole.value = ''
     loaded.value = false
     telegramEnabled.value = false
   }
 
-  return { effectiveTabs, effectiveActions, loaded, telegramEnabled, loadPermissions, hasTab, hasAction, clear }
+  return { effectiveTabs, effectiveActions, userRole, loaded, telegramEnabled, loadPermissions, hasTab, hasAction, clear }
 })

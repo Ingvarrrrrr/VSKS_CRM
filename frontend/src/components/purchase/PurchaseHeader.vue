@@ -6,26 +6,39 @@
       </h1>
       <div v-else class="text-h5 font-weight-bold text-medium-emphasis">…</div>
       <div class="d-flex align-center gap-2 mt-1">
-        <v-chip v-if="isEdit && form.status" :color="statusColor[form.status]" size="small" variant="tonal">
-          {{ statusLabel[form.status] }}
-        </v-chip>
-        <!-- Владелец (2026-09-02, закупка РЕЕ-2026-00904): «раньше суперадмин мог
-             двигать закупки по статусам самостоятельно, куда делось это поле» —
-             в карточке закупки такого управления не было вообще (было только в
-             списке, OrdersView.vue). Минует workflow-проверки, доступно только
-             SaaS-роли. -->
-        <v-menu v-if="isSaas && isEdit && purchaseId">
+        <!-- Владелец (2026-09-02, закупка РЕЕ-2026-00904): статус-меню (в т.ч. откат назад)
+             доступно account_owner/superadmin (isSaas) и администраторам (isAdmin). -->
+        <v-menu v-if="(isSaas || isAdmin) && isEdit && purchaseId">
           <template #activator="{ props: menuProps }">
-            <v-btn v-bind="menuProps" icon="mdi-shield-crown" size="x-small" variant="text" color="red-darken-2"
-              :loading="forcingOrderStatus" title="Принудительно сменить статус (SaaS-admin)" />
+            <v-btn
+              v-bind="menuProps"
+              size="small"
+              :color="statusColor[form.status] || 'grey'"
+              variant="tonal"
+              :loading="forcingOrderStatus"
+              :prepend-icon="isSaas ? 'mdi-shield-crown' : undefined"
+              append-icon="mdi-chevron-down"
+              title="Сменить или откатить статус закупки"
+            >
+              {{ statusLabel[form.status] || form.status }}
+            </v-btn>
           </template>
           <v-list density="compact">
-            <v-list-item v-for="s in statusOrder" :key="s" :disabled="s === form.status" @click="forceOrderStatus(s)">
+            <v-list-item
+              v-for="s in statusOrder"
+              :key="s"
+              :active="s === form.status"
+              :disabled="s === form.status"
+              @click="forceOrderStatus(s)"
+            >
               <template #prepend><v-icon :color="statusColor[s]" icon="mdi-circle-medium" /></template>
               <v-list-item-title>{{ statusLabel[s] }}</v-list-item-title>
             </v-list-item>
           </v-list>
         </v-menu>
+        <v-chip v-else-if="isEdit && form.status" :color="statusColor[form.status]" size="small" variant="tonal">
+          {{ statusLabel[form.status] }}
+        </v-chip>
         <v-chip v-if="form.substatus" size="x-small" variant="outlined" color="teal">
           {{ substatusOptions.find(o => o.value === form.substatus)?.title || form.substatus }}
         </v-chip>
@@ -129,7 +142,19 @@
         </v-btn>
       </div>
     </div>
-    <v-btn variant="outlined" prepend-icon="mdi-arrow-left" :to="backRoute">К списку</v-btn>
+    <div class="d-flex align-center ga-2">
+      <v-btn
+        v-if="canDelete"
+        color="error"
+        variant="tonal"
+        prepend-icon="mdi-delete"
+        :loading="deleting"
+        @click="onDeletePurchase?.()"
+      >
+        Удалить
+      </v-btn>
+      <v-btn variant="outlined" prepend-icon="mdi-arrow-left" :to="backRoute">К списку</v-btn>
+    </div>
   </div>
 
   <!-- Задача владельца (сессия 2026-08-21): плашка превышения ФЭО + строка «Создана
@@ -238,6 +263,10 @@ interface Props {
   purchaseLoaded: boolean
   pageTitle: string
   isSaas: boolean
+  isAdmin?: boolean
+  canDelete?: boolean
+  deleting?: boolean
+  onDeletePurchase?: () => void
   purchaseId: number | null
   statusOrder: string[]
   statusLabel: Record<string, string>

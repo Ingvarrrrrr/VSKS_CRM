@@ -12,7 +12,31 @@
             </template>
             <v-card-title class="text-body-2 d-flex align-center ga-2">
               <span class="font-weight-bold">{{ item.registry_number || ('#' + item.id) }}</span>
-              <v-chip :color="STATUS_COLOR[item.status] || 'grey'" size="x-small" variant="tonal">{{ statusLabelFor(item) }}</v-chip>
+              <v-menu v-if="isAdmin && statusItems?.length">
+                <template #activator="{ props: menuProps }">
+                  <v-btn
+                    v-bind="menuProps"
+                    size="x-small"
+                    :color="STATUS_COLOR[item.status] || 'grey'"
+                    variant="tonal"
+                    :loading="transitioning === item.id"
+                    append-icon="mdi-chevron-down"
+                    @click.stop
+                  >
+                    {{ statusLabelFor(item) }}
+                  </v-btn>
+                </template>
+                <v-list density="compact">
+                  <v-list-item
+                    v-for="s in statusItems"
+                    :key="s.value"
+                    :title="s.label"
+                    :active="item.status === s.value"
+                    @click="emit('force-status', item, s.value)"
+                  />
+                </v-list>
+              </v-menu>
+              <v-chip v-else :color="STATUS_COLOR[item.status] || 'grey'" size="x-small" variant="tonal">{{ statusLabelFor(item) }}</v-chip>
             </v-card-title>
           </v-card-item>
           <v-card-text class="py-1 flex-grow-1">
@@ -126,11 +150,13 @@ const props = defineProps<{
   toggleOrderSelected: (item: any) => void
   isAdmin: boolean
   transitioning: number | null
+  statusItems?: { value: string; label: string; color: string }[]
 }>()
 
 const emit = defineEmits<{
   'update:cardsPage': [v: number]
   transition: [item: Purchase]
+  'force-status': [item: Purchase, status: string]
   'delete-one': [item: Purchase]
   'open-files': [item: Purchase]
   'stop-purchase': [item: Purchase]

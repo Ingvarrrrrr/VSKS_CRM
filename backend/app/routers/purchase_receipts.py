@@ -32,7 +32,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.jwt import get_current_user
+from app.auth.jwt import get_current_user, OWNER_ROLES
 from app.database import get_db
 from app.models.purchase import Purchase
 from app.models.purchase_file import PurchaseFile
@@ -102,7 +102,7 @@ async def delete_receipt(
     purchase_id: int,
     receipt_id: int,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     r = await db.get(PurchaseReceipt, receipt_id)
     if not r or r.purchase_id != purchase_id:
@@ -112,6 +112,11 @@ async def delete_receipt(
     # связанный файл check_*.png (PurchaseFile), чтобы в списке файлов не
     # оставались висящие «призраки».
     purchase = await db.get(Purchase, purchase_id)
+    if current_user.role not in OWNER_ROLES:
+        from app.auth.permissions import can_manage_purchase
+        from app.routers.purchase_files import _check_upload_permission
+        if not (purchase and await can_manage_purchase(current_user, purchase, db)):
+            await _check_upload_permission(purchase_id, current_user, db)
     linked_file_ids, expected_names = linked_file_ids_and_names_for_receipt(purchase, r)
 
     file_conds = [

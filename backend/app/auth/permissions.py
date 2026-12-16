@@ -770,7 +770,8 @@ async def can_manage_purchase(user, purchase, db) -> bool:
     """
     if not purchase:
         return False
-    if user.role == 'superadmin':
+    from app.auth.jwt import OWNER_ROLES
+    if user.role in OWNER_ROLES:
         return True
     # Owner авансового — всегда
     if (getattr(purchase, 'purchase_method', None) == 'advance'

@@ -1,0 +1,133 @@
+.feo-forecast-card {
+  border-radius: 12px;
+  overflow: hidden;
+}
+.feo-forecast-card .feo-table-wrap {
+  overflow: auto;
+  max-height: 70vh;
+}
+.feo-forecast-card .feo-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+}
+.feo-forecast-card .feo-table th,
+.feo-forecast-card .feo-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+  border-right: 1px solid rgba(var(--v-theme-on-surface), 0.06);
+  vertical-align: middle;
+}
+.feo-forecast-card .feo-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: rgb(var(--v-theme-surface));
+  font-weight: 600;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.feo-forecast-card .feo-table thead tr:nth-child(2) th {
+  top: 34px;
+}
+.feo-forecast-card .sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: rgb(var(--v-theme-surface));
+}
+.feo-forecast-card .feo-table thead th.sticky-col {
+  z-index: 4;
+}
+.feo-forecast-card .col-name {
+  min-width: 280px;
+  max-width: 380px;
+}
+.feo-forecast-card .col-mode {
+  min-width: 155px;
+}
+.feo-forecast-card .col-kind {
+  white-space: nowrap;
+  width: 108px;
+}
+.feo-forecast-card .col-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.feo-forecast-card .col-quarter-group {
+  text-align: center;
+  background: rgba(var(--v-theme-primary), 0.06) !important;
+}
+.feo-forecast-card .col-month {
+  min-width: 96px;
+  text-align: right;
+}
+.feo-forecast-card .col-q-total,
+.feo-forecast-card .col-q-total-cell {
+  background: rgba(var(--v-theme-primary), 0.04);
+}
+.feo-forecast-card .col-year-total {
+  background: rgba(var(--v-theme-on-surface), 0.03);
+}
+.feo-forecast-card .row-group {
+  background: rgba(var(--v-theme-on-surface), 0.03);
+}
+.feo-forecast-card .row-group .sticky-col {
+  background: rgb(var(--v-theme-surface));
+}
+.feo-forecast-card .row-warning {
+  background: rgba(var(--v-theme-warning), 0.08);
+}
+.feo-forecast-card .row-pair-end td {
+  border-bottom: 2px solid rgba(var(--v-theme-on-surface), 0.14);
+}
+.feo-forecast-card .row-footer td {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: rgb(var(--v-theme-surface));
+  border-top: 2px solid rgba(var(--v-theme-on-surface), 0.18);
+}
+.feo-forecast-card .row-footer td.sticky-col {
+  z-index: 4;
+}
+.feo-forecast-card .cell-editable {
+  cursor: pointer;
+}
+.feo-forecast-card .cell-editable:hover {
+  background: rgba(var(--v-theme-primary), 0.08);
+}
+.feo-forecast-card .cell-input {
+  width: 90px;
+  text-align: right;
+  padding: 2px 4px;
+  border: 1px solid rgb(var(--v-theme-primary));
+  border-radius: 4px;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  font-size: 12.5px;
+  outline: none;
+}
+.feo-forecast-card .kind-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.feo-forecast-card .kind-pill--c {
+  background: rgba(59, 130, 246, 0.12);
+  color: #3B82F6;
+}
+.feo-forecast-card .kind-pill--p {
+  background: rgba(16, 185, 129, 0.12);
+  color: #10B981;
+}
+.feo-forecast-card .mode-select .v-field__input {
+  font-size: 12px;
+  min-height: 28px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}

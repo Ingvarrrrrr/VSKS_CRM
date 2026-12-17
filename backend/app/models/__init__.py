@@ -102,4 +102,6 @@ from app.models.product_description_proposal import ProductDescriptionProposal  
 from app.models.game_score import GameScore, GameProfile  # noqa: F401
 # Пометки ячеек/строк и привязанные комментарии (cell_marks)
 from app.models.cell_mark import CellMark  # noqa: F401
+# Прогноз расходов (budget_forecasts, budget_forecast_items, feo_forecast_mappings)
+from app.models.budget_forecast import BudgetForecast, BudgetForecastItem, FeoForecastMapping  # noqa: F401
 

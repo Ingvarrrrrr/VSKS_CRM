@@ -41,6 +41,12 @@ const router = createRouter({
       meta: { requiresAuth: true, title: 'Субсидии', tab_key: 'subsidies' }
     },
     {
+      path: '/forecasts',
+      name: 'forecasts',
+      component: () => import('../views/ForecastsView.vue'),
+      meta: { requiresAuth: true, title: 'Прогноз расходов', tab_key: 'subsidies' }
+    },
+    {
       // Волна 3C: экран проверяющего для «Корректировки утверждённой субсидии
       // через проверку» — ведут «Мои задачи» (kind=subsidy_revision) и плашка
       // «Есть корректировки на проверке» в SubsidiesView.vue.

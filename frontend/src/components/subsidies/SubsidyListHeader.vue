@@ -34,6 +34,22 @@
       >
         Шаблон ФЭО
       </v-btn>
+      <v-btn
+        variant="tonal" color="indigo" prepend-icon="mdi-chart-timeline-variant" class="mr-2"
+        title="Построить помесячный прогноз расходов и контрактации"
+        @click="goToForecast"
+      >
+        Сделать прогноз
+      </v-btn>
+      <v-btn
+        variant="outlined" color="teal" prepend-icon="mdi-microsoft-excel" class="mr-2"
+        :disabled="!ctx.selectedSubsidy.value"
+        :loading="exportingCumulative"
+        :title="ctx.selectedSubsidy.value ? 'Выгрузка нарастающих показателей по субсидии в Excel' : 'Выберите субсидию в списке для выгрузки нарастающих показателей'"
+        @click="downloadCumulativeExcel"
+      >
+        Нарастающие (Excel)
+      </v-btn>
       <v-btn color="primary" prepend-icon="mdi-plus" @click="addOpen = true">
         Добавить
       </v-btn>
@@ -42,7 +58,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { exportSubsidyCumulativeXlsx } from '@/api/forecasts'
 import { useToast, type ToastType } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { ACTIONS } from '@/constants/permissionActions'
@@ -82,4 +100,23 @@ function showSnack(text: string, color: ToastType = 'success') {
 
 const authStore = useAuthStore()
 const canEditFeo = computed(() => authStore.hasAction(ACTIONS.FEO_CATEGORY_EDIT!))
+const router = useRouter()
+function goToForecast() {
+  const sid = ctx.selectedId.value
+  router.push(sid ? { path: '/forecasts', query: { subsidy_id: String(sid) } } : { path: '/forecasts', query: { create: '1' } })
+}
+
+const exportingCumulative = ref(false)
+async function downloadCumulativeExcel() {
+  const sub = ctx.selectedSubsidy.value
+  if (!sub) return
+  exportingCumulative.value = true
+  try {
+    await exportSubsidyCumulativeXlsx(sub.id, `Нарастающие_${sub.name}_${sub.year}`)
+  } catch (e: any) {
+    showSnack(e?.detail || e?.message || 'Не удалось выгрузить нарастающие показатели', 'error')
+  } finally {
+    exportingCumulative.value = false
+  }
+}
 </script>

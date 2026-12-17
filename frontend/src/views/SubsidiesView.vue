@@ -45,6 +45,18 @@
               :loading="approvingSubsidyId === selectedSubsidy.id"
               @click="approveSubsidy(selectedSubsidy)"
             >Утвердить</v-btn>
+            <v-btn
+              size="small" variant="tonal" color="indigo" prepend-icon="mdi-chart-timeline-variant"
+              class="ml-3"
+              @click="router.push({ path: '/forecasts', query: { subsidy_id: String(selectedSubsidy.id) } })"
+            >Сделать прогноз</v-btn>
+            <v-btn
+              size="small" variant="outlined" color="teal" prepend-icon="mdi-microsoft-excel"
+              class="ml-2"
+              :loading="exportingCumulative"
+              title="Выгрузка нарастающих показателей по субсидии в Excel"
+              @click="handleExportCumulative(selectedSubsidy)"
+            >Нарастающие (Excel)</v-btn>
             <v-btn icon="mdi-close" size="x-small" variant="text" class="ml-auto" @click="selectedId = null" />
           </div>
 
@@ -151,6 +163,7 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { apiFetch } from '@/api'
+import { exportSubsidyCumulativeXlsx } from '@/api/forecasts'
 import { useGlobalSubsidy } from '@/composables/useGlobalSubsidy'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useResizableColumns } from '@/composables/useResizableColumns'
@@ -343,6 +356,18 @@ function showSnack(
   opts?: { actionText?: string; onAction?: () => void; duration?: number },
 ) {
   toast.addToast(text, color, opts)
+}
+
+const exportingCumulative = ref(false)
+async function handleExportCumulative(sub: { id: number; name: string; year: number }) {
+  exportingCumulative.value = true
+  try {
+    await exportSubsidyCumulativeXlsx(sub.id, `Нарастающие_${sub.name}_${sub.year}`)
+  } catch (e: any) {
+    showSnack(e?.detail || e?.message || 'Не удалось выгрузить нарастающие показатели', 'error')
+  } finally {
+    exportingCumulative.value = false
+  }
 }
 
 const kpiPrefs = useKpiPrefs()

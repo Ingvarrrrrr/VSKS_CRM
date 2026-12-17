@@ -369,6 +369,7 @@ from app.routers import users_docs
 from app.routers import users_platform_credentials
 from app.routers import users_dictionaries
 from app.routers import users_import
+from app.routers import budget_forecasts as budget_forecasts_router
 
 
 def register_routes(app: FastAPI) -> None:
@@ -625,3 +626,4 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(legal_router.router)                # /api/legal (152-ФЗ, 2026-09-16)
     app.include_router(admin_legal_docs_router.router)      # /api/admin/legal-docs (152-ФЗ, закрытый раздел, 2026-10-08)
     app.include_router(purchase_categories_router.router)  # /api/purchase-categories (2026-09-16)
+    app.include_router(budget_forecasts_router.router)     # /api/forecasts (Прогноз расходов)

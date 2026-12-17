@@ -662,6 +662,7 @@ const _allMenuItems = [
   { title: 'Мои задачи и закупки', icon: 'mdi-clipboard-account', route: '/my-tasks', tab_key: 'my_tasks' },
   { title: 'Заявки на закупку', icon: 'mdi-hand-heart-outline', route: '/wishes', tab_key: 'wishes' },
   { title: 'Субсидии', icon: 'mdi-cash-multiple', route: '/subsidies', tab_key: 'subsidies' },
+  { title: 'Прогноз расходов', icon: 'mdi-chart-timeline-variant', route: '/forecasts', tab_key: 'subsidies' },
   { title: 'Закупки', icon: 'mdi-clipboard-list', route: '/orders', tab_key: 'purchases' },
   { title: 'Новый заказ', icon: 'mdi-plus-circle', route: '/wishes?create=1', tab_key: 'wishes' },
   { title: 'Контрагенты', icon: 'mdi-account-group', route: '/contractors', tab_key: 'contractors' },

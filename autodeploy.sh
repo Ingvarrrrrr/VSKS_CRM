@@ -96,9 +96,9 @@ mkdir -p "$(dirname "$FRONTEND_TREE_MARKER")" 2>/dev/null
 FRONTEND_UNCHANGED=0
 if [ "$FRONTEND_TREE" != "unknown" ] \
    && [ "$(cat "$FRONTEND_TREE_MARKER" 2>/dev/null)" = "$FRONTEND_TREE" ] \
-   && [ -n "$(docker images -q "$FRONTEND_LOCAL_IMAGE" 2>/dev/null)" ]; then
+   && [ -n "$(docker image inspect --format '{{.Id}}' "$FRONTEND_LOCAL_IMAGE" 2>/dev/null)" ]; then
     FRONTEND_UNCHANGED=1
-    echo "[$(ts)] frontend: дерево frontend/ не изменилось ($FRONTEND_TREE) — сборка и перекат реплик пропущены" >> "$LOG"
+    echo "[$(ts)] frontend: дерево frontend/ не изменилось ($FRONTEND_TREE) и $FRONTEND_LOCAL_IMAGE уже есть — сборка/pull пропущены (актуальность реплик проверим перед перекатом)" >> "$LOG"
 fi
 
 # ── Бесшовный деплой (2026-09-04, доработано после ревью транзитного
@@ -352,6 +352,32 @@ try_pull_frontend_from_ghcr() {
     return 1
 }
 
+frontend_replicas_match_local_image() {
+    # Проверяет, что ОБЕ запущенные реплики frontend_a и frontend_b работают
+    # именно на том же Image ID, что и $FRONTEND_LOCAL_IMAGE. Защищает от
+    # случая, когда прошлый деплой уже обновил $FRONTEND_LOCAL_IMAGE и записал
+    # $FRONTEND_TREE_MARKER, но упал до переката (например, на миграциях БД) —
+    # на следующем деплое образ не перекачиваем, но реплики обязательно перекатываем.
+    local local_img_id svc cid state_and_img running container_img_id
+    local_img_id=$(docker image inspect --format '{{.Id}}' "$FRONTEND_LOCAL_IMAGE" 2>/dev/null | tr -d '\r\n')
+    if [ -z "$local_img_id" ]; then
+        return 1
+    fi
+    for svc in frontend_a frontend_b; do
+        cid=$(docker compose ps -q "$svc" 2>/dev/null | head -n 1 | tr -d '\r\n')
+        if [ -z "$cid" ]; then
+            return 1
+        fi
+        state_and_img=$(docker inspect --format '{{.State.Running}} {{.Image}}' "$cid" 2>/dev/null | tr -d '\r\n')
+        running=${state_and_img%% *}
+        container_img_id=${state_and_img#* }
+        if [ "$running" != "true" ] || [ -z "$container_img_id" ] || [ "$container_img_id" != "$local_img_id" ]; then
+            return 1
+        fi
+    done
+    return 0
+}
+
 roll_replica() {
     # Пересоздаёт ОДНУ реплику сервиса $1 (ждёт до $2 секунд её healthcheck).
     # Если она ожила — на всякий случай подстраховывает существование
@@ -393,11 +419,9 @@ docker compose build backend_a >> "$LOG" 2>&1
 BACKEND_BUILD_OK=$?
 FRONTEND_BUILD_OK=1
 if [ "$FRONTEND_UNCHANGED" -eq 1 ]; then
-    # Дерево frontend/ то же самое, что уже собрано и обслуживает трафик
-    # ($FRONTEND_LOCAL_IMAGE уже существует и помечен тем же деревом в
-    # $FRONTEND_TREE_MARKER) — ни сборка (локальная или pull), ни перекат
-    # реплик ниже НЕ нужны вовсе. FRONTEND_BUILD_OK=0 просто пускает общий
-    # гейт ниже дальше, к миграциям/раскатке backend.
+    # Дерево frontend/ совпадает с $FRONTEND_TREE_MARKER и $FRONTEND_LOCAL_IMAGE
+    # уже существует — сборку/pull пропускаем. Нужен ли перекат реплик, проверим
+    # отдельно перед roll_replica по живому Image ID контейнеров.
     FRONTEND_BUILD_OK=0
 elif [ "$BACKEND_BUILD_OK" -eq 0 ]; then
     if try_pull_frontend_from_ghcr; then
@@ -409,7 +433,12 @@ elif [ "$BACKEND_BUILD_OK" -eq 0 ]; then
         FRONTEND_BUILD_OK=$?
         if [ "$FRONTEND_BUILD_OK" -eq 0 ]; then
             echo "[$(ts)] frontend: используется образ из GHCR, локальная сборка (npm/vite) пропущена" >> "$LOG"
-            echo "$FRONTEND_TREE" > "$FRONTEND_TREE_MARKER" 2>/dev/null
+            # Маркер пишется строго после успешного получения и тегирования $FRONTEND_LOCAL_IMAGE
+            # (отслеживает состояние образа на диске, а актуальность контейнеров проверяет
+            # frontend_replicas_match_local_image перед перекатом).
+            if [ "$FRONTEND_TREE" != "unknown" ]; then
+                echo "$FRONTEND_TREE" > "$FRONTEND_TREE_MARKER" 2>/dev/null
+            fi
         fi
     elif [ "${ALLOW_SERVER_FRONTEND_BUILD:-0}" = "1" ]; then
         # Аварийный ручной выход (по умолчанию выключен, см. ниже) — сервер
@@ -421,7 +450,7 @@ elif [ "$BACKEND_BUILD_OK" -eq 0 ]; then
         echo "[$(ts)] frontend: ALLOW_SERVER_FRONTEND_BUILD=1 — собираю локально на сервере (аварийный режим)" >> "$LOG"
         docker compose build --build-arg GIT_SHA="$GIT_SHA" frontend_a >> "$LOG" 2>&1
         FRONTEND_BUILD_OK=$?
-        if [ "$FRONTEND_BUILD_OK" -eq 0 ]; then
+        if [ "$FRONTEND_BUILD_OK" -eq 0 ] && [ "$FRONTEND_TREE" != "unknown" ]; then
             echo "$FRONTEND_TREE" > "$FRONTEND_TREE_MARKER" 2>/dev/null
         fi
     else
@@ -472,14 +501,18 @@ else
         # выше и комментарий про ловушку переходного деплоя).
         if roll_replica backend_a 120 && roll_replica backend_b 120; then
             BACKEND_OK=0
-            if [ "$FRONTEND_UNCHANGED" -eq 1 ]; then
-                # Ни пересборки, ни пересоздания контейнеров — реплики
-                # frontend_a/_b уже обслуживают трафик тем же образом,
-                # трогать их незачем (см. FRONTEND_UNCHANGED выше).
-                echo "[$(ts)] frontend: перекат реплик пропущен (дерево не менялось)" >> "$LOG"
+            if [ "$FRONTEND_UNCHANGED" -eq 1 ] && frontend_replicas_match_local_image; then
+                # Ни пересборки, ни пересоздания контейнеров — обе запущенные реплики
+                # frontend_a/_b уже работают на том же Image ID, что и $FRONTEND_LOCAL_IMAGE.
+                echo "[$(ts)] frontend: перекат реплик пропущен (дерево не менялось, обе реплики уже на актуальном $FRONTEND_LOCAL_IMAGE)" >> "$LOG"
                 FRONTEND_OK=0
-            elif roll_replica frontend_a 60 && roll_replica frontend_b 60; then
-                FRONTEND_OK=0
+            else
+                if [ "$FRONTEND_UNCHANGED" -eq 1 ]; then
+                    echo "[$(ts)] frontend: дерево не менялось, но реплики отстают от $FRONTEND_LOCAL_IMAGE — выполняем перекат" >> "$LOG"
+                fi
+                if roll_replica frontend_a 60 && roll_replica frontend_b 60; then
+                    FRONTEND_OK=0
+                fi
             fi
         fi
 

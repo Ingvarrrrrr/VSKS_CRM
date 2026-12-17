@@ -31,9 +31,9 @@ from app.services.fleet_dashboard_helpers import (
     _current_month_range,
     _parse_date,
     _apply_visibility,
-    _visibility_filter,
     _STATE_LABELS,
 )
+from app.services.vehicle_docs_status import fetch_vehicle_docs_report
 from app.services.vehicle_model_images import resolve_vehicle_model_image_payload
 
 router = APIRouter(prefix="/api/vehicles-dashboard", tags=["vehicles"])
@@ -273,64 +273,91 @@ async def drill_vehicles(
         rows = (await db.execute(q)).all()
         items = [_vehicle_item(r) for r in rows]
 
+    elif dimension in ("docs_expiring", "docs_expired"):
+        report = await fetch_vehicle_docs_report(db, current_user)
+        items = (
+            report["expiring_vehicles"]
+            if dimension == "docs_expiring"
+            else report["expired_vehicles"]
+        )
+
     else:
         return {"items": [], "total": 0, "dimension": dimension, "value": value}
 
     return {"items": items, "total": len(items), "dimension": dimension, "value": value}
 
 
-# ─────────────────────────── 10. Expiring docs drill ─────────────────────────
+# ─────────────────────────── 10. Expiring / expired docs drill ───────────────
+
+@router.get("/docs-drill")
+async def docs_drill(
+    status: str = Query("expiring", pattern="^(expiring|expired|all)$", description="expiring | expired | all"),
+    days: int = Query(30, ge=1, le=365, description="Горизонт истечения документов в днях"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_tab("vehicles")),
+) -> dict:
+    """
+    Drilldown для KPI-баров «Документы истекают» и «Срок действия документов истёк».
+    Возвращает машины со списком соответствующих документов и сводку (SSOT).
+    """
+    report = await fetch_vehicle_docs_report(db, current_user, horizon_days=days)
+    summary = report["summary"]
+    if status == "expiring":
+        vehicles = report["expiring_vehicles"]
+        return {
+            "status": "expiring",
+            "vehicles": vehicles,
+            "total_vehicles": summary["expiring_vehicles_count"],
+            "total_docs": summary["expiring_docs_count"],
+            "summary": summary,
+        }
+    if status == "expired":
+        vehicles = report["expired_vehicles"]
+        return {
+            "status": "expired",
+            "vehicles": vehicles,
+            "total_vehicles": summary["expired_vehicles_count"],
+            "total_docs": summary["expired_docs_count"],
+            "summary": summary,
+        }
+    return {
+        "status": "all",
+        "expiring_vehicles": report["expiring_vehicles"],
+        "expired_vehicles": report["expired_vehicles"],
+        "summary": summary,
+    }
+
 
 @router.get("/expiring-docs-drill")
 async def expiring_docs_drill(
     days: int = Query(30, ge=1, le=365, description="Горизонт в днях"),
+    status: str = Query("all", pattern="^(expiring|expired|all)$", description="expiring | expired | all"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_tab("vehicles")),
 ) -> dict:
-    """Drill для KPI «Документы истекают»: ТС + водители с истекающими документами."""
+    """Drill для KPI «Документы истекают»: ТС (SSOT) + водители с истекающими документами."""
     today = date.today()
     horizon = today + timedelta(days=days)
 
-    # === ТС с истекающими документами ===
-    vehicles_q = select(Vehicle).where(
-        or_(
-            and_(Vehicle.insurance_until.isnot(None), Vehicle.insurance_until <= horizon),
-            and_(Vehicle.tech_inspection_until.isnot(None), Vehicle.tech_inspection_until <= horizon),
-        )
-    )
-    vis_clause = _visibility_filter(current_user)
-    if vis_clause is not None:
-        vehicles_q = vehicles_q.where(vis_clause)
-
-    v_rows = (await db.execute(vehicles_q)).scalars().unique().all()
-
-    vehicles_out = []
-    for v in v_rows:
-        expiring = []
-        if v.insurance_until and v.insurance_until <= horizon:
-            expiring.append({
-                "type": "osago",
-                "label": "ОСАГО",
-                "expires_at": v.insurance_until.isoformat(),
-                "days_left": (v.insurance_until - today).days,
-            })
-        if v.tech_inspection_until and v.tech_inspection_until <= horizon:
-            expiring.append({
-                "type": "tech_inspection",
-                "label": "Технический осмотр",
-                "expires_at": v.tech_inspection_until.isoformat(),
-                "days_left": (v.tech_inspection_until - today).days,
-            })
-        if not expiring:
-            continue
-        vehicles_out.append({
-            "id": v.id,
-            "plate": v.plate,
-            "brand": v.brand,
-            "model": v.model,
-            "state": v.state,
-            "expiring_docs": expiring,
-        })
+    report = await fetch_vehicle_docs_report(db, current_user, horizon_days=days, today=today)
+    if status == "expiring":
+        vehicles_out = report["expiring_vehicles"]
+    elif status == "expired":
+        vehicles_out = report["expired_vehicles"]
+    else:
+        by_id: dict[int, dict] = {}
+        for v in report["expired_vehicles"] + report["expiring_vehicles"]:
+            vid = v["id"]
+            existing = by_id.get(vid)
+            if not existing:
+                copy_v = dict(v)
+                copy_v["expiring_docs"] = list(v["docs"])
+                by_id[vid] = copy_v
+            else:
+                existing["expiring_docs"].extend(v["docs"])
+                existing["expiring_docs"].sort(key=lambda d: (d["days_left"], d["label"]))
+                existing["min_days_left"] = min(existing["min_days_left"], v["min_days_left"])
+        vehicles_out = sorted(by_id.values(), key=lambda x: x["min_days_left"])
 
     # === Водители с истекающими документами ===
     drivers_q = select(User).where(
@@ -378,8 +405,8 @@ async def expiring_docs_drill(
         })
 
     # Сортировка по min days_left (самые срочные сверху)
-    vehicles_out.sort(key=lambda x: min(d["days_left"] for d in x["expiring_docs"]))
-    drivers_out.sort(key=lambda x: min(d["days_left"] for d in x["expiring_docs"]))
+    vehicles_out.sort(key=lambda x: min((d["days_left"] for d in (x.get("docs") or x.get("expiring_docs") or [])), default=0))
+    drivers_out.sort(key=lambda x: min((d["days_left"] for d in x["expiring_docs"]), default=0))
 
     return {
         "vehicles": vehicles_out,

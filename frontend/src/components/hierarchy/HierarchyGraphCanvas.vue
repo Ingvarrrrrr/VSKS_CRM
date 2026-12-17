@@ -62,7 +62,7 @@ const OrgNode = markRaw({
       }),
       h('div', { class: 'hnode-header hnode-header-org', style: p.data.orgColor ? `background:linear-gradient(135deg,${p.data.orgColor},${p.data.orgColor}aa)` : '' }, [
         h('span', { class: 'mdi mdi-domain hnode-icon' }),
-        h('span', { class: 'hnode-title', style: 'flex:1' }, p.data.label),
+        h('span', { class: 'hnode-title', style: 'flex:1' }, p.data.label || `Организация #${p.data.orgId}`),
         h('span', {
           class: 'mdi mdi-palette',
           style: 'font-size:14px;cursor:pointer;opacity:0.7;margin-left:6px',

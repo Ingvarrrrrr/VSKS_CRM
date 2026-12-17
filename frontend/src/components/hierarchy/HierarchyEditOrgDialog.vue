@@ -11,17 +11,42 @@
             type="info" density="compact" variant="tonal" class="mb-3"
             icon="mdi-link-variant"
           >
-            <span class="text-caption">
-              Данные берутся из карточки контрагента. Редактируйте реквизиты в разделе «Контрагенты».
-            </span>
+            <div class="d-flex flex-column" style="gap:8px">
+              <span class="text-caption">
+                Данные берутся из карточки контрагента. Редактируйте реквизиты в разделе «Контрагенты» или отвяжите / смените контрагента.
+              </span>
+              <div class="d-flex align-center flex-wrap" style="gap:6px">
+                <v-btn
+                  size="x-small" variant="tonal" color="primary"
+                  prepend-icon="mdi-account-switch-outline"
+                  @click="toggleChangeContractor"
+                >
+                  {{ changingContractor ? 'Скрыть поиск' : 'Сменить контрагента' }}
+                </v-btn>
+                <v-btn
+                  size="x-small" variant="tonal" color="warning"
+                  prepend-icon="mdi-link-variant-off"
+                  @click="onUnlinkContractor"
+                >
+                  Отвязать
+                </v-btn>
+                <v-btn
+                  size="x-small" variant="text" color="primary"
+                  prepend-icon="mdi-pencil-outline"
+                  @click="emit('edit-contractor', form.contractor_id!)"
+                >
+                  Карточка контрагента
+                </v-btn>
+              </div>
+            </div>
           </v-alert>
 
           <v-autocomplete
-            v-if="!form.contractor_id"
+            v-if="!form.contractor_id || changingContractor"
             v-model="editOrgContractorId"
             :items="contractors"
             item-title="name" item-value="id"
-            label="Найти контрагента (привязать по ИНН)"
+            :label="form.contractor_id ? 'Выбрать другого контрагента' : 'Найти контрагента (привязать по ИНН)'"
             prepend-inner-icon="mdi-account-search"
             variant="outlined" density="compact" clearable
             :custom-filter="contractorFilter"
@@ -30,7 +55,7 @@
             hint="Поиск по всей базе контрагентов (название или ИНН). Выбор привяжет организацию и заполнит реквизиты." persistent-hint
             class="mb-4"
             @update:search="emit('contractor-search', $event)"
-            @update:model-value="emit('contractor-select', $event)"
+            @update:model-value="onContractorPick"
           >
             <template #item="{ item, props: itemProps }">
               <v-list-item v-bind="itemProps" :title="undefined">
@@ -47,6 +72,7 @@
           <v-text-field
             v-model="form.name" label="Краткое наименование *"
             variant="outlined" density="compact" class="mb-2"
+            @update:model-value="emit('name-edited')"
           />
           <v-text-field
             v-model="form.full_name" label="Полное наименование"
@@ -141,11 +167,12 @@
 </template>
 
 <script setup lang="ts">
+import { ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import OrgDirectorBlock from '@/components/organizations/OrgDirectorBlock.vue'
 import OrgPlatformKeysSection from '@/components/org/OrgPlatformKeysSection.vue'
 
-defineProps<{
+const props = defineProps<{
   form: {
     id?: number
     contractor_id: number | null
@@ -165,8 +192,42 @@ const emit = defineEmits<{
   'clear-egrul-message': []
   'contractor-search': [query: string]
   'contractor-select': [id: number | null]
+  'contractor-unlink': []
+  'edit-contractor': [id: number]
+  'name-edited': []
 }>()
 const { mobile } = useDisplay()
 const show = defineModel<boolean>({ default: false })
 const editOrgContractorId = defineModel<number | null>('contractorPickId', { default: null })
+const changingContractor = ref(false)
+
+watch([show, () => props.form.id], () => {
+  changingContractor.value = false
+})
+watch(() => props.form.contractor_id, (val) => {
+  if (!val) changingContractor.value = false
+})
+
+function toggleChangeContractor() {
+  changingContractor.value = !changingContractor.value
+  if (changingContractor.value) {
+    editOrgContractorId.value = null
+    emit('contractor-search', '')
+  }
+}
+
+function onContractorPick(id: number | null) {
+  if (id == null) {
+    if (!changingContractor.value) emit('contractor-select', null)
+    return
+  }
+  emit('contractor-select', id)
+  changingContractor.value = false
+}
+
+function onUnlinkContractor() {
+  changingContractor.value = false
+  editOrgContractorId.value = null
+  emit('contractor-unlink')
+}
 </script>

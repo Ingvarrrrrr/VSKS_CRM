@@ -131,6 +131,9 @@
       @clear-egrul-message="editOrgEgrulMessage = ''"
       @contractor-search="onEditOrgContractorSearch"
       @contractor-select="onEditOrgContractorSelect"
+      @contractor-unlink="onEditOrgContractorUnlink"
+      @edit-contractor="openEditOrgContractorCard"
+      @name-edited="onEditOrgNameEdited"
     />
 
     <!-- Edit contractor dialog (единая карточка контрагента — для организаций с contractor_id) -->
@@ -273,7 +276,8 @@ const {
   onNewOrgContractorSearch, onNewOrgContractorSelect, createNewOrg, enrichNewOrgFromEgrul,
   editOrgDialog, editOrgContractors, editOrgContractorId,
   editOrgEgrulLoading, editOrgEgrulMessage, editOrgEgrulMessageType,
-  onEditOrgContractorSearch, onEditOrgContractorSelect, saveOrg, enrichEditOrgFromEgrul,
+  onEditOrgContractorSearch, onEditOrgContractorSelect, onEditOrgContractorUnlink,
+  onEditOrgNameEdited, openEditOrgContractorCard, saveOrg, enrichEditOrgFromEgrul,
   contractorDialog, onContractorSaved, openOrgDetail,
   deleteOrgConfirm, deleteOrgNode, confirmDeleteOrg,
 } = useHierarchyOrgDialogs({

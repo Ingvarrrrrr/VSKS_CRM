@@ -35,6 +35,7 @@ from app.services.fleet_dashboard_helpers import (
     _dedup_key,
     _state_rank,
 )
+from app.services.vehicle_docs_status import fetch_vehicle_docs_report
 from app.services.vehicle_model_images import resolve_vehicle_model_image_payload
 
 router = APIRouter(prefix="/api/vehicles-dashboard", tags=["vehicles"])
@@ -392,5 +393,19 @@ async def filter_counts(
         "for_disposal": for_disposal,
         "mock_demo": total_all < 5,
     }
+
+
+@router.get("/docs-summary")
+async def docs_summary(
+    days: int = Query(30, ge=1, le=365, description="Горизонт истечения документов в днях"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_tab("vehicles")),
+) -> dict:
+    """
+    Единая сводка для KPI-баров «Документы истекают» и «Срок действия документов истёк».
+    Использует тот же SSOT-хелпер, что и /docs-drill (Правило №6).
+    """
+    report = await fetch_vehicle_docs_report(db, current_user, horizon_days=days)
+    return report["summary"]
 
 

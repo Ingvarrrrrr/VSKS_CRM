@@ -172,9 +172,13 @@ def test_generate_fadm_2026_cumulative_excel_example():
         values_include_children=True,
     )
     CUMULATIVE_OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    CUMULATIVE_OUT_PATH.write_bytes(xlsx_bytes)
+    try:
+        CUMULATIVE_OUT_PATH.write_bytes(xlsx_bytes)
+        wb_source: Any = CUMULATIVE_OUT_PATH
+    except PermissionError:
+        wb_source = BytesIO(xlsx_bytes)
 
-    wb = openpyxl.load_workbook(CUMULATIVE_OUT_PATH, data_only=False)
+    wb = openpyxl.load_workbook(wb_source, data_only=False)
     try:
         assert wb.sheetnames == [SHEET_1_NAME, SHEET_2_NAME, SHEET_3_NAME]
         ws2 = wb[SHEET_2_NAME]

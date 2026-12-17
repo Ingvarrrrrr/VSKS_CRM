@@ -208,7 +208,7 @@ def test_engine_modes_warnings_and_by_period():
     assert resp["by_period"][1]["months"][0]["items"][0]["cumulative_gap"] == pytest.approx(700_000.0, abs=0.01)
 
 
-def test_excel_export_4_sheets_formulas_and_outline_grouping():
+def test_excel_export_6_sheets_formulas_and_outline_grouping():
     now = datetime.now(timezone.utc)
     forecast = BudgetForecast(
         id=7, org_id=1, created_by_id=1, name="ВСКС 2027", target_year=2027,
@@ -217,7 +217,7 @@ def test_excel_export_4_sheets_formulas_and_outline_grouping():
     )
     grp = BudgetForecastItem(
         id=10, forecast_id=7, parent_id=None, sort_order=1, code="4", name="Оснащение штаба",
-        level=1, is_group=True, item_type="goods", annual_plan=Decimal("1200000"), mode="history",
+        level=1, is_group=True, item_type="goods", annual_plan=Decimal("1800000"), mode="history",
         matched_category_ids=[], matched_category_names=[], contracting_months=[0.0]*12, payment_months=[0.0]*12,
     )
     ch1 = BudgetForecastItem(
@@ -228,7 +228,20 @@ def test_excel_export_4_sheets_formulas_and_outline_grouping():
         contracting_months=compute_uniform_months(1_200_000.0),
         payment_months=compute_uniform_months(1_200_000.0),
     )
-    items = [grp, ch1]
+    sub_grp = BudgetForecastItem(
+        id=12, forecast_id=7, parent_id=10, sort_order=3, code="4.2", name="Обслуживание",
+        level=2, is_group=True, item_type="services", annual_plan=Decimal("600000"), mode="uniform",
+        matched_category_ids=[], matched_category_names=[], contracting_months=[0.0]*12, payment_months=[0.0]*12,
+    )
+    ch2 = BudgetForecastItem(
+        id=13, forecast_id=7, parent_id=12, sort_order=4, code="4.2.1", name="Ремонт техники",
+        level=3, is_group=False, item_type="services", annual_plan=Decimal("600000"), mode="uniform",
+        matched_category_ids=[6], matched_category_names=["ТО"], match_confidence=0.88,
+        match_reason="Синоним: ремонт",
+        contracting_months=compute_uniform_months(600_000.0),
+        payment_months=compute_uniform_months(600_000.0),
+    )
+    items = [grp, ch1, sub_grp, ch2]
     rollup_forecast_groups(items, exclude_payroll=False)
     bundle = build_forecast_response(
         forecast, items, source_subsidies=[{"id": 11, "name": "Субсидия 2026", "year": 2026, "weight": 1.0}],
@@ -236,7 +249,14 @@ def test_excel_export_4_sheets_formulas_and_outline_grouping():
 
     xlsx_bytes = build_forecast_excel(bundle)
     wb = openpyxl.load_workbook(BytesIO(xlsx_bytes), data_only=False)
-    assert wb.sheetnames == ["Сводная", "По статьям ФЭО", "По кварталам и месяцам", "База и обоснование"]
+    assert wb.sheetnames == [
+        "Сводная",
+        "Мероприятия (нараст.)",
+        "Уровни ФЭО (нараст.)",
+        "По статьям ФЭО",
+        "По кварталам и месяцам",
+        "База и обоснование",
+    ]
 
     ws_sum = wb["Сводная"]
     assert ws_sum.sheet_properties.outlinePr.summaryBelow is False
@@ -252,6 +272,42 @@ def test_excel_export_4_sheets_formulas_and_outline_grouping():
         "Оплата (нарастающим), ₽",
         "Неоплачено по контрактам, ₽",
     ]
+    assert ws_sum.cell(23, 1).value == "Нарастающим по кварталам в разрезе Товары / Услуги"
+    assert ws_sum.cell(25, 1).value == "Q1 (1 квартал)"
+    assert ws_sum.row_dimensions[25].outline_level == 0
+    assert str(ws_sum.cell(25, 2).value).startswith("=SUM(")
+    assert ws_sum.cell(26, 1).value == "  Товары"
+    assert ws_sum.cell(27, 1).value == "  Услуги"
+    assert ws_sum.row_dimensions[26].outline_level == 1
+    assert ws_sum.row_dimensions[27].outline_level == 1
+    assert str(ws_sum.cell(26, 2).value).startswith("=SUMIF('Мероприятия (нараст.)'!")
+    assert str(ws_sum.cell(27, 2).value).startswith("=SUMIF('Мероприятия (нараст.)'!")
+
+    ws_ev = wb["Мероприятия (нараст.)"]
+    assert ws_ev.sheet_properties.outlinePr.summaryBelow is False
+    assert ws_ev.cell(4, 1).value == "Q1 (1 квартал)"
+    assert ws_ev.row_dimensions[4].outline_level == 0
+    assert str(ws_ev.cell(4, 3).value).startswith("=SUM(")
+    assert ws_ev.cell(4, 7).value == "=E4-F4"
+    ev_outlines = {ws_ev.row_dimensions[r].outline_level or 0 for r in range(4, ws_ev.max_row)}
+    assert {0, 1, 2, 3}.issubset(ev_outlines)
+    assert ws_ev.cell(ws_ev.max_row, 1).value == "ИТОГО ЗА ГОД"
+    assert str(ws_ev.cell(ws_ev.max_row, 3).value).startswith("=SUM(")
+
+    ws_lvl = wb["Уровни ФЭО (нараст.)"]
+    assert ws_lvl.sheet_properties.outlinePr.summaryBelow is False
+    assert [ws_lvl.cell(3, c).value for c in range(1, 5)] == [
+        "Код", "Мероприятие / Уровень ФЭО", "Тип", "План ФЭО, ₽",
+    ]
+    assert ws_lvl.cell(4, 13).value == "=H4-L4"
+    assert str(ws_lvl.cell(4, 4).value).startswith("=SUM(")
+    lvl_col_b = [ws_lvl.cell(r, 2).value for r in range(4, ws_lvl.max_row + 1)]
+    assert "ИТОГО Товары" in lvl_col_b
+    assert "ИТОГО Услуги" in lvl_col_b
+    assert "ВСЕГО ПО ПРОГНОЗУ" in lvl_col_b
+    itogo_g_r = next(r for r in range(4, ws_lvl.max_row + 1) if ws_lvl.cell(r, 2).value == "ИТОГО Товары")
+    assert str(ws_lvl.cell(itogo_g_r, 4).value).startswith("=SUMIF(")
+    assert str(ws_lvl.cell(ws_lvl.max_row, 4).value).startswith("=SUM(")
 
     ws1 = wb["По статьям ФЭО"]
     r_all_c = next(r for r in range(4, ws1.max_row + 1) if ws1.cell(r, 2).value == "ВСЕГО ПО ПРОГНОЗУ" and ws1.cell(r, 4).value == "Контрактация")

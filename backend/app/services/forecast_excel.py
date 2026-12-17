@@ -1,4 +1,4 @@
-"""Генерация .xlsx для «Прогноза расходов» (4 листа, живые формулы, outline-группировка)."""
+"""Генерация .xlsx для «Прогноза расходов» (6 листов, живые формулы, outline-группировка)."""
 from __future__ import annotations
 
 from io import BytesIO
@@ -8,6 +8,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
+from app.services.forecast_excel_cumulative import build_forecast_cumulative_sheets
 from app.services.forecast_excel_summary import (
     _BOLD_FONT,
     _BORDER,
@@ -437,15 +438,19 @@ def _build_sheet3(ws, forecast_data: Dict[str, Any]) -> None:
 
 
 def build_forecast_excel(forecast_data: Dict[str, Any]) -> bytes:
-    """Строит .xlsx файл прогноза расходов (4 листа) и возвращает bytes."""
+    """Строит .xlsx файл прогноза расходов (6 листов) и возвращает bytes."""
     wb = Workbook()
     ws_sum = wb.active
+    ws_events = wb.create_sheet()
+    ws_levels = wb.create_sheet()
     ws1 = wb.create_sheet()
-    r_all_c, r_all_p = _build_sheet1(ws1, forecast_data)
-    build_summary_sheet(ws_sum, forecast_data, r_all_c, r_all_p)
     ws2 = wb.create_sheet()
-    _build_sheet2(ws2, forecast_data)
     ws3 = wb.create_sheet()
+
+    r_all_c, r_all_p = _build_sheet1(ws1, forecast_data)
+    cumulative_meta = build_forecast_cumulative_sheets(ws_events, ws_levels, forecast_data)
+    build_summary_sheet(ws_sum, forecast_data, r_all_c, r_all_p, cumulative_meta=cumulative_meta)
+    _build_sheet2(ws2, forecast_data)
     _build_sheet3(ws3, forecast_data)
 
     buf = BytesIO()

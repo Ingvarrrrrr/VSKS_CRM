@@ -119,6 +119,17 @@
       </v-chip>
     </v-chip-group>
 
+    <!-- Bulk actions bar -->
+    <div v-if="deletableSelectedIds.length > 0" class="d-flex align-center gap-3 mb-3 pa-2 px-3 bg-blue-lighten-5 rounded-lg">
+      <v-icon icon="mdi-checkbox-marked-outline" color="primary" size="small" />
+      <span class="text-body-2 font-weight-medium">Выбрано: {{ deletableSelectedIds.length }}</span>
+      <v-spacer />
+      <v-btn color="error" variant="tonal" size="small" prepend-icon="mdi-delete" @click="openDeleteBulk">
+        Удалить выбранные ({{ deletableSelectedIds.length }})
+      </v-btn>
+      <v-btn variant="text" size="small" @click="selected = []">Снять выделение</v-btn>
+    </div>
+
     <div ref="registryArea">
     <v-data-table
         v-if="arEffectiveView === 'table'"
@@ -374,6 +385,23 @@
           {{ item.executionDate ? new Date(item.executionDate).toLocaleDateString('ru-RU') : '—' }}
         </template>
 
+        <template #item.actions="{ item }">
+          <div class="d-flex align-center justify-center" @click.stop>
+            <v-tooltip v-if="canDeleteReport(item)" location="top" text="Удалить авансовый отчёт">
+              <template #activator="{ props: tip }">
+                <v-btn
+                  v-bind="tip"
+                  icon="mdi-delete-outline"
+                  variant="text"
+                  size="small"
+                  color="error"
+                  @click.stop="openDeleteSingle(item)"
+                />
+              </template>
+            </v-tooltip>
+          </div>
+        </template>
+
         <!-- Expanded row: состав (items + receipts info) -->
         <template #expanded-row="{ columns, item }">
           <tr>
@@ -469,6 +497,18 @@
             <v-card-actions class="py-1" @click.stop>
               <v-spacer />
               <v-btn icon="mdi-pencil" variant="text" size="small" color="primary" @click.stop="router.push(`/advance-reports/${item.id}/edit`)" />
+              <v-tooltip v-if="canDeleteReport(item)" location="top" text="Удалить авансовый отчёт">
+                <template #activator="{ props: tip }">
+                  <v-btn
+                    v-bind="tip"
+                    icon="mdi-delete-outline"
+                    variant="text"
+                    size="small"
+                    color="error"
+                    @click.stop="openDeleteSingle(item)"
+                  />
+                </template>
+              </v-tooltip>
             </v-card-actions>
           </v-card>
         </v-col>
@@ -492,6 +532,12 @@
       :set-width="setWidth"
       :reset="resetColumns"
     />
+
+    <AdvanceDeleteDialog
+      :dialog="deleteDialog"
+      :selected-count="deletableSelectedIds.length"
+      :on-delete="confirmDelete"
+    />
   </v-container>
 </template>
 
@@ -507,6 +553,8 @@ import { formatMoney } from '@/utils/formatMoney'
 import { useCardView } from '@/composables/useCardView'
 import { PURCHASE_STATUS_ORDER, purchaseStatusLabel, purchaseStatusColor } from '@/constants/purchaseStatus'
 import { useToast, type ToastType } from '@/composables/useToast'
+import AdvanceDeleteDialog from '@/components/advance/AdvanceDeleteDialog.vue'
+import { useAdvanceReportDelete } from '@/composables/useAdvanceReportDelete'
 
 const router = useRouter()
 const registryArea = ref<HTMLElement | null>(null)
@@ -613,6 +661,7 @@ const allColumns: ColumnDef[] = [
   { title: 'Сумма', key: 'nmck', width: 130, align: 'end', group: 'core' },
   { title: 'Дата исполнения', key: 'executionDate', width: 140, group: 'core' },
   { title: 'Статус', key: 'status', width: 130, group: 'core' },
+  { title: 'Действия', key: 'actions', width: 80, sortable: false, align: 'center', group: 'core' },
   // all — дополнительные поля из Purchase (purchase_method='advance')
   { title: '№ реестра', key: 'registry_number', width: 130, group: 'all' },
   { title: '№ закупки', key: 'purchase_number', width: 110, group: 'all' },
@@ -859,6 +908,15 @@ async function load() {
     loading.value = false
   }
 }
+
+const {
+  canDeleteReport,
+  deletableSelectedIds,
+  deleteDialog,
+  openDeleteSingle,
+  openDeleteBulk,
+  confirmDelete,
+} = useAdvanceReportDelete({ items, selected, load, showSnack })
 
 // Поиск — одни поля для таблицы и карточек (ПРАВИЛО №6). Владелец 15.10.2026:
 // искал «233» и не находил РЕЕ-2026-04233 — встроенный :search таблицы

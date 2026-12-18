@@ -1,36 +1,36 @@
-"""Хелпер построения первого листа «Сводная» (кварталы и месяцы в столбик) для Excel прогноза."""
+"""Хелпер построения первого листа «Сводная» и общих квартальных таблиц Excel."""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
-_THIN = Side(style="thin", color="D1D5DB")
-_BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
-_HEADER_FILL = PatternFill("solid", fgColor="1E3A5F")
-_GROUP_FILL = PatternFill("solid", fgColor="EEF2FF")
-_TOTAL_FILL = PatternFill("solid", fgColor="E2E8F0")
-_PAY_FILL = PatternFill("solid", fgColor="F8FAFC")
-_Q_FILL = PatternFill("solid", fgColor="DBEAFE")
-_M_FILL = PatternFill("solid", fgColor="F1F5F9")
-
-_HEADER_FONT = Font(bold=True, color="FFFFFF", size=10)
-_BOLD_FONT = Font(bold=True, size=10)
-_REG_FONT = Font(size=10)
-_PAY_MUTED_FONT = Font(color="4B5563", size=10)
-_GROUP_PAY_MUTED_FONT = Font(bold=True, color="374151", size=10)
-_MONEY_FMT = "#,##0.00"
-
-# Точное соответствие колонок месяцев на листе «По статьям ФЭО»
-_SUMMARY_QUARTERS: Tuple[Tuple[str, List[Tuple[str, str]]], ...] = (
-    ("Q1 (1 квартал)", [("Январь", "F"), ("Февраль", "G"), ("Март", "H")]),
-    ("Q2 (2 квартал)", [("Апрель", "J"), ("Май", "K"), ("Июнь", "L")]),
-    ("Q3 (3 квартал)", [("Июль", "N"), ("Август", "O"), ("Сентябрь", "P")]),
-    ("Q4 (4 квартал)", [("Октябрь", "R"), ("Ноябрь", "S"), ("Декабрь", "T")]),
+from app.services.forecast_excel_summary_tables import (  # noqa: F401
+    _BOLD_FONT,
+    _BORDER,
+    _FEO_SHEET_REF,
+    _GROUP_FILL,
+    _GROUP_PAY_MUTED_FONT,
+    _HEADER_FILL,
+    _HEADER_FONT,
+    _M_FILL,
+    _MONEY_FMT,
+    _PAY_FILL,
+    _PAY_MUTED_FONT,
+    _PCT_FMT,
+    _Q_FILL,
+    _REG_FONT,
+    _SUMMARY_QUARTERS,
+    _THIN,
+    _TOTAL_FILL,
+    estimate_text_height as _estimate_text_height,
+    extract_year_keys,
+    style_cmp_row,
+    style_header,
+    write_summary_table1,
+    write_summary_table2,
 )
-_FEO_SHEET_REF = "'По статьям ФЭО'"
-
 
 _TYPE_LABELS = {
     "goods": "Товары",
@@ -73,16 +73,6 @@ def style_row_cells(
             cell.alignment = Alignment(horizontal="right", vertical="center")
         else:
             cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=(c in (1, 2)))
-
-
-def style_header(ws, row_idx: int, col_count: int) -> None:
-    for c in range(1, col_count + 1):
-        cell = ws.cell(row_idx, c)
-        cell.fill = _HEADER_FILL
-        cell.font = _HEADER_FONT
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        cell.border = _BORDER
-    ws.row_dimensions[row_idx].height = 30
 
 
 def write_quarters_types_table(
@@ -174,136 +164,63 @@ def write_quarters_types_table(
     return tot_last_t
 
 
-def build_summary_sheet(
+def write_summary_sheet(
     ws,
     forecast_data: Dict[str, Any],
     r_all_c: int,
     r_all_p: int,
     cumulative_meta: Optional[Dict[str, Any]] = None,
+    base_comparison: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Строит компактный первый лист «Сводная» (кварталы и месяцы в столбик)."""
+    """Строит первый лист «Сводная» с % прогноза, % базы прошлых лет и пояснениями."""
     ws.title = "Сводная"
     ws.sheet_properties.outlinePr.summaryBelow = False
     ws.views.sheetView[0].showGridLines = True
+
+    bc = base_comparison or forecast_data.get("base_comparison") or {}
+    years = bc.get("years") or []
+    year_keys = extract_year_keys(bc)
 
     ws.cell(
         1, 1,
         f"Прогноз расходов: {forecast_data['name']} ({forecast_data['target_year']} г.)",
     ).font = Font(bold=True, size=13)
-    ws.cell(2, 1, "Ед. изм.: руб.").font = _PAY_MUTED_FONT
+    yr_desc = ", ".join(f"{y['year']} г. ({y['name']})" for y in years) if years else "без базовых субсидий"
+    ws.cell(2, 1, f"Ед. изм.: руб. (нарастающим) и % от базы · База прошлых лет: {yr_desc}").font = _PAY_MUTED_FONT
 
-    headers = [
-        "Период (Квартал / Месяц)",
-        "Контрактация за период, ₽",
-        "Оплата за период, ₽",
-        "Контрактация (нарастающим), ₽",
-        "Оплата (нарастающим), ₽",
-        "Неоплачено по контрактам, ₽",
-    ]
-    for c, h in enumerate(headers, start=1):
-        ws.cell(3, c, h)
-    style_header(ws, 3, len(headers))
+    t1_end = write_summary_table1(ws, r_all_c, r_all_p, bc, year_keys)
+    t2_end = write_summary_table2(ws, t1_end + 3, forecast_data, cumulative_meta, bc, year_keys)
 
-    cur_r = 4
-    quarter_rows: List[int] = []
-    prev_month_row: Optional[int] = None
+    if years:
+        ref_r = t2_end + 3
+        ws.cell(ref_r, 1, "Справочник баз прошлых лет (знаменатели для %)").font = Font(bold=True, size=11)
+        ref_r += 1
+        ref_headers = ["Субсидия", "Год", "Вес", "База всего (₽)", "База Товары (₽)", "База Услуги (₽)", "Источник знаменателя"]
+        for c, h in enumerate(ref_headers, start=1):
+            ws.cell(ref_r, c, h)
+        style_header(ws, ref_r, len(ref_headers))
+        for y in years:
+            ref_r += 1
+            ws.cell(ref_r, 1, y["name"])
+            ws.cell(ref_r, 2, y["year"])
+            ws.cell(ref_r, 3, y["weight"])
+            ws.cell(ref_r, 4, y["total_base"])
+            ws.cell(ref_r, 5, y["goods_base"])
+            ws.cell(ref_r, 6, y["services_base"])
+            ws.cell(ref_r, 7, "Бюджет субсидии/ФЭО" if y.get("base_source") == "budget" else "Факт подтверждённых закупок")
+            style_cmp_row(ws, ref_r, 7, (4, 5, 6), (), 7)
 
-    for q_label, months in _SUMMARY_QUARTERS:
-        q_row = cur_r
-        cur_r += 1
-        quarter_rows.append(q_row)
+    expl_col = 8 + 2 * len(year_keys)
+    ws.column_dimensions["A"].width = 30
+    for c_idx in range(2, expl_col):
+        ws.column_dimensions[get_column_letter(c_idx)].width = 20
+    ws.column_dimensions[get_column_letter(expl_col)].width = 60
 
-        m_start = cur_r
-        for m_name, feo_col in months:
-            m_row = cur_r
-            cur_r += 1
-            ws.cell(m_row, 1, f"  {m_name}")
-            ws.cell(m_row, 2, f"={_FEO_SHEET_REF}!{feo_col}{r_all_c}")
-            ws.cell(m_row, 3, f"={_FEO_SHEET_REF}!{feo_col}{r_all_p}")
-            if prev_month_row is None:
-                ws.cell(m_row, 4, f"=B{m_row}")
-                ws.cell(m_row, 5, f"=C{m_row}")
-            else:
-                ws.cell(m_row, 4, f"=D{prev_month_row}+B{m_row}")
-                ws.cell(m_row, 5, f"=E{prev_month_row}+C{m_row}")
-            ws.cell(m_row, 6, f"=D{m_row}-E{m_row}")
-            prev_month_row = m_row
-
-            ws.row_dimensions[m_row].outline_level = 1
-            ws.row_dimensions[m_row].height = 19
-            for c in range(1, 7):
-                cell = ws.cell(m_row, c)
-                cell.border = _BORDER
-                cell.font = _REG_FONT
-                cell.alignment = Alignment(
-                    horizontal="left" if c == 1 else "right",
-                    vertical="center",
-                )
-                if c >= 2:
-                    cell.number_format = _MONEY_FMT
-
-        m_end = cur_r - 1
-        ws.cell(q_row, 1, q_label)
-        ws.cell(q_row, 2, f"=SUM(B{m_start}:B{m_end})")
-        ws.cell(q_row, 3, f"=SUM(C{m_start}:C{m_end})")
-        ws.cell(q_row, 4, f"=D{m_end}")
-        ws.cell(q_row, 5, f"=E{m_end}")
-        ws.cell(q_row, 6, f"=D{q_row}-E{q_row}")
-        ws.row_dimensions[q_row].outline_level = 0
-        ws.row_dimensions[q_row].height = 22
-        for c in range(1, 7):
-            cell = ws.cell(q_row, c)
-            cell.border = _BORDER
-            cell.fill = _Q_FILL
-            cell.font = _BOLD_FONT
-            cell.alignment = Alignment(
-                horizontal="left" if c == 1 else "right",
-                vertical="center",
-            )
-            if c >= 2:
-                cell.number_format = _MONEY_FMT
-
-    tot_r = cur_r
-    dec_row = prev_month_row or (tot_r - 1)
-    ws.cell(tot_r, 1, "ИТОГО ЗА ГОД")
-    ws.cell(tot_r, 2, "=" + "+".join(f"B{qr}" for qr in quarter_rows))
-    ws.cell(tot_r, 3, "=" + "+".join(f"C{qr}" for qr in quarter_rows))
-    ws.cell(tot_r, 4, f"=D{dec_row}")
-    ws.cell(tot_r, 5, f"=E{dec_row}")
-    ws.cell(tot_r, 6, f"=D{tot_r}-E{tot_r}")
-    ws.row_dimensions[tot_r].height = 23
-    for c in range(1, 7):
-        cell = ws.cell(tot_r, c)
-        cell.border = _BORDER
-        cell.fill = _TOTAL_FILL
-        cell.font = _BOLD_FONT
-        cell.alignment = Alignment(
-            horizontal="left" if c == 1 else "right",
-            vertical="center",
-        )
-        if c >= 2:
-            cell.number_format = _MONEY_FMT
-
-    if cumulative_meta:
-        block_title_r = tot_r + 3
-        ws.cell(
-            block_title_r,
-            1,
-            "Нарастающим по кварталам в разрезе Товары / Услуги",
-        ).font = Font(bold=True, size=11)
-        write_quarters_types_table(
-            ws,
-            header_row=block_title_r + 1,
-            source_sheet_name=cumulative_meta["sheet_name"],
-            active_types=cumulative_meta["active_types"],
-            q_ranges=cumulative_meta["q_ranges"],
-        )
-
-    for c_idx, w in {1: 30, 2: 22, 3: 22, 4: 24, 5: 24, 6: 24}.items():
-        ws.column_dimensions[get_column_letter(c_idx)].width = w
-
-    ws.freeze_panes = "A4"
+    ws.freeze_panes = "B6"
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
     ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 1
+    ws.page_setup.fitToHeight = 0
+
+
+build_summary_sheet = write_summary_sheet

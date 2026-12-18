@@ -174,7 +174,14 @@
             </v-col>
 
             <v-col cols="12" lg="5">
-              <ForecastQuarterChart :summary="activeForecast.summary" />
+              <ForecastQuarterChart
+                :summary="activeForecast.summary"
+                :base-comparison="activeForecast.base_comparison"
+                :hovered-quarter="hoveredQuarter"
+                :hovered-metric="hoveredMetric"
+                @hover-quarter="hoveredQuarter = $event"
+                @hover-metric="hoveredMetric = $event"
+              />
             </v-col>
           </v-row>
 
@@ -191,10 +198,26 @@
             </div>
           </div>
 
-          <ForecastSummaryPeriodTable
-            v-if="viewMode === 'summary'"
-            :by-period="activeForecast.by_period || []"
-          />
+          <template v-if="viewMode === 'summary'">
+            <ForecastSummaryPeriodTable
+              :by-period="activeForecast.by_period || []"
+              :base-comparison="activeForecast.base_comparison"
+              :hovered-quarter="hoveredQuarter"
+              :hovered-metric="hoveredMetric"
+              @hover-quarter="hoveredQuarter = $event"
+              @hover-metric="hoveredMetric = $event"
+            />
+            <ForecastBaseTypeTable
+              v-if="activeForecast.base_comparison?.by_type_cumulative?.length"
+              :rows="activeForecast.base_comparison.by_type_cumulative"
+              :years="activeForecast.base_comparison.years || []"
+              :hovered-quarter="hoveredQuarter"
+              :hovered-metric="hoveredMetric"
+              class="mt-4"
+              @hover-quarter="hoveredQuarter = $event"
+              @hover-metric="hoveredMetric = $event"
+            />
+          </template>
 
           <ForecastByFeoTable
             v-else-if="viewMode === 'feo'"
@@ -202,6 +225,7 @@
             :summary="activeForecast.summary"
             :total-annual-plan="activeForecast.total_annual_plan"
             :saving-item-id="savingItemId"
+            :base-comparison="activeForecast.base_comparison"
             @patch-item="handlePatchItem"
           />
 
@@ -255,12 +279,15 @@ import {
   type ForecastSummary,
   type PatchForecastItemPayload,
 } from '@/api/forecasts'
+import ForecastBaseTypeTable from '@/components/forecasts/ForecastBaseTypeTable.vue'
 import ForecastByFeoTable from '@/components/forecasts/ForecastByFeoTable.vue'
 import ForecastByPeriodTable from '@/components/forecasts/ForecastByPeriodTable.vue'
 import ForecastCreateDialog from '@/components/forecasts/ForecastCreateDialog.vue'
 import ForecastQuarterChart from '@/components/forecasts/ForecastQuarterChart.vue'
 import ForecastRecalcDialog from '@/components/forecasts/ForecastRecalcDialog.vue'
 import ForecastSummaryPeriodTable from '@/components/forecasts/ForecastSummaryPeriodTable.vue'
+import type { ForecastHoverMetric } from '@/components/forecasts/forecastHover'
+import '@/components/forecasts/forecastPage.css'
 import { SOURCE_TYPE_LABELS, formatPercent, formatRub } from '@/composables/forecasts/format'
 import { useToast } from '@/composables/useToast'
 
@@ -278,6 +305,8 @@ const savingItemId = ref<number | null>(null)
 const exporting = ref(false)
 
 const viewMode = ref<'summary' | 'feo' | 'period'>('summary')
+const hoveredQuarter = ref<number | null>(null)
+const hoveredMetric = ref<ForecastHoverMetric | null>(null)
 const createDialogOpen = ref(false)
 const initialSubsidyId = ref<number | null>(null)
 const recalcDialogOpen = ref(false)
@@ -454,20 +483,9 @@ onMounted(async () => {
 watch(() => route.query, () => {
   handleRouteQuery()
 })
-</script>
 
-<style scoped>
-.forecasts-page { padding: 20px 24px; width: 100%; box-sizing: border-box; }
-.scenarios-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
-.scenario-card { border-radius: 12px; transition: border-color 0.15s, box-shadow 0.15s, transform 0.12s; }
-.scenario-card:hover { transform: translateY(-1px); border-color: rgba(var(--v-theme-primary), 0.45); }
-.scenario-card--active {
-  border-color: rgb(var(--v-theme-primary)) !important;
-  box-shadow: 0 0 0 2px rgba(var(--v-theme-primary), 0.18);
-  background: rgba(var(--v-theme-primary), 0.04);
-}
-.kpi-box { border-radius: 12px; }
-.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.dot--goods { background: #3B82F6; }
-.dot--services { background: #10B981; }
-</style>
+watch([viewMode, activeId], () => {
+  hoveredQuarter.value = null
+  hoveredMetric.value = null
+})
+</script>

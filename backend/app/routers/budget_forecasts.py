@@ -36,7 +36,11 @@ from app.services.forecast_engine import (
 )
 from app.services.forecast_excel import build_forecast_excel
 from app.services.subsidy_cumulative_excel import export_subsidy_cumulative_excel
-from app.services.forecast_history import blend_category_profile, load_historical_profiles
+from app.services.forecast_history import (
+    HistoricalProfileData,
+    blend_category_profile,
+    load_historical_profiles,
+)
 from app.services.forecast_parsers import (
     load_subsidy_feo_items,
     parse_crm_feo_excel,
@@ -72,7 +76,11 @@ async def _validate_subsidies_org(db: AsyncSession, subsidy_ids: List[int], curr
             raise HTTPException(403, "Нет доступа к субсидии другой организации")
 
 
-async def _load_forecast_bundle(db: AsyncSession, forecast: BudgetForecast) -> Dict[str, Any]:
+async def _load_forecast_bundle(
+    db: AsyncSession,
+    forecast: BudgetForecast,
+    history: Optional[HistoricalProfileData] = None,
+) -> Dict[str, Any]:
     items = (await db.execute(
         select(BudgetForecastItem)
         .where(BudgetForecastItem.forecast_id == forecast.id)
@@ -80,15 +88,31 @@ async def _load_forecast_bundle(db: AsyncSession, forecast: BudgetForecast) -> D
     )).scalars().all()
 
     sub_ids = [int(s) for s in (forecast.source_subsidy_ids or []) if s]
+    if sub_ids and history is None:
+        history = await load_historical_profiles(
+            db, sub_ids, dict(forecast.year_weights or {})
+        )
     source_subsidies: List[Dict[str, Any]] = []
-    if sub_ids:
+    if history is not None and history.subsidies:
+        source_subsidies = [
+            {
+                "id": int(s["id"]),
+                "name": s["name"],
+                "year": int(s["year"]),
+                "weight": float(s["weight"]),
+            }
+            for s in history.subsidies
+        ]
+    elif sub_ids:
         weights = {str(k): float(v) for k, v in (forecast.year_weights or {}).items()}
         subs = (await db.execute(select(Subsidy).where(Subsidy.id.in_(sub_ids)))).scalars().all()
         for s in subs:
             w = weights.get(str(s.year), weights.get(str(s.id), 1.0))
             source_subsidies.append({"id": s.id, "name": s.name, "year": int(s.year), "weight": float(w)})
 
-    return build_forecast_response(forecast, list(items), source_subsidies=source_subsidies)
+    return build_forecast_response(
+        forecast, list(items), source_subsidies=source_subsidies, history=history
+    )
 
 
 @router.get("", response_model=List[ForecastListItemOut])
@@ -256,10 +280,10 @@ async def create_forecast(
             temp_to_id[str(tid)] = item.id
         created_items.append(item)
 
-    await recalculate_forecast_items(db, forecast, created_items, rematch_all=False)
+    history = await recalculate_forecast_items(db, forecast, created_items, rematch_all=False)
     await db.commit()
     await db.refresh(forecast)
-    return await _load_forecast_bundle(db, forecast)
+    return await _load_forecast_bundle(db, forecast, history=history)
 
 
 @router.get("/{forecast_id}", response_model=ForecastDetailOut)
@@ -389,10 +413,10 @@ async def recalculate_forecast(
         .order_by(BudgetForecastItem.sort_order, BudgetForecastItem.id)
     )).scalars().all()
     rematch = bool(body.rematch_all or body.use_semantic) if body is not None else False
-    await recalculate_forecast_items(db, forecast, list(items), rematch_all=rematch)
+    history = await recalculate_forecast_items(db, forecast, list(items), rematch_all=rematch)
     await db.commit()
     await db.refresh(forecast)
-    return await _load_forecast_bundle(db, forecast)
+    return await _load_forecast_bundle(db, forecast, history=history)
 
 
 @router.delete("/{forecast_id}")

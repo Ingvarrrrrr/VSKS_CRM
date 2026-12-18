@@ -1,0 +1,213 @@
+/* Bidirectional cross-highlight + focus dimming (arena.ai style) for Subsidies section */
+
+.subsidies-page .sc-mini,
+.subsidies-page .sc-budget,
+.subsidies-page .sc-pct,
+.subsidies-page .summary-item,
+.subsidies-page .bb-seg,
+.subsidies-page .subsidy-main-table th[data-sub-col],
+.subsidies-page .subsidy-main-table td[data-sub-col],
+.subsidies-page .detail-kpis .kpi-card,
+.subsidies-page .detail-kpis .kpi-split-row,
+.subsidies-page .detail-kpis .kpi-paid-dual-chip,
+.subsidies-page .detail-kpis .kpi-split-dot,
+.subsidies-page .feo-stage-legend__item,
+.subsidies-page .feo-stage-bar__seg,
+.subsidies-page .feo-stage-bar__sum-chip {
+  transition: filter 180ms ease, opacity 180ms ease, transform 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+  will-change: transform, opacity, filter;
+}
+
+/* ── SubsidyCardsGrid (.sc-mini, .sc-budget, .sc-pct) ── */
+.subsidies-page .sc-mini {
+  border-radius: 6px;
+  padding: 2px 5px;
+  margin: -2px -5px;
+  transform-origin: center;
+}
+
+.subsidies-page .sc-mini.sub-hl-active,
+.subsidies-page .sc-pct.sub-hl-active {
+  transform: scale(1.06);
+  filter: drop-shadow(0 2px 8px rgba(59, 130, 246, 0.28));
+  font-weight: 700;
+}
+
+.subsidies-page .sc-mini.sub-hl-active .sc-mini-label,
+.subsidies-page .sc-mini.sub-hl-active .sc-mini-val {
+  font-weight: 700;
+}
+
+.subsidies-page .sc-budget.sub-hl-active {
+  transform: scale(1.04);
+  transform-origin: left center;
+  filter: drop-shadow(0 2px 8px rgba(59, 130, 246, 0.28));
+}
+
+.subsidies-page .sc-mini.sub-hl-dim,
+.subsidies-page .sc-pct.sub-hl-dim {
+  filter: grayscale(1);
+  opacity: 0.28;
+}
+
+/* ── BudgetBar segments inside SubsidyCardsGrid ── */
+.subsidies-page .sub-budget-bar-wrap .bb-seg {
+  cursor: pointer;
+}
+
+.subsidies-page .sub-hl-bar--paid .bb-seg:not(.bb-seg-paid),
+.subsidies-page .sub-hl-bar--ordered .bb-seg:not(.bb-seg-ordered),
+.subsidies-page .sub-hl-bar--planned .bb-seg:not(.bb-seg-planned),
+.subsidies-page .sub-hl-bar--free .bb-seg:not(.bb-seg-free) {
+  filter: grayscale(1);
+  opacity: 0.28;
+}
+
+.subsidies-page .sub-hl-bar--paid .bb-seg-paid {
+  transform: scaleY(1.16);
+  filter: brightness(1.15) saturate(1.25) drop-shadow(0 0 6px rgba(34, 197, 94, 0.55));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+}
+
+.subsidies-page .sub-hl-bar--ordered .bb-seg-ordered {
+  transform: scaleY(1.16);
+  filter: brightness(1.15) saturate(1.25) drop-shadow(0 0 6px rgba(59, 130, 246, 0.55));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+}
+
+.subsidies-page .sub-hl-bar--planned .bb-seg-planned {
+  transform: scaleY(1.16);
+  filter: brightness(1.12) saturate(1.25) drop-shadow(0 0 6px rgba(245, 158, 11, 0.55));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+}
+
+.subsidies-page .sub-hl-bar--free .bb-seg-free {
+  transform: scaleY(1.16);
+  background: rgba(148, 163, 184, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.8);
+}
+
+/* ── SubsidySummaryBar ── */
+.subsidies-page .summary-item.sub-hl-active {
+  transform: scale(1.06);
+  filter: drop-shadow(0 2px 10px rgba(59, 130, 246, 0.25));
+}
+
+.subsidies-page .summary-item.sub-hl-active .summary-label,
+.subsidies-page .summary-item.sub-hl-active .summary-value {
+  font-weight: 800;
+}
+
+.subsidies-page .summary-item.sub-hl-dim {
+  filter: grayscale(1);
+  opacity: 0.28;
+}
+
+/* ── SubsidyListTable column cross-highlight ── */
+.subsidies-page.sub-hl-page--stage-budget .subsidy-main-table :is(th, td)[data-sub-col='budget'],
+.subsidies-page.sub-hl-page--stage-planned .subsidy-main-table :is(th, td)[data-sub-col='planned'],
+.subsidies-page.sub-hl-page--stage-ordered .subsidy-main-table :is(th, td)[data-sub-col='ordered'],
+.subsidies-page.sub-hl-page--stage-paid .subsidy-main-table :is(th, td)[data-sub-col='paid'] {
+  background-color: rgba(59, 130, 246, 0.08) !important;
+  font-weight: 700;
+  filter: drop-shadow(0 0 6px rgba(59, 130, 246, 0.16));
+}
+
+.v-theme--dark .subsidies-page.sub-hl-page--stage-budget .subsidy-main-table :is(th, td)[data-sub-col='budget'],
+.v-theme--dark .subsidies-page.sub-hl-page--stage-planned .subsidy-main-table :is(th, td)[data-sub-col='planned'],
+.v-theme--dark .subsidies-page.sub-hl-page--stage-ordered .subsidy-main-table :is(th, td)[data-sub-col='ordered'],
+.v-theme--dark .subsidies-page.sub-hl-page--stage-paid .subsidy-main-table :is(th, td)[data-sub-col='paid'] {
+  background-color: rgba(59, 130, 246, 0.16) !important;
+}
+
+.subsidies-page.sub-hl-page--stage-budget .subsidy-main-table :is(th, td)[data-sub-col]:not([data-sub-col='budget']),
+.subsidies-page.sub-hl-page--stage-planned .subsidy-main-table :is(th, td)[data-sub-col]:not([data-sub-col='planned']),
+.subsidies-page.sub-hl-page--stage-ordered .subsidy-main-table :is(th, td)[data-sub-col]:not([data-sub-col='ordered']),
+.subsidies-page.sub-hl-page--stage-paid .subsidy-main-table :is(th, td)[data-sub-col]:not([data-sub-col='paid']) {
+  filter: grayscale(1);
+  opacity: 0.28;
+}
+
+/* ── Detail KPI cards (.detail-kpis) ── */
+.subsidies-page.sub-hl-page--kpi-scope .detail-kpis .kpi-card {
+  filter: grayscale(1);
+  opacity: 0.28;
+}
+
+.subsidies-page.sub-hl-page--stage-budget .detail-kpis .kpi-budget,
+.subsidies-page.sub-hl-page--stage-planned .detail-kpis .kpi-plan_schedule,
+.subsidies-page.sub-hl-page--stage-work .detail-kpis .kpi-work,
+.subsidies-page.sub-hl-page--stage-ordered .detail-kpis .kpi-ordered,
+.subsidies-page.sub-hl-page--stage-contracts .detail-kpis .kpi-contracts,
+.subsidies-page.sub-hl-page--stage-delivered .detail-kpis .kpi-delivered,
+.subsidies-page.sub-hl-page--stage-delivered_unpaid .detail-kpis .kpi-delivered_unpaid,
+.subsidies-page.sub-hl-page--stage-paid .detail-kpis .kpi-paid,
+.subsidies-page.sub-hl-page--stage-free .detail-kpis .kpi-free,
+.subsidies-page.sub-hl-page--stage-redistributable .detail-kpis .kpi-redistributable,
+.subsidies-page.sub-hl-page--stage-economy .detail-kpis .kpi-economy,
+.subsidies-page.sub-hl-page--stage-balance .detail-kpis .kpi-balance {
+  filter: none;
+  opacity: 1;
+  transform: translateY(-3px) scale(1.03);
+  box-shadow: 0 10px 26px var(--crm-shadow-hover), 0 0 0 2px rgba(59, 130, 246, 0.35);
+}
+
+.v-theme--dark .subsidies-page.sub-hl-page--stage-budget .detail-kpis .kpi-budget,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-planned .detail-kpis .kpi-plan_schedule,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-work .detail-kpis .kpi-work,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-ordered .detail-kpis .kpi-ordered,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-contracts .detail-kpis .kpi-contracts,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-delivered .detail-kpis .kpi-delivered,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-delivered_unpaid .detail-kpis .kpi-delivered_unpaid,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-paid .detail-kpis .kpi-paid,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-free .detail-kpis .kpi-free,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-redistributable .detail-kpis .kpi-redistributable,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-economy .detail-kpis .kpi-economy,
+.v-theme--dark .subsidies-page.sub-hl-page--stage-balance .detail-kpis .kpi-balance {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 0 2px rgba(96, 165, 250, 0.5);
+}
+
+/* ── Type-split dots across KPI cards (Товары / Услуги / ФОТ / без типа) ── */
+.subsidies-page .detail-kpis .sub-kind-dim {
+  filter: grayscale(1);
+  opacity: 0.28;
+}
+
+.subsidies-page .detail-kpis .sub-kind-active {
+  filter: none;
+  opacity: 1;
+  transform: scale(1.05);
+  transform-origin: left center;
+  font-weight: 700;
+}
+
+.subsidies-page .detail-kpis .sub-kind-active .kpi-split-dot {
+  transform: scale(1.38);
+  filter: drop-shadow(0 0 5px rgba(59, 130, 246, 0.65));
+}
+
+/* ── FeoLevel5Panel stage legend, bar segments, and stage sum dots ── */
+.subsidies-page .feo-stage-legend__item,
+.subsidies-page .feo-stage-bar__seg,
+.subsidies-page .feo-stage-bar__sum-chip {
+  cursor: pointer;
+}
+
+.subsidies-page .sub-feo-hl--dim {
+  filter: grayscale(1);
+  opacity: 0.28;
+}
+
+.subsidies-page .feo-stage-legend__item.sub-feo-hl--active,
+.subsidies-page .feo-stage-bar__sum-chip.sub-feo-hl--active {
+  filter: drop-shadow(0 1px 6px rgba(59, 130, 246, 0.32));
+  opacity: 1;
+  transform: scale(1.06);
+  font-weight: 700;
+}
+
+.subsidies-page .feo-stage-bar__seg.sub-feo-hl--active {
+  transform: scaleY(1.18);
+  filter: brightness(1.16) saturate(1.25) drop-shadow(0 0 5px rgba(59, 130, 246, 0.45));
+  opacity: 1;
+}

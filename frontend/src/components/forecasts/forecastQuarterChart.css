@@ -1,0 +1,198 @@
+.forecast-chart-card { border-radius: 12px; }
+.forecast-chart-card .chart-mode-toggle { height: 24px; }
+.forecast-chart-card .legend-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  background: transparent;
+  color: rgba(var(--v-theme-on-surface), 0.8);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 180ms ease;
+}
+.forecast-chart-card .legend-pill--active {
+  opacity: 1;
+  font-weight: 700;
+  color: rgb(var(--v-theme-on-surface));
+  border-color: rgba(var(--v-theme-primary), 0.55);
+  background: rgba(var(--v-theme-primary), 0.1);
+}
+.forecast-chart-card .legend-pill--dimmed {
+  opacity: 0.25;
+  filter: grayscale(0.85);
+}
+.forecast-chart-card .legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.forecast-chart-card .legend-dot--contracting { background: #3B82F6; }
+.forecast-chart-card .legend-dot--payment { background: #10B981; }
+.forecast-chart-card .legend-dot--base_contracting {
+  background: repeating-linear-gradient(-45deg, rgba(59, 130, 246, 0.35), rgba(59, 130, 246, 0.35) 2px, rgba(59, 130, 246, 0.85) 2px, rgba(59, 130, 246, 0.85) 4px);
+  border: 1px solid #3B82F6;
+}
+.forecast-chart-card .legend-dot--base_payment {
+  background: repeating-linear-gradient(-45deg, rgba(16, 185, 129, 0.3), rgba(16, 185, 129, 0.3) 2px, rgba(16, 185, 129, 0.85) 2px, rgba(16, 185, 129, 0.85) 4px);
+  border: 1px solid #10B981;
+}
+.forecast-chart-card .chart-stage { display: flex; flex-direction: column; }
+.forecast-chart-card .chart-grid-area {
+  position: relative;
+  height: 158px;
+  padding-left: 50px;
+}
+.forecast-chart-card .y-grid-lines {
+  position: absolute;
+  inset: 8px 0 22px 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.forecast-chart-card .y-grid-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.forecast-chart-card .y-tick-label {
+  width: 44px;
+  text-align: right;
+  font-size: 10.5px;
+  color: rgba(var(--v-theme-on-surface), 0.56);
+  font-variant-numeric: tabular-nums;
+}
+.forecast-chart-card .y-grid-line {
+  flex: 1;
+  border-top: 1px dashed rgba(var(--v-theme-on-surface), 0.12);
+}
+.forecast-chart-card .quarters-row {
+  position: relative;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  z-index: 1;
+}
+.forecast-chart-card .quarter-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  padding: 8px 4px 22px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 180ms ease;
+}
+.forecast-chart-card .quarter-col--active {
+  background: rgba(var(--v-theme-primary), 0.08);
+  box-shadow: inset 0 0 0 1px rgba(var(--v-theme-primary), 0.28);
+}
+.forecast-chart-card .quarter-col--dimmed {
+  opacity: 0.25;
+  filter: grayscale(0.85);
+}
+.forecast-chart-card .bars-cluster {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+}
+.forecast-chart-card .bar-slot {
+  flex: 1;
+  max-width: 24px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  position: relative;
+}
+.forecast-chart-card .bar-value-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  margin-bottom: 2px;
+  white-space: nowrap;
+  color: rgb(var(--v-theme-on-surface));
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 150ms ease, transform 150ms ease;
+  pointer-events: none;
+}
+.forecast-chart-card .bar-value-tag--visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+.forecast-chart-card .bar-track {
+  width: 100%;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+}
+.forecast-chart-card .bar-fill {
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  transform-origin: bottom center;
+  transition: all 180ms ease;
+}
+.forecast-chart-card .bar-fill--contracting { background: linear-gradient(180deg, #60A5FA 0%, #2563EB 100%); }
+.forecast-chart-card .bar-fill--payment { background: linear-gradient(180deg, #34D399 0%, #059669 100%); }
+.forecast-chart-card .bar-fill--base_contracting {
+  background: repeating-linear-gradient(-45deg, rgba(59, 130, 246, 0.25), rgba(59, 130, 246, 0.25) 4px, rgba(59, 130, 246, 0.6) 4px, rgba(59, 130, 246, 0.6) 8px);
+  border: 1.5px solid #3B82F6;
+  border-bottom: none;
+}
+.forecast-chart-card .bar-fill--base_payment {
+  background: repeating-linear-gradient(-45deg, rgba(16, 185, 129, 0.22), rgba(16, 185, 129, 0.22) 4px, rgba(16, 185, 129, 0.58) 4px, rgba(16, 185, 129, 0.58) 8px);
+  border: 1.5px solid #10B981;
+  border-bottom: none;
+}
+.forecast-chart-card .bar-fill--active {
+  opacity: 1;
+  filter: brightness(1.08) drop-shadow(0 3px 8px rgba(0, 0, 0, 0.24));
+  transform: scaleY(1.02);
+}
+.forecast-chart-card .bar-fill--dimmed {
+  opacity: 0.25;
+  filter: grayscale(0.85);
+}
+.forecast-chart-card .quarter-x-label {
+  position: absolute;
+  bottom: 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  transition: color 180ms ease;
+}
+.forecast-chart-card .quarter-x-label--active {
+  color: rgb(var(--v-theme-primary));
+  font-weight: 800;
+}
+.forecast-chart-card .chart-readout {
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  font-size: 11.5px;
+}
+.forecast-chart-card .readout-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: opacity 160ms ease, filter 160ms ease;
+}
+.forecast-chart-card .readout-chip--active { font-weight: 600; opacity: 1; }
+.forecast-chart-card .readout-chip--dimmed { opacity: 0.35; filter: grayscale(0.7); }

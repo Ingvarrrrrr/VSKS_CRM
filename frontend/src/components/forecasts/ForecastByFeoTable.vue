@@ -47,18 +47,23 @@
 
     <!-- Table -->
     <div class="feo-table-wrap">
-      <table class="feo-table">
+      <table class="feo-table" @mouseleave="clearFeoHover">
         <thead>
           <tr>
-            <th class="sticky-col col-name" rowspan="2">Статья ФЭО</th>
-            <th class="col-num" rowspan="2">План на год</th>
-            <th class="col-mode" rowspan="2">Способ расчёта</th>
-            <th class="col-kind" rowspan="2">Показатель</th>
+            <th class="sticky-col col-name" rowspan="2" @mouseenter="clearFeoHover">Статья ФЭО</th>
+            <th class="col-num" rowspan="2" @mouseenter="clearFeoHover">План на год</th>
+            <th class="col-mode" rowspan="2" @mouseenter="clearFeoHover">Способ расчёта</th>
+            <th class="col-kind" rowspan="2" @mouseenter="clearFeoHover">Показатель</th>
 
             <template v-for="(qLabel, qi) in QUARTER_LABELS" :key="`qh-${qi}`">
               <th
                 :colspan="expandedQuarters.has(qi) ? 4 : 1"
                 class="col-quarter-group"
+                :class="{
+                  'col-quarter-group--active': isQuarterColActive(qi),
+                  'col-cross-dimmed': hoveredColKey !== null && !isQuarterColActive(qi),
+                }"
+                @mouseenter="setFeoHover(`qt-${qi}`, null, null)"
               >
                 <div class="d-flex align-center justify-center ga-1">
                   <span>{{ qLabel }}</span>
@@ -74,7 +79,13 @@
               </th>
             </template>
 
-            <th class="col-num col-year-total" rowspan="2">Итого год</th>
+            <th
+              rowspan="2"
+              :class="feoColClass('year-total', 'col-num col-year-total')"
+              @mouseenter="setFeoHover('year-total', null, null)"
+            >
+              Итого год
+            </th>
           </tr>
           <tr>
             <template v-for="(qLabel, qi) in QUARTER_LABELS" :key="`qsub-${qi}`">
@@ -82,13 +93,25 @@
                 <th
                   v-for="mIdx in QUARTER_MONTH_INDICES[qi]"
                   :key="`mh-${mIdx}`"
-                  class="col-month"
+                  :class="feoColClass(`m-${mIdx}`, 'col-month')"
+                  @mouseenter="setFeoHover(`m-${mIdx}`, null, null)"
                 >
                   {{ MONTH_SHORT_NAMES[mIdx] }}
                 </th>
-                <th class="col-q-total">Итого {{ qLabel }}</th>
+                <th
+                  :class="feoColClass(`qt-${qi}`, 'col-q-total')"
+                  @mouseenter="setFeoHover(`qt-${qi}`, null, null)"
+                >
+                  Итого {{ qLabel }}
+                </th>
               </template>
-              <th v-else class="col-q-collapsed">Итого {{ qLabel }}</th>
+              <th
+                v-else
+                :class="feoColClass(`qt-${qi}`, 'col-q-collapsed')"
+                @mouseenter="setFeoHover(`qt-${qi}`, null, null)"
+              >
+                Итого {{ qLabel }}
+              </th>
             </template>
           </tr>
         </thead>
@@ -102,10 +125,17 @@
                 item.is_group ? 'row-group' : 'row-leaf',
                 (item.balance_warning || item.timing_warning) ? 'row-warning' : '',
                 kind === 'payment' && rowFilter === 'both' ? 'row-pair-end' : '',
+                hoveredRowKey === `${item.id}-${kind}` ? 'row-cross-active' : '',
               ]"
             >
               <!-- Статья ФЭО (rowspan=2 при режиме Оба) -->
-              <td v-if="kIdx === 0" :rowspan="activeKinds.length" class="sticky-col col-name">
+              <td
+                v-if="kIdx === 0"
+                :rowspan="activeKinds.length"
+                class="sticky-col col-name"
+                :class="{ 'row-cross-parent': hoveredItemId === item.id }"
+                @mouseenter="setFeoHover(null, item.id, activeKinds[0])"
+              >
                 <div class="d-flex align-start ga-1" :style="{ paddingLeft: `${Math.min(item.level, 5) * 14}px` }">
                   <v-btn
                     v-if="item.is_group"
@@ -174,12 +204,24 @@
               </td>
 
               <!-- План на год -->
-              <td v-if="kIdx === 0" :rowspan="activeKinds.length" class="col-num font-weight-medium">
+              <td
+                v-if="kIdx === 0"
+                :rowspan="activeKinds.length"
+                class="col-num font-weight-medium"
+                :class="{ 'row-cross-parent': hoveredItemId === item.id }"
+                @mouseenter="setFeoHover(null, item.id, activeKinds[0])"
+              >
                 {{ formatRub(item.annual_plan) }}
               </td>
 
               <!-- Способ расчёта -->
-              <td v-if="kIdx === 0" :rowspan="activeKinds.length" class="col-mode">
+              <td
+                v-if="kIdx === 0"
+                :rowspan="activeKinds.length"
+                class="col-mode"
+                :class="{ 'row-cross-parent': hoveredItemId === item.id }"
+                @mouseenter="setFeoHover(null, item.id, activeKinds[0])"
+              >
                 <v-select
                   v-if="!item.is_group"
                   :model-value="item.mode"
@@ -194,10 +236,14 @@
                   @update:model-value="(val) => onModeChange(item, val)"
                 />
                 <span v-else class="text-caption text-medium-emphasis">Группа</span>
+                <ForecastItemBaseInfo
+                  v-if="itemBaseComparison(item.id)"
+                  :comparison="itemBaseComparison(item.id)!"
+                />
               </td>
 
               <!-- Показатель -->
-              <td class="col-kind">
+              <td class="col-kind" @mouseenter="setFeoHover(null, item.id, kind)">
                 <span
                   class="kind-pill"
                   :class="kind === 'contracting' ? 'kind-pill--c' : 'kind-pill--p'"
@@ -212,8 +258,8 @@
                   <td
                     v-for="mIdx in QUARTER_MONTH_INDICES[qi]"
                     :key="`mcell-${item.id}-${kind}-${mIdx}`"
-                    class="col-num col-month-cell"
-                    :class="{ 'cell-editable': !item.is_group }"
+                    :class="feoColClass(`m-${mIdx}`, !item.is_group ? 'col-num col-month-cell cell-editable' : 'col-num col-month-cell')"
+                    @mouseenter="setFeoHover(`m-${mIdx}`, item.id, kind)"
                     @click="!item.is_group && startEditCell(item, kind, mIdx)"
                   >
                     <input
@@ -233,19 +279,26 @@
                       {{ formatRub(monthVal(item, kind, mIdx)) }}
                     </span>
                   </td>
-                  <td class="col-num col-q-total-cell font-weight-medium">
+                  <td
+                    :class="feoColClass(`qt-${qi}`, 'col-num col-q-total-cell font-weight-medium')"
+                    @mouseenter="setFeoHover(`qt-${qi}`, item.id, kind)"
+                  >
                     {{ formatRub(quarterVal(item, kind, qi)) }}
                   </td>
                 </template>
-                <td v-else class="col-num">
+                <td
+                  v-else
+                  :class="feoColClass(`qt-${qi}`, 'col-num')"
+                  @mouseenter="setFeoHover(`qt-${qi}`, item.id, kind)"
+                >
                   {{ formatRub(quarterVal(item, kind, qi)) }}
                 </td>
               </template>
 
               <!-- Итого год -->
               <td
-                class="col-num col-year-total font-weight-bold"
-                :class="item.balance_warning ? 'text-error' : ''"
+                :class="feoColClass('year-total', item.balance_warning ? 'col-num col-year-total font-weight-bold text-error' : 'col-num col-year-total font-weight-bold')"
+                @mouseenter="setFeoHover('year-total', item.id, kind)"
               >
                 {{ formatRub(totalVal(item, kind)) }}
               </td>
@@ -262,30 +315,45 @@
         <!-- Итоговая строка по прогнозу -->
         <tfoot v-if="summary">
           <tr v-for="(kind, kIdx) in activeKinds" :key="`foot-${kind}`" class="row-footer">
-            <td v-if="kIdx === 0" :rowspan="activeKinds.length" class="sticky-col col-name font-weight-bold">
+            <td v-if="kIdx === 0" :rowspan="activeKinds.length" class="sticky-col col-name font-weight-bold" @mouseenter="clearFeoHover">
               ИТОГО ПО ПРОГНОЗУ
             </td>
-            <td v-if="kIdx === 0" :rowspan="activeKinds.length" class="col-num font-weight-bold">
+            <td v-if="kIdx === 0" :rowspan="activeKinds.length" class="col-num font-weight-bold" @mouseenter="clearFeoHover">
               {{ formatRub(totalAnnualPlan) }}
             </td>
-            <td v-if="kIdx === 0" :rowspan="activeKinds.length" />
-            <td class="col-kind font-weight-bold">
+            <td v-if="kIdx === 0" :rowspan="activeKinds.length" @mouseenter="clearFeoHover" />
+            <td class="col-kind font-weight-bold" @mouseenter="clearFeoHover">
               {{ kind === 'contracting' ? 'Контрактация' : 'Оплата' }}
             </td>
             <template v-for="(_, qi) in QUARTER_LABELS" :key="`f-${kind}-${qi}`">
               <template v-if="expandedQuarters.has(qi)">
-                <td v-for="mIdx in QUARTER_MONTH_INDICES[qi]" :key="`fm-${kind}-${mIdx}`" class="col-num font-weight-bold">
+                <td
+                  v-for="mIdx in QUARTER_MONTH_INDICES[qi]"
+                  :key="`fm-${kind}-${mIdx}`"
+                  :class="feoColClass(`m-${mIdx}`, 'col-num font-weight-bold')"
+                  @mouseenter="setFeoHover(`m-${mIdx}`, null, null)"
+                >
                   {{ formatRub(summaryMonthVal(kind, mIdx)) }}
                 </td>
-                <td class="col-num col-q-total-cell font-weight-bold">
+                <td
+                  :class="feoColClass(`qt-${qi}`, 'col-num col-q-total-cell font-weight-bold')"
+                  @mouseenter="setFeoHover(`qt-${qi}`, null, null)"
+                >
                   {{ formatRub(summaryQuarterVal(kind, qi)) }}
                 </td>
               </template>
-              <td v-else class="col-num font-weight-bold">
+              <td
+                v-else
+                :class="feoColClass(`qt-${qi}`, 'col-num font-weight-bold')"
+                @mouseenter="setFeoHover(`qt-${qi}`, null, null)"
+              >
                 {{ formatRub(summaryQuarterVal(kind, qi)) }}
               </td>
             </template>
-            <td class="col-num col-year-total font-weight-bold">
+            <td
+              :class="feoColClass('year-total', 'col-num col-year-total font-weight-bold')"
+              @mouseenter="setFeoHover('year-total', null, null)"
+            >
               {{ formatRub(kind === 'contracting' ? summary.contracting_total : summary.payment_total) }}
             </td>
           </tr>
@@ -296,8 +364,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
-import type { ForecastItem, ForecastItemMode, ForecastSummaryBlock, PatchForecastItemPayload } from '@/api/forecasts'
+import { computed, ref } from 'vue'
+import type {
+  BaseComparisonOut,
+  BaseItemComparison,
+  ForecastItem,
+  ForecastItemMode,
+  ForecastSummaryBlock,
+  PatchForecastItemPayload,
+} from '@/api/forecasts'
+import ForecastItemBaseInfo from './ForecastItemBaseInfo.vue'
+import { useFeoTableInteractions, type FeoRowKind } from './useFeoTableInteractions'
 import {
   ITEM_TYPE_COLORS,
   ITEM_TYPE_LABELS,
@@ -315,17 +392,34 @@ const props = defineProps<{
   summary: ForecastSummaryBlock | null | undefined
   totalAnnualPlan: number
   savingItemId?: number | null
+  baseComparison?: BaseComparisonOut | null
 }>()
 
 const emit = defineEmits<{
   (e: 'patch-item', itemId: number, payload: PatchForecastItemPayload): void
 }>()
 
-type RowKind = 'contracting' | 'payment'
+type RowKind = FeoRowKind
 
 const rowFilter = ref<'both' | RowKind>('both')
 const searchQuery = ref('')
 const expandedQuarters = ref<Set<number>>(new Set())
+const activeInputRef = ref<HTMLInputElement[] | null>(null)
+
+const {
+  hoveredColKey,
+  hoveredRowKey,
+  hoveredItemId,
+  setFeoHover,
+  clearFeoHover,
+  isQuarterColActive,
+  feoColClass,
+  editingValue,
+  isEditing,
+  startEditCell,
+  cancelEdit,
+  commitEdit,
+} = useFeoTableInteractions(activeInputRef, (itemId, payload) => emit('patch-item', itemId, payload))
 
 const {
   expandedGroups,
@@ -397,48 +491,7 @@ function onModeChange(item: ForecastItem, mode: ForecastItemMode) {
   emit('patch-item', item.id, { mode })
 }
 
-// ── Inline month editing ──
-const editingKey = ref<string | null>(null)
-const editingValue = ref<string>('')
-const originalValue = ref<number>(0)
-const activeInputRef = ref<HTMLInputElement[] | null>(null)
-
-function isEditing(itemId: number, kind: RowKind, mIdx: number): boolean {
-  return editingKey.value === `${itemId}:${kind}:${mIdx}`
-}
-
-async function startEditCell(item: ForecastItem, kind: RowKind, mIdx: number) {
-  const cur = monthVal(item, kind, mIdx)
-  editingKey.value = `${item.id}:${kind}:${mIdx}`
-  originalValue.value = Math.round(cur)
-  editingValue.value = String(Math.round(cur))
-  await nextTick()
-  const inp = activeInputRef.value?.[0]
-  if (inp) {
-    inp.focus()
-    inp.select()
-  }
-}
-
-function cancelEdit() {
-  editingKey.value = null
-}
-
-function commitEdit(item: ForecastItem, kind: RowKind, mIdx: number) {
-  const key = `${item.id}:${kind}:${mIdx}`
-  if (editingKey.value !== key) return
-  editingKey.value = null
-  const parsed = Number(editingValue.value)
-  if (Number.isNaN(parsed) || parsed < 0) return
-  if (Math.round(parsed) === Math.round(originalValue.value)) return
-
-  const base = kind === 'contracting' ? [...item.contracting_months] : [...item.payment_months]
-  while (base.length < 12) base.push(0)
-  base[mIdx] = parsed
-  if (kind === 'contracting') {
-    emit('patch-item', item.id, { contracting_months: base })
-  } else {
-    emit('patch-item', item.id, { payment_months: base })
-  }
+function itemBaseComparison(itemId: number): BaseItemComparison | null {
+  return props.baseComparison?.by_item?.[String(itemId)] || null
 }
 </script>

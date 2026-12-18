@@ -210,6 +210,69 @@ class ForecastSourceSubsidyOut(BaseModel):
     weight: float = 1.0
 
 
+class BaseYearMeta(BaseModel):
+    subsidy_id: int
+    name: str
+    year: int
+    weight: float = 1.0
+    total_base: float = 0.0
+    goods_base: float = 0.0
+    services_base: float = 0.0
+    base_source: Literal["budget", "fact"] = "fact"
+
+
+class BasePeriodComparisonRow(BaseModel):
+    key: str
+    label: str
+    quarter: int
+    month: Optional[int] = None
+    is_quarter: bool = False
+    forecast_contracting: float = 0.0
+    forecast_contracting_pct: float = 0.0
+    base_avg_contracting_pct: float = 0.0
+    base_by_year_contracting_pct: Dict[str, float] = Field(default_factory=dict)
+    forecast_payment: float = 0.0
+    forecast_payment_pct: float = 0.0
+    base_avg_payment_pct: float = 0.0
+    base_by_year_payment_pct: Dict[str, float] = Field(default_factory=dict)
+    explanation: str = ""
+
+
+class BaseTypeQuarterRow(BaseModel):
+    item_type: str
+    item_type_label: str
+    quarter: int
+    period_label: str
+    annual_plan: float = 0.0
+    forecast_contracting: float = 0.0
+    forecast_contracting_pct: float = 0.0
+    base_avg_contracting_pct: float = 0.0
+    base_by_year_contracting_pct: Dict[str, float] = Field(default_factory=dict)
+    forecast_payment: float = 0.0
+    forecast_payment_pct: float = 0.0
+    base_avg_payment_pct: float = 0.0
+    base_by_year_payment_pct: Dict[str, float] = Field(default_factory=dict)
+    explanation: str = ""
+
+
+class BaseItemComparison(BaseModel):
+    item_id: int
+    base_annual_amount: float = 0.0
+    forecast_q_contracting_pct: List[float] = Field(default_factory=lambda: [0.0] * 4)
+    forecast_q_payment_pct: List[float] = Field(default_factory=lambda: [0.0] * 4)
+    base_q_contracting_pct: List[float] = Field(default_factory=lambda: [0.0] * 4)
+    base_q_payment_pct: List[float] = Field(default_factory=lambda: [0.0] * 4)
+    explanation: str = ""
+
+
+class BaseComparisonOut(BaseModel):
+    annual_plan: float = 0.0
+    years: List[BaseYearMeta] = Field(default_factory=list)
+    periods_cumulative: List[BasePeriodComparisonRow] = Field(default_factory=list)
+    by_type_cumulative: List[BaseTypeQuarterRow] = Field(default_factory=list)
+    by_item: Dict[str, BaseItemComparison] = Field(default_factory=dict)
+
+
 class ForecastListItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -255,3 +318,4 @@ class ForecastDetailOut(BaseModel):
     summary: ForecastSummaryOut
     by_period: List[ForecastQuarterNodeOut]
     source_subsidies: List[ForecastSourceSubsidyOut] = Field(default_factory=list)
+    base_comparison: Optional[BaseComparisonOut] = None

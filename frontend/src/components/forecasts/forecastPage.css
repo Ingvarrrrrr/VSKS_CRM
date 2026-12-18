@@ -1,0 +1,38 @@
+.forecasts-page {
+  padding: 20px 24px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.forecasts-page .scenarios-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+.forecasts-page .scenario-card {
+  border-radius: 12px;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.12s;
+}
+.forecasts-page .scenario-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(var(--v-theme-primary), 0.45);
+}
+.forecasts-page .scenario-card--active {
+  border-color: rgb(var(--v-theme-primary)) !important;
+  box-shadow: 0 0 0 2px rgba(var(--v-theme-primary), 0.18);
+  background: rgba(var(--v-theme-primary), 0.04);
+}
+.forecasts-page .kpi-box {
+  border-radius: 12px;
+}
+.forecasts-page .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.forecasts-page .dot--goods {
+  background: #3B82F6;
+}
+.forecasts-page .dot--services {
+  background: #10B981;
+}

@@ -103,13 +103,79 @@ export interface ForecastPeriodQuarter {
   months: ForecastPeriodMonth[]
 }
 
+export interface BaseYearMeta {
+  subsidy_id: number
+  name: string
+  year: number
+  weight: number
+  total_base: number
+  goods_base: number
+  services_base: number
+  base_source: 'budget' | 'fact'
+}
+
+export interface BasePeriodComparisonRow {
+  key: string            // 'Q1'..'Q4' | 'M1'..'M12'
+  label: string          // 'Q1 (1 квартал)' | 'Январь' ...
+  quarter: number        // 1..4
+  month: number | null   // 1..12 or null
+  is_quarter: boolean
+  forecast_contracting: number
+  forecast_contracting_pct: number
+  base_avg_contracting_pct: number
+  base_by_year_contracting_pct: Record<string, number>
+  forecast_payment: number
+  forecast_payment_pct: number
+  base_avg_payment_pct: number
+  base_by_year_payment_pct: Record<string, number>
+  explanation: string
+}
+
+export interface BaseTypeQuarterRow {
+  item_type: 'goods' | 'services' | 'total'
+  item_type_label: string
+  quarter: number
+  period_label: string
+  annual_plan: number
+  forecast_contracting: number
+  forecast_contracting_pct: number
+  base_avg_contracting_pct: number
+  base_by_year_contracting_pct: Record<string, number>
+  forecast_payment: number
+  forecast_payment_pct: number
+  base_avg_payment_pct: number
+  base_by_year_payment_pct: Record<string, number>
+  explanation: string
+}
+
+export interface BaseItemComparison {
+  item_id: number
+  base_annual_amount: number
+  forecast_q_contracting_pct: number[] // [Q1, Q2, Q3, Q4]
+  forecast_q_payment_pct: number[]
+  base_q_contracting_pct: number[]
+  base_q_payment_pct: number[]
+  explanation: string
+}
+
+export interface BaseComparisonOut {
+  annual_plan: number
+  years: BaseYearMeta[]
+  periods_cumulative: BasePeriodComparisonRow[]
+  by_type_cumulative: BaseTypeQuarterRow[]
+  by_item: Record<string, BaseItemComparison>
+}
+
 export interface ForecastDetail extends ForecastSummary {
   exclude_payroll: boolean
   warnings: string[]
   items: ForecastItem[]
   summary: ForecastSummaryBlock
   by_period: ForecastPeriodQuarter[]
+  base_comparison?: BaseComparisonOut | null
 }
+
+export type BudgetForecastDetail = ForecastDetail
 
 export interface CreateForecastPayload {
   name: string

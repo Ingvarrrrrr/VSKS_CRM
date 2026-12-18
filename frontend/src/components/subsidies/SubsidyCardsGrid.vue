@@ -56,21 +56,36 @@
            07-dnr-feo-cards/PLAN.md шаг 1, решение №3) — проверяется ПЕРВЫМ:
            не путать с isBudgetUndefined (та же пустая плитка, но другая
            причина — бюджет честно не задан, а не «ФЭО вообще не вводили»). -->
-      <div class="sc-budget" :class="{ 'sc-budget--undefined': isFeoNotEntered(s) || isBudgetUndefined(s) }">
+      <div class="sc-budget" data-sub-stage="budget" :class="{ 'sc-budget--undefined': isFeoNotEntered(s) || isBudgetUndefined(s), 'sub-hl-active': hoveredStage === 'budget' && !hoveredKind }">
         {{ isFeoNotEntered(s) ? 'ФЭО не введено' : (isBudgetUndefined(s) ? 'Бюджет не определён' : formatCurrencyShort(displayBudget(s))) }}
       </div>
-      <div v-if="!isFeoNotEntered(s) && !isBudgetUndefined(s)" class="sc-budget-label">{{ (s.feo_budget_total || 0) > 0 ? 'Бюджет ФЭО (расчёт)' : 'Бюджет' }}</div>
+      <div v-if="!isFeoNotEntered(s) && !isBudgetUndefined(s)" class="sc-budget-label" data-sub-stage="budget">{{ (s.feo_budget_total || 0) > 0 ? 'Бюджет ФЭО (расчёт)' : 'Бюджет' }}</div>
 
       <div class="sc-mini-row">
-        <div class="sc-mini" title="Запланировано (план ФЭО + заявки) — то же, что «Запланировано» на шкале ниже">
+        <div
+          class="sc-mini"
+          data-sub-stage="planned"
+          :class="stageHighlightClass('planned', CARD_MINI_STAGES)"
+          title="Запланировано (план ФЭО + заявки) — то же, что «Запланировано» на шкале ниже"
+        >
           <div class="sc-mini-label">Запланировано</div>
           <div class="sc-mini-val" style="color:#F59E0B">{{ formatCurrencyShort(s.planned) }}</div>
         </div>
-        <div class="sc-mini" title="Закупки в статусе «Заказано» — заказ размещён, поставка не завершена">
+        <div
+          class="sc-mini"
+          data-sub-stage="ordered"
+          :class="stageHighlightClass('ordered', CARD_MINI_STAGES)"
+          title="Закупки в статусе «Заказано» — заказ размещён, поставка не завершена"
+        >
           <div class="sc-mini-label">Заказано</div>
           <div class="sc-mini-val" style="color:#3B82F6">{{ formatCurrencyShort(s.ordered) }}</div>
         </div>
-        <div class="sc-mini" title="Закупки в статусе «Оплачено» — фактически оплаченные суммы">
+        <div
+          class="sc-mini"
+          data-sub-stage="paid"
+          :class="stageHighlightClass('paid', CARD_MINI_STAGES)"
+          title="Закупки в статусе «Оплачено» — фактически оплаченные суммы"
+        >
           <div class="sc-mini-label">Оплачено</div>
           <div class="sc-mini-val" style="color:var(--color-paid)">{{ formatCurrencyShort(s.paid) }}</div>
         </div>
@@ -80,21 +95,23 @@
         :model-value="pct(s.planned, displayBudget(s))"
         :color="progressColor(pct(s.planned, displayBudget(s)))"
         height="6" rounded class="mt-3"
+        data-sub-stage="planned"
       />
-      <BudgetBar
-        class="mt-3"
-        hide-legend
-        hide-name
-        :subsidy="{
-          id: s.id,
-          name: s.name,
-          budget: displayBudget(s),
-          planned: s.planned,
-          contracted: s.contracted,
-          paid: s.paid,
-          ordered: s.ordered,
-        }"
-      />
+      <div class="sub-budget-bar-wrap mt-3" :class="budgetBarHighlightClass">
+        <BudgetBar
+          hide-legend
+          hide-name
+          :subsidy="{
+            id: s.id,
+            name: s.name,
+            budget: displayBudget(s),
+            planned: s.planned,
+            contracted: s.contracted,
+            paid: s.paid,
+            ordered: s.ordered,
+          }"
+        />
+      </div>
       <!-- Кликабельна (владелец 07.10.2026, решение №6, план .planning/quick/
            2026-10-07-dnr-feo-cards/PLAN.md шаг 5): выбирает субсидию и
            включает «Где превышение» (useExcessDrilldown.ts) по всей субсидии
@@ -135,7 +152,7 @@
         <span>{{ s.contractor_name }}</span>
       </div>
       <div class="sc-footer">
-        <div class="sc-pct">{{ pct(s.planned, displayBudget(s)) }}% запланировано</div>
+        <div class="sc-pct" data-sub-stage="planned" :class="stageHighlightClass('planned', CARD_MINI_STAGES)">{{ pct(s.planned, displayBudget(s)) }}% запланировано</div>
         <div class="sc-feo-badge" :class="s.feo_filled ? 'sc-feo-badge--ok' : 'sc-feo-badge--no'">
           <v-icon :icon="s.feo_filled ? 'mdi-check-circle' : 'mdi-circle-outline'" size="14" class="mr-1" />
           ФЭО
@@ -150,12 +167,18 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import BudgetBar from '@/components/BudgetBar.vue'
 import { formatCurrencyShort } from '@/composables/subsidies/format'
 import { useSubsidyDetailCtx } from '@/composables/subsidies/useSubsidyDetail'
 import { useSubsidyList } from '@/composables/subsidies/useSubsidyList'
 import { useSubsidyApprovers } from '@/composables/subsidies/useSubsidyApprovers'
 import { useSubsidyTemplates } from '@/composables/subsidies/useSubsidyTemplates'
+import {
+  stageHighlightClass,
+  useSubsidyCrossHighlight,
+  type SubsidyStageKey,
+} from '@/components/subsidies/useSubsidyCrossHighlight'
 // «Где превышение» по всей субсидии (владелец 07.10.2026, план .planning/
 // quick/2026-10-07-dnr-feo-cards/PLAN.md шаг 5) — singleton уже построен
 // SubsidiesView.vue с ctx (см. её докстринг про порядок монтирования), здесь
@@ -176,6 +199,15 @@ const {
 const { openApproversDialog } = useSubsidyApprovers()
 const { openTemplateDialog, contractTemplates } = useSubsidyTemplates()
 const excessDrilldown = useExcessDrilldown()
+const { hoveredStage, hoveredKind } = useSubsidyCrossHighlight()
+
+const CARD_MINI_STAGES: SubsidyStageKey[] = ['planned', 'ordered', 'paid']
+const BAR_STAGES = new Set<SubsidyStageKey>(['paid', 'ordered', 'planned', 'free'])
+const budgetBarHighlightClass = computed(() => {
+  if (hoveredKind.value) return ''
+  const s = hoveredStage.value
+  return s && BAR_STAGES.has(s) ? `sub-hl-bar--${s}` : ''
+})
 
 // Плашка «ФЭО > план / ФЭО < план» на плитке (владелец 07.10.2026, решение
 // №6) — выбирает субсидию (если ещё не выбрана — ctx.toggleSelect переключает,

@@ -93,7 +93,7 @@ def build_forecast_cumulative_sheets(
         sheet_title=SHEET_FORECAST_EVENTS,
         title_prefix="Кварталы по мероприятиям и уровням ФЭО",
     )
-    _build_sheet3_feo_levels(
+    levels_meta = _build_sheet3_feo_levels(
         ws_levels,
         forecast_name,
         target_year,
@@ -110,4 +110,5 @@ def build_forecast_cumulative_sheets(
         "sheet_name": SHEET_FORECAST_EVENTS,
         "active_types": active_types,
         "q_ranges": s2_q_ranges,
+        "levels_meta": levels_meta,
     }

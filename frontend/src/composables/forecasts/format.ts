@@ -1,4 +1,4 @@
-import type { ForecastItemMode, ForecastItemType, ForecastSourceType } from '@/api/forecasts'
+import type { BaseYearMeta, ForecastItemMode, ForecastItemType, ForecastSourceType } from '@/api/forecasts'
 
 export const MONTH_SHORT_NAMES = [
   'Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн',
@@ -69,4 +69,33 @@ export function formatRubCompact(v: number | null | undefined): string {
 export function formatPercent(part: number, total: number): string {
   if (!total || total <= 0) return '0%'
   return `${Math.round((part / total) * 100)}%`
+}
+
+export function formatPctValue(v: number | null | undefined): string {
+  if (v === null || v === undefined) return '—'
+  const num = Number(v)
+  if (Number.isNaN(num)) return '—'
+  const rounded = Math.round(num * 10) / 10
+  return `${rounded.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%`
+}
+
+export function formatBaseSourceLabel(source: 'budget' | 'fact' | string): string {
+  return source === 'fact' ? 'факт' : 'план'
+}
+
+export function formatBaseYearsBreakdown(
+  byYear: Record<string, number> | null | undefined,
+  years: BaseYearMeta[] | undefined,
+): string {
+  if (!byYear) return ''
+  const orderedYears = years && years.length > 0
+    ? [...years].sort((a, b) => a.year - b.year).map(y => String(y.year))
+    : Object.keys(byYear).sort()
+  const parts: string[] = []
+  for (const yr of orderedYears) {
+    if (yr in byYear) {
+      parts.push(`${yr}: ${formatPctValue(byYear[yr])}`)
+    }
+  }
+  return parts.join(' · ')
 }

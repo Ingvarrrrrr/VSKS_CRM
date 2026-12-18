@@ -1,6 +1,6 @@
 <template>
   <v-data-table
-    :headers="subsidyTableHeaders"
+    :headers="interactiveHeaders"
     :items="filteredSubsidies"
     density="compact"
     :items-per-page="25"
@@ -111,12 +111,27 @@ import { useSubsidyList } from '@/composables/subsidies/useSubsidyList'
 import { useSubsidyApprovers } from '@/composables/subsidies/useSubsidyApprovers'
 import { useSubsidyTemplates } from '@/composables/subsidies/useSubsidyTemplates'
 import { useCellMarks } from '@/composables/useCellMarks'
+import type { SubsidyStageKey } from '@/components/subsidies/useSubsidyCrossHighlight'
 
 const ctx = useSubsidyDetailCtx()
 // useSubsidyList() без ctx — переиспользует singleton SubsidiesView.vue, см.
 // докстринг в SubsidyListHeader.vue (владелец, 29.09: переключатель вид не
 // работал до F5, т.к. этот вызов с другим ctx пересобирал отдельный API).
 const { filteredSubsidies, subsidyTableHeaders, displayBudget, isBudgetUndefined } = useSubsidyList()
+
+const COLUMN_STAGE_MAP: Record<string, SubsidyStageKey> = {
+  feo_budget_total: 'budget',
+  planned: 'planned',
+  ordered: 'ordered',
+  paid: 'paid',
+}
+
+const interactiveHeaders = subsidyTableHeaders.map((h) => {
+  const stage = COLUMN_STAGE_MAP[h.key]
+  if (!stage) return h
+  const attrs = { 'data-sub-col': stage, 'data-sub-stage': stage }
+  return { ...h, headerProps: attrs, cellProps: attrs }
+})
 const { openApproversDialog } = useSubsidyApprovers()
 const { openTemplateDialog, contractTemplates } = useSubsidyTemplates()
 const { loadMarks, getRowMarkClasses, getRowMarkStyle } = useCellMarks()

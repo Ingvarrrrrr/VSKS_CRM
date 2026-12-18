@@ -18,6 +18,7 @@
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
   border-right: 1px solid rgba(var(--v-theme-on-surface), 0.06);
   vertical-align: middle;
+  transition: opacity 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
 .feo-forecast-card .feo-table thead th {
   position: sticky;
@@ -58,7 +59,11 @@
 }
 .feo-forecast-card .col-quarter-group {
   text-align: center;
-  background: rgba(var(--v-theme-primary), 0.06) !important;
+  background: linear-gradient(rgba(var(--v-theme-primary), 0.06), rgba(var(--v-theme-primary), 0.06)), rgb(var(--v-theme-surface)) !important;
+}
+.feo-forecast-card .col-quarter-group--active {
+  background: linear-gradient(rgba(var(--v-theme-primary), 0.14), rgba(var(--v-theme-primary), 0.14)), rgb(var(--v-theme-surface)) !important;
+  box-shadow: inset 0 -2px 0 rgb(var(--v-theme-primary));
 }
 .feo-forecast-card .col-month {
   min-width: 96px;
@@ -70,6 +75,35 @@
 }
 .feo-forecast-card .col-year-total {
   background: rgba(var(--v-theme-on-surface), 0.03);
+}
+.feo-forecast-card .feo-table tbody tr.row-cross-active td:not(.sticky-col) {
+  background-color: rgba(var(--v-theme-primary), 0.065);
+}
+.feo-forecast-card .feo-table td.row-cross-parent {
+  background-color: rgba(var(--v-theme-primary), 0.045);
+}
+.feo-forecast-card .feo-table td.sticky-col.row-cross-parent {
+  background: linear-gradient(rgba(var(--v-theme-primary), 0.065), rgba(var(--v-theme-primary), 0.065)), rgb(var(--v-theme-surface));
+}
+.feo-forecast-card .feo-table th.col-cross-active,
+.feo-forecast-card .feo-table td.col-cross-active {
+  background-color: rgba(var(--v-theme-primary), 0.09) !important;
+}
+.feo-forecast-card .feo-table thead th.col-cross-active {
+  background: linear-gradient(rgba(var(--v-theme-primary), 0.12), rgba(var(--v-theme-primary), 0.12)), rgb(var(--v-theme-surface)) !important;
+  box-shadow: inset 0 -2px 0 rgb(var(--v-theme-primary));
+}
+.feo-forecast-card .feo-table tfoot tr.row-footer td.col-cross-active {
+  background: linear-gradient(rgba(var(--v-theme-primary), 0.12), rgba(var(--v-theme-primary), 0.12)), rgb(var(--v-theme-surface)) !important;
+}
+.feo-forecast-card .feo-table tbody tr.row-cross-active td.col-cross-active {
+  background-color: rgba(var(--v-theme-primary), 0.16) !important;
+  box-shadow: inset 0 0 0 1.5px rgba(var(--v-theme-primary), 0.5);
+}
+.feo-forecast-card .feo-table th.col-cross-dimmed,
+.feo-forecast-card .feo-table td.col-cross-dimmed {
+  opacity: 0.58;
+  transition: opacity 150ms ease;
 }
 .feo-forecast-card .row-group {
   background: rgba(var(--v-theme-on-surface), 0.03);

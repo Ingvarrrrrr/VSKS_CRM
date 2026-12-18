@@ -262,9 +262,11 @@ def _build_sheet3_feo_levels(
         style_row_cells(ws, r, 13, tuple(range(4, 14)), fill=_GROUP_FILL if is_grp else None, bold=is_grp)
 
     itogo_start = cur_r
+    type_row_map: Dict[str, int] = {}
     for t_key in active_types:
         r = cur_r
         cur_r += 1
+        type_row_map[t_key] = r
         t_label = TYPE_LABELS[t_key]
         ws.cell(r, 2, f"ИТОГО {t_label}")
         ws.cell(r, 3, t_label)
@@ -297,6 +299,12 @@ def _build_sheet3_feo_levels(
     ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
+    return {
+        "sheet_name": sheet_title,
+        "type_rows": type_row_map,
+        "all_row": all_r,
+        "node_rows": s3_rows,
+    }
 
 
 def build_subsidy_cumulative_excel(

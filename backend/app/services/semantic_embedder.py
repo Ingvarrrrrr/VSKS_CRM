@@ -32,15 +32,15 @@ _MAX_CACHE_SIZE = 4096
 _SYNONYM_GROUPS: Tuple[Tuple[str, ...], ...] = (
     ("бензин", "гсм", "топливо", "дизель", "дт", "аи-92", "аи-95", "аи92", "аи95", "заправка", "топливная", "нефтепродукт"),
     ("билет", "билеты", "авиа", "авиабилет", "жд", "железнодорож", "перелет", "переезд", "проезд", "транспортиров", "перевозк", "трансфер"),
-    ("проживание", "гостиница", "отель", "размещение", "хостел", "жилье", "ночлег", "койко"),
+    ("проживан", "гостиница", "отель", "размещение", "хостел", "жилье", "ночлег", "койко"),
     ("канцеляр", "канцтовар", "бумага", "ручка", "карандаш", "офис", "принадлежност", "скрепк", "папк", "блокнот", "маркер"),
     ("слет", "слёт", "семинар", "форум", "выставка", "конференция", "фестиваль", "соревнован", "мероприятие", "событие", "турслет"),
     ("форма", "форменн", "одежда", "обмундирован", "костюм", "футболка", "куртка", "комбинезон", "экипировка", "спецодежда", "кепи", "кепка", "обувь"),
     ("ремонт", "то", "техобслужив", "обслуживан", "сервис", "запчаст", "диагностика", "починк", "авторемонт"),
-    ("аренда", "наем", "наём", "помещени", "офис", "площадк", "зал", "склад"),
+    ("аренд", "наем", "наём", "помещени", "офис", "площадк", "зал", "склад"),
     ("компьютер", "ноутбук", "оргтехника", "принтер", "мфу", "монитор", "сервер", "пк", "оборудован", "техника"),
     ("полиграф", "печать", "типограф", "буклет", "баннер", "сертификат", "стенд", "сувенир", "раздаточн"),
-    ("питание", "кейтеринг", "кофе-брейк", "обед", "ужин", "завтрак", "продукт", "вода", "столов"),
+    ("питан", "кейтеринг", "кофе-брейк", "обед", "ужин", "завтрак", "продукт", "вода", "столов"),
     ("фот", "зарплат", "заработн", "оклад", "премия", "отчислен", "взнос", "ндфл", "страхов", "персонал", "оплата труда"),
     ("командиров", "суточн", "возмещени", "авансов"),
     ("связь", "интернет", "телефон", "мобильн", "хостинг", "канал", "тариф"),
@@ -176,11 +176,16 @@ def _extract_tokens_and_clusters(text: str) -> Tuple[List[str], set[int]]:
     for tok in raw_tokens:
         stems.append(tok[:6] if len(tok) > 6 else tok)
         for key, cid in _TOKEN_SYNONYM_CLUSTER.items():
-            if tok.startswith(key) or key in tok:
+            if " " in key:
+                continue
+            if len(key) <= 3:
+                if tok == key:
+                    clusters.add(cid)
+            elif tok.startswith(key):
                 clusters.add(cid)
     # Multi-word synonym phrases (e.g. "оплата труда")
     for key, cid in _TOKEN_SYNONYM_CLUSTER.items():
-        if " " in key and key in norm:
+        if " " in key and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", norm):
             clusters.add(cid)
     return stems, clusters
 
@@ -334,6 +339,15 @@ def _candidate_text(cand: Dict[str, Any]) -> str:
     return " ".join(parts)
 
 
+def _center_and_normalize(vec: List[float], mean_vec: List[float]) -> List[float]:
+    diff = [v - m for v, m in zip(vec, mean_vec)]
+    sq = sum(x * x for x in diff)
+    if sq <= 1e-12:
+        return diff
+    inv = 1.0 / math.sqrt(sq)
+    return [x * inv for x in diff]
+
+
 def match_best(query: str, candidates: List[Dict[str, Any]], top_k: int = 3) -> List[Dict[str, Any]]:
     """Подбирает top_k наиболее подходящих кандидатов к строке `query`."""
     if not query or not candidates or top_k <= 0:
@@ -344,32 +358,30 @@ def match_best(query: str, candidates: List[Dict[str, Any]], top_k: int = 3) -> 
     q_vec = vectors[0]
     c_vecs = vectors[1:]
 
+    mode = _BACKEND_STATE["mode"]
+    # Центрирование по корпусу кандидатов (mean centering) снимает анизотропию
+    # сырого RuModernBERT и раздвигает шкалу в реальный смысловой диапазон.
+    if mode in ("transformers", "sentence_transformers") and len(c_vecs) >= 2 and q_vec:
+        dim = len(q_vec)
+        mean_vec = [sum(cv[d] for cv in c_vecs) / len(c_vecs) for d in range(dim)]
+        q_vec = _center_and_normalize(q_vec, mean_vec)
+        c_vecs = [_center_and_normalize(cv, mean_vec) for cv in c_vecs]
+
     raw_cosines = [_cosine(q_vec, cv) for cv in c_vecs]
-    # ModernBERT часто даёт узкий диапазон [0.85..0.99] — нормализуем относительно
-    # батча, чтобы отличать лучшие кандидаты от фоновых, и смешиваем с лексикой.
-    cos_min = min(raw_cosines) if raw_cosines else 0.0
-    cos_max = max(raw_cosines) if raw_cosines else 1.0
-    cos_span = cos_max - cos_min
 
     scored: List[Tuple[float, Dict[str, Any]]] = []
-    mode_label = "RuModernBERT" if _BACKEND_STATE["mode"] != "fallback" else "лексика+синонимы"
+    mode_label = "RuModernBERT" if mode != "fallback" else "лексика+синонимы"
 
     for cand, c_text, cos in zip(candidates, cand_texts, raw_cosines):
         lex_score, lex_reasons = _lexical_and_synonym_score(query, c_text)
-        if _BACKEND_STATE["mode"] == "fallback":
-            sem_norm = max(0.0, min(1.0, cos))
-        else:
-            # Сдвиг относительного косинуса внутри батча + абсолютный порог
-            rel = (cos - cos_min) / cos_span if cos_span > 1e-4 else 0.5
-            abs_scaled = max(0.0, min(1.0, (cos - 0.80) / 0.20))
-            sem_norm = 0.65 * rel + 0.35 * abs_scaled
+        sem_norm = max(0.0, min(1.0, cos))
 
         if lex_score >= 0.45:
-            final_score = min(0.99, 0.72 * lex_score + 0.28 * sem_norm + 0.10)
+            final_score = min(0.99, 0.65 * lex_score + 0.35 * sem_norm + 0.08)
         elif lex_score > 0:
-            final_score = min(0.95, 0.55 * lex_score + 0.45 * sem_norm)
+            final_score = min(0.95, 0.50 * lex_score + 0.50 * sem_norm)
         else:
-            final_score = min(0.90, 0.65 * sem_norm)
+            final_score = min(0.90, 0.78 * sem_norm)
 
         reason_parts = []
         if lex_reasons:

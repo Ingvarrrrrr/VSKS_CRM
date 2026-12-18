@@ -8,6 +8,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
+from app.services.forecast_excel_basis import write_basis_sheet
 from app.services.forecast_excel_cumulative import build_forecast_cumulative_sheets
 from app.services.forecast_excel_summary import (
     _BOLD_FONT,
@@ -21,8 +22,8 @@ from app.services.forecast_excel_summary import (
     _Q_FILL,
     _REG_FONT,
     _TOTAL_FILL,
-    build_summary_sheet,
     style_header as _style_header,
+    write_summary_sheet,
 )
 
 _TYPE_LABELS = {
@@ -366,79 +367,12 @@ def _build_sheet2(ws, forecast_data: Dict[str, Any]) -> None:
     ws.freeze_panes = "A4"
 
 
-def _build_sheet3(ws, forecast_data: Dict[str, Any]) -> None:
-    ws.title = "База и обоснование"
-    ws.views.sheetView[0].showGridLines = True
-
-    ws.cell(1, 1, "Параметры сценария и обоснование сопоставлений").font = Font(bold=True, size=13)
-    meta_rows = [
-        ("Название прогноза", forecast_data["name"]),
-        ("Целевой год", forecast_data["target_year"]),
-        ("Источник данных", forecast_data["source_type"]),
-        ("Исключить ФОТ из итогов", "Да" if forecast_data.get("exclude_payroll") else "Нет"),
-        ("Итого годовой план, ₽", forecast_data["summary"]["total_annual_plan"]),
-        ("Итого контрактация, ₽", forecast_data["summary"]["contracting_total"]),
-        ("Итого оплата, ₽", forecast_data["summary"]["payment_total"]),
-    ]
-    r = 3
-    for k, v in meta_rows:
-        ws.cell(r, 1, k).font = _BOLD_FONT
-        c_val = ws.cell(r, 2, v)
-        if isinstance(v, (int, float)) and k.endswith("₽"):
-            c_val.number_format = _MONEY_FMT
-        r += 1
-
-    r += 1
-    ws.cell(r, 1, "Исторические субсидии и веса").font = Font(bold=True, size=11)
-    r += 1
-    for c, h in enumerate(("ID", "Субсидия", "Год", "Вес"), start=1):
-        ws.cell(r, c, h)
-    _style_header(ws, r, 4)
-    r += 1
-    sub_start = r
-    for s in forecast_data.get("source_subsidies") or []:
-        ws.cell(r, 1, s["id"])
-        ws.cell(r, 2, s["name"])
-        ws.cell(r, 3, s["year"])
-        ws.cell(r, 4, s["weight"])
-        for c in range(1, 5):
-            ws.cell(r, c).border = _BORDER
-        r += 1
-    if r > sub_start:
-        ws.cell(r, 3, "Сумма весов").font = _BOLD_FONT
-        ws.cell(r, 4, f"=SUM(D{sub_start}:D{r-1})").font = _BOLD_FONT
-        r += 1
-
-    r += 1
-    ws.cell(r, 1, "Сопоставление статей ФЭО с историческими категориями").font = Font(bold=True, size=11)
-    r += 1
-    m_headers = ("№", "Статья ФЭО", "Тип", "Режим", "Сопоставленная категория", "Уверенность", "Обоснование")
-    for c, h in enumerate(m_headers, start=1):
-        ws.cell(r, c, h)
-    _style_header(ws, r, len(m_headers))
-    r += 1
-    for it in forecast_data["items"]:
-        if it["is_group"]:
-            continue
-        ws.cell(r, 1, it.get("code") or "")
-        ws.cell(r, 2, it["name"])
-        ws.cell(r, 3, _TYPE_LABELS.get(it["item_type"], "Прочее"))
-        ws.cell(r, 4, _MODE_LABELS.get(it["mode"], it["mode"]))
-        ws.cell(r, 5, ", ".join(it.get("matched_category_names") or []) or "—")
-        conf = it.get("match_confidence")
-        conf_cell = ws.cell(r, 6, round(float(conf), 3) if conf is not None else 0.0)
-        conf_cell.number_format = "0.0%"
-        ws.cell(r, 7, it.get("match_reason") or "")
-        for c in range(1, 8):
-            ws.cell(r, c).border = _BORDER
-        r += 1
-
-    for c_idx, w in {1: 18, 2: 44, 3: 14, 4: 18, 5: 36, 6: 14, 7: 44}.items():
-        ws.column_dimensions[get_column_letter(c_idx)].width = w
-
-
-def build_forecast_excel(forecast_data: Dict[str, Any]) -> bytes:
-    """Строит .xlsx файл прогноза расходов (6 листов) и возвращает bytes."""
+def build_forecast_workbook(
+    forecast_data: Dict[str, Any],
+    base_comparison: Optional[Dict[str, Any]] = None,
+) -> Workbook:
+    """Строит Workbook прогноза расходов (6 листов) с живыми формулами и базой прошлых лет."""
+    bc = base_comparison if base_comparison is not None else forecast_data.get("base_comparison")
     wb = Workbook()
     ws_sum = wb.active
     ws_events = wb.create_sheet()
@@ -449,10 +383,24 @@ def build_forecast_excel(forecast_data: Dict[str, Any]) -> bytes:
 
     r_all_c, r_all_p = _build_sheet1(ws1, forecast_data)
     cumulative_meta = build_forecast_cumulative_sheets(ws_events, ws_levels, forecast_data)
-    build_summary_sheet(ws_sum, forecast_data, r_all_c, r_all_p, cumulative_meta=cumulative_meta)
+    write_summary_sheet(
+        ws_sum, forecast_data, r_all_c, r_all_p,
+        cumulative_meta=cumulative_meta, base_comparison=bc,
+    )
     _build_sheet2(ws2, forecast_data)
-    _build_sheet3(ws3, forecast_data)
+    write_basis_sheet(
+        ws3, forecast_data,
+        cumulative_meta=cumulative_meta, base_comparison=bc,
+    )
+    return wb
 
+
+def build_forecast_excel(
+    forecast_data: Dict[str, Any],
+    base_comparison: Optional[Dict[str, Any]] = None,
+) -> bytes:
+    """Строит .xlsx файл прогноза расходов (6 листов) и возвращает bytes."""
+    wb = build_forecast_workbook(forecast_data, base_comparison=base_comparison)
     buf = BytesIO()
     wb.save(buf)
     wb.close()

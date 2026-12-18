@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.budget_forecast import BudgetForecast, BudgetForecastItem, FeoForecastMapping
 from app.services import semantic_embedder
+from app.services.forecast_base_comparison import build_base_comparison
 from app.services.forecast_history import (
     HistoricalProfileData,
     blend_category_profile,
@@ -178,6 +179,7 @@ def _match_and_calculate_leaf(
     # 1. Матчинг категории (если mode=='history' или нужно обновить привязку)
     norm_name = normalize_feo_name(item.name)
     saved_map = org_mappings.get(norm_name)
+    had_match = bool(item.matched_category_ids)
 
     if not rematch and item.matched_category_ids:
         pass  # оставляем ручную/сохранённую привязку на строке
@@ -206,6 +208,10 @@ def _match_and_calculate_leaf(
         item.matched_category_names = []
         item.match_confidence = 0.0
         item.match_reason = "Нет базовых субсидий — равномерно по 1/12"
+
+    # Статьи с найденной историей по умолчанию считаем по фактическому профилю ('history')
+    if (rematch or not had_match) and item.matched_category_ids and item.mode != "manual":
+        item.mode = "history"
 
     # 2. Расчёт 12-месячных профилей по режиму
     if item.mode == "uniform":
@@ -319,8 +325,9 @@ def build_forecast_response(
     forecast: BudgetForecast,
     items: List[BudgetForecastItem],
     source_subsidies: Optional[List[Dict[str, Any]]] = None,
+    history: Optional[HistoricalProfileData] = None,
 ) -> Dict[str, Any]:
-    """Собирает полный ответ ForecastDetailOut (items, summary, by_period, warnings)."""
+    """Собирает полный ответ ForecastDetailOut (items, summary, by_period, warnings, base_comparison)."""
     exclude_payroll = bool(forecast.exclude_payroll)
     out_items: List[Dict[str, Any]] = []
 
@@ -484,4 +491,5 @@ def build_forecast_response(
         },
         "by_period": by_period,
         "source_subsidies": source_subsidies or [],
+        "base_comparison": build_base_comparison(forecast, items, history),
     }

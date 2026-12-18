@@ -1,11 +1,11 @@
 <template>
-  <div class="summary-bar">
+  <div ref="summaryBarRef" class="summary-bar">
     <div class="summary-item">
       <span class="summary-label">Субсидий</span>
       <span class="summary-value">{{ nonSandboxSubsidies.length }}</span>
     </div>
     <div class="summary-sep" />
-    <div class="summary-item summary-item--link" @click="ctx.router.push('/dashboard')">
+    <div class="summary-item summary-item--link" data-sub-stage="budget" :class="stageHighlightClass('budget', SUMMARY_STAGES)" @click="ctx.router.push('/dashboard')">
       <span class="summary-label">Бюджет ФЭО (итого)</span>
       <span class="summary-value">{{ formatCurrency(totals.budget) }}</span>
       <!-- Задача 4 (владелец, 07.10.2026, план .planning/quick/2026-10-07-dnr-
@@ -15,45 +15,45 @@
       <span v-if="budgetMissingCount > 0" class="summary-sub">без {{ budgetMissingCount }} {{ subsidiesWord(budgetMissingCount) }} без ФЭО</span>
     </div>
     <div class="summary-sep" />
-    <div class="summary-item summary-item--link" @click="ctx.router.push('/orders')">
+    <div class="summary-item summary-item--link" data-sub-stage="planned" :class="stageHighlightClass('planned', SUMMARY_STAGES)" @click="ctx.router.push('/orders')">
       <span class="summary-label">Запланировано</span>
       <span class="summary-value" style="color:var(--color-planned)">{{ formatCurrency(totals.planned) }}</span>
     </div>
     <div class="summary-sep" />
-    <div class="summary-item summary-item--link" @click="ctx.router.push('/orders?status=work_in_progress')">
+    <div class="summary-item summary-item--link" data-sub-stage="ordered" :class="stageHighlightClass('ordered', SUMMARY_STAGES)" @click="ctx.router.push('/orders?status=work_in_progress')">
       <span class="summary-label">Заказано</span>
       <span class="summary-value" style="color:#3B82F6">{{ formatCurrency(totals.ordered) }}</span>
     </div>
     <div class="summary-sep" />
-    <div class="summary-item summary-item--link" @click="ctx.router.push('/orders?status=paid')">
+    <div class="summary-item summary-item--link" data-sub-stage="paid" :class="stageHighlightClass('paid', SUMMARY_STAGES)" @click="ctx.router.push('/orders?status=paid')">
       <span class="summary-label">Оплачено (по отметке)</span>
       <span class="summary-value" style="color:var(--color-paid)">{{ formatCurrency(totals.paid) }}</span>
       <span class="summary-sub">из них подтверждено выпиской: {{ formatCurrency(totals.paid_confirmed) }}</span>
     </div>
     <div class="summary-sep" />
-    <div class="summary-item summary-item--link" @click="ctx.router.push('/dashboard')">
+    <div class="summary-item summary-item--link" data-sub-stage="free" :class="stageHighlightClass('free', SUMMARY_STAGES)" @click="ctx.router.push('/dashboard')">
       <span class="summary-label">Свободно</span>
       <span class="summary-value" :style="{ color: totals.budget - totals.planned < 0 ? '#EF4444' : '#3B82F6' }">
         {{ formatCurrency(totals.budget - totals.planned) }}
       </span>
     </div>
     <div class="summary-sep" />
-    <div class="summary-item summary-item--link" @click="ctx.router.push('/orders?status=work_in_progress')">
+    <div class="summary-item summary-item--link" data-sub-stage="work" :class="stageHighlightClass('work', SUMMARY_STAGES)" @click="ctx.router.push('/orders?status=work_in_progress')">
       <span class="summary-label">Ведётся работа</span>
       <span class="summary-value" style="color:#6366F1">{{ formatCurrency(totals.work) }}</span>
     </div>
     <div class="summary-sep" />
-    <div class="summary-item summary-item--link" @click="ctx.router.push('/contracts')">
+    <div class="summary-item summary-item--link" data-sub-stage="contracts" :class="stageHighlightClass('contracts', SUMMARY_STAGES)" @click="ctx.router.push('/contracts')">
       <span class="summary-label">Заключено договоров</span>
       <span class="summary-value" style="color:#0284C7">{{ formatCurrency(totals.contracts) }}</span>
     </div>
     <div class="summary-sep" />
-    <div class="summary-item summary-item--link" @click="ctx.router.push('/orders?status=delivered')">
+    <div class="summary-item summary-item--link" data-sub-stage="delivered" :class="stageHighlightClass('delivered', SUMMARY_STAGES)" @click="ctx.router.push('/orders?status=delivered')">
       <span class="summary-label">Поставлено</span>
       <span class="summary-value" style="color:#14B8A6">{{ formatCurrency(totals.delivered) }}</span>
     </div>
     <div class="summary-sep" />
-    <div class="summary-item">
+    <div class="summary-item" data-sub-stage="delivered_unpaid" :class="stageHighlightClass('delivered_unpaid', SUMMARY_STAGES)">
       <span class="summary-label">Поставлено не оплачено</span>
       <span class="summary-value" style="color:#EF4444">{{ formatCurrency(totals.delivered_unpaid) }}</span>
     </div>
@@ -61,9 +61,35 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
 import { formatCurrency } from '@/composables/subsidies/format'
 import { useSubsidyDetailCtx } from '@/composables/subsidies/useSubsidyDetail'
 import { useSubsidyList } from '@/composables/subsidies/useSubsidyList'
+import {
+  attachSubsidiesDomCrossHighlight,
+  stageHighlightClass,
+  type SubsidyStageKey,
+} from '@/components/subsidies/useSubsidyCrossHighlight'
+import '@/components/subsidies/subsidyCrossHighlight.css'
+
+const SUMMARY_STAGES: SubsidyStageKey[] = [
+  'budget', 'planned', 'ordered', 'paid', 'free', 'work', 'contracts', 'delivered', 'delivered_unpaid',
+]
+
+const summaryBarRef = ref<HTMLElement | null>(null)
+let detachDomHighlight: (() => void) | null = null
+
+onMounted(() => {
+  const pageRoot = summaryBarRef.value?.closest('.subsidies-page') as HTMLElement | null
+  if (pageRoot) {
+    detachDomHighlight = attachSubsidiesDomCrossHighlight(pageRoot)
+  }
+})
+
+onUnmounted(() => {
+  detachDomHighlight?.()
+  detachDomHighlight = null
+})
 
 const ctx = useSubsidyDetailCtx()
 // useSubsidyList() без ctx — переиспользует singleton SubsidiesView.vue, см.

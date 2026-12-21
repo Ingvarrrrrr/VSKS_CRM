@@ -77,11 +77,25 @@ async def get_payment_control(
 ):
     from app.services.subsidy_payment_control import build_payment_control
     from app.services.statement_table_audit import build_statement_table_audit
+    from app.services.subsidy_control_sheet import build_control_sheet
 
     subsidy = await _get_subsidy_for_read(sid, db, current_user)
     data = await build_payment_control(db, subsidy)
     data["table_audit"] = await build_statement_table_audit(db, sid)
+    data["control_sheet"] = await build_control_sheet(db, subsidy)
     return data
+
+
+@router.get("/{sid}/payment-control/control-sheet")
+async def get_payment_control_sheet(
+    sid: int,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    from app.services.subsidy_control_sheet import build_control_sheet
+
+    subsidy = await _get_subsidy_for_read(sid, db, current_user)
+    return await build_control_sheet(db, subsidy)
 
 
 # ---------------------------------------------------------------------------
@@ -1242,9 +1256,11 @@ async def export_payment_control_xlsx(
     app/services/payment_control_export.py)."""
     from app.services.subsidy_payment_control import build_payment_control
     from app.services.payment_control_export import build_payment_control_xlsx
+    from app.services.subsidy_control_sheet import build_control_sheet
 
     subsidy = await _get_subsidy_for_read(sid, db, current_user)
     data = await build_payment_control(db, subsidy)
+    data["control_sheet"] = await build_control_sheet(db, subsidy)
     buf = build_payment_control_xlsx(data, subsidy.name or f"Субсидия №{subsidy.id}")
 
     filename = f"payment-control-{sid}.xlsx"

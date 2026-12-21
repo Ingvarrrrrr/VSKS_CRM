@@ -34,6 +34,12 @@ export interface StatementRow {
   is_procurement: boolean
   attached: StatementRowAttachment[]
   matched_kind?: 'goods' | 'services' | null
+  expected_kind?: 'goods' | 'services' | null
+  expected_kind_label?: string | null
+  plan_code?: string | null
+  plan_kind?: 'goods' | 'services' | 'mixed' | null
+  code_check_status?: 'ok' | 'code_mismatch' | 'kind_mismatch' | 'unlinked'
+  code_check_message?: string | null
   import_file_name: string | null
 }
 

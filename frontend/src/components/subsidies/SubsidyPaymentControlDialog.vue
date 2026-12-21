@@ -204,6 +204,16 @@
             <v-tab value="articles">Статьи</v-tab>
             <v-tab value="rows">Платёжки</v-tab>
             <v-tab value="statement">Выписка</v-tab>
+            <v-tab value="control_sheet">
+              Контрольный лист
+              <v-badge
+                v-if="controlSheetIssuesCount > 0"
+                :content="controlSheetIssuesCount"
+                color="warning"
+                inline
+                class="ml-1"
+              />
+            </v-tab>
             <v-tab value="not_executed">Не исполнены</v-tab>
           </v-tabs>
 
@@ -232,6 +242,13 @@
                 ref="statementTabRef"
                 :subsidy-id="props.subsidyId"
                 :highlight-number="highlightStatementNumber"
+                @match="onMatchStatementBp"
+              />
+            </v-window-item>
+
+            <v-window-item value="control_sheet">
+              <SubsidyControlSheetTab
+                :control-sheet="data.control_sheet"
                 @match="onMatchStatementBp"
               />
             </v-window-item>
@@ -323,6 +340,7 @@ import SubsidyPaymentControlCreatePurchaseDialog from '@/components/subsidies/Su
 import SubsidyPaymentControlBatchComboDialog from '@/components/subsidies/SubsidyPaymentControlBatchComboDialog.vue'
 import StatementTableAuditPanel from '@/components/subsidies/StatementTableAuditPanel.vue'
 import SubsidyStatementTab from '@/components/subsidies/SubsidyStatementTab.vue'
+import SubsidyControlSheetTab from '@/components/subsidies/SubsidyControlSheetTab.vue'
 import PaymentPurposeCell from '@/components/subsidies/PaymentPurposeCell.vue'
 
 const props = defineProps<{
@@ -386,6 +404,11 @@ function fmtDate(d: string | null): string {
 // (не дублируем список строк здесь — один источник, SubsidyStatementTab.vue).
 const unattachedCount = computed(() => data.value?.totals.unattached_count ?? 0)
 const unattachedNumbers = computed(() => data.value?.totals.unattached_numbers ?? [])
+const controlSheetIssuesCount = computed(() => {
+  const s = data.value?.control_sheet?.summary
+  if (!s) return 0
+  return (s.matched_warn_count || 0) + (s.missing_in_plan_count || 0) + (s.missing_in_statement_count || 0)
+})
 const highlightStatementNumber = ref<string | null>(null)
 function goToStatementNumber(num: string) {
   tab.value = 'statement'

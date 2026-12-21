@@ -15,6 +15,8 @@ import { ref } from 'vue'
 import { apiFetch } from '@/api'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { filenameFromContentDisposition } from '@/utils/contentDisposition'
+import type { ControlSheetData } from '@/composables/subsidies/controlSheetTypes'
+export type * from '@/composables/subsidies/controlSheetTypes'
 
 export interface PaymentControlTotals {
   executed_total: number
@@ -173,6 +175,7 @@ export interface PaymentControlData {
   not_executed: PaymentControlNotExecuted[]
   other_subsidies?: PaymentControlOtherSubsidy[]
   table_audit?: StatementTableAudit | null
+  control_sheet?: ControlSheetData | null
 }
 
 export interface PaymentControlDirectoryEntry {

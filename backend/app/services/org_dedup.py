@@ -19,7 +19,13 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
-async def _materialize_org_from_contractor(db: AsyncSession, contractor, account_org_id: Optional[int] = None):
+async def _materialize_org_from_contractor(
+    db: AsyncSession,
+    contractor,
+    account_org_id: Optional[int] = None,
+    *,
+    commit: bool = True,
+):
     """Find-or-create Organization, зеркалящую контрагента (получатель субсидии),
     чтобы он попадал в контур (Персонал/Иерархия). Матч по contractor_id, затем по ИНН.
     Идемпотентно. Возвращает Organization (или None) — вызывающие используют её как
@@ -68,7 +74,10 @@ async def _materialize_org_from_contractor(db: AsyncSession, contractor, account
     # второй механизм не заводим. Идемпотентно — повторный вызов не дублирует.
     from app.services.signatory_staff import ensure_signatory_staff_for_org
     await ensure_signatory_staff_for_org(db, org)
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return org
 
 

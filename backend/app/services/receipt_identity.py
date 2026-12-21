@@ -31,11 +31,45 @@ from app.models.purchase_receipt import PurchaseReceipt
 
 FiscalKey = tuple[str, int, str]
 
-# Черновики ('wishes') и отменённые ('cancelled') документы ещё не ушли в работу
-# или отменены и не влияют на суммы — чеки из них не блокируют загрузку в другой
-# документ (владелец: "черновик это делали и забыли, или вернули, он же ещё никуда
-# не ушёл"). Единственный источник для всех проверок дублей чеков (ПРАВИЛО №6).
+# Базовые статусы, которые считаются неактивными без согласования.
+# Важно: если status == 'wishes', но approval_status in ACTIVE_APPROVAL_STATUSES
+# ('in_progress', 'approved'), документ уже на согласовании или согласован —
+# его чеки ОБЯЗАНЫ блокировать повторную загрузку (ПРАВИЛО №6).
 IGNORED_DUPLICATE_PURCHASE_STATUSES: tuple[str, ...] = ("wishes", "cancelled")
+ACTIVE_APPROVAL_STATUSES: tuple[str, ...] = ("in_progress", "approved")
+
+
+def is_active_duplicate_purchase_expr():
+    """SQL-условие активного (блокирующего дубли чеков) документа (ПРАВИЛО №6).
+
+    Активный документ: НЕ отменён ('cancelled') И (вышел из статуса 'wishes'
+    ИЛИ имеет approval_status в ('in_progress', 'approved')).
+    """
+    return and_(
+        Purchase.status != "cancelled",
+        or_(
+            Purchase.status != "wishes",
+            Purchase.approval_status.in_(ACTIVE_APPROVAL_STATUSES),
+        ),
+    )
+
+
+def is_ignored_duplicate_purchase_expr():
+    """SQL-условие неактивного (игнорируемого при поиске дублей) документа (ПРАВИЛО №6).
+
+    Игнорируемый документ: отменён ('cancelled') ИЛИ несогласованный черновик
+    ('wishes' и approval_status IS NULL или не в ('in_progress', 'approved')).
+    """
+    return or_(
+        Purchase.status == "cancelled",
+        and_(
+            Purchase.status == "wishes",
+            or_(
+                Purchase.approval_status.is_(None),
+                Purchase.approval_status.notin_(ACTIVE_APPROVAL_STATUSES),
+            ),
+        ),
+    )
 
 
 def active_purchase_duplicate_filter(
@@ -44,15 +78,16 @@ def active_purchase_duplicate_filter(
 ):
     """Условие для JOIN Purchase при поиске дублей чека (ПРАВИЛО №6).
 
-    Исключает чеки чужих закупок/авансовых отчётов в статусах
-    IGNORED_DUPLICATE_PURCHASE_STATUSES ('wishes', 'cancelled'), но сохраняет
-    проверку внутри того же самого документа (current_purchase_id), чтобы
-    повторная загрузка в тот же черновик не плодила дубли.
+    Исключает чеки чужих неактивных документов (отменённых 'cancelled' или
+    несогласованных черновиков 'wishes' без approval_status in
+    ('in_progress', 'approved')), но сохраняет проверку внутри того же самого
+    документа (current_purchase_id), чтобы повторная загрузка в тот же
+    черновик не плодила дубли.
     """
     clauses = []
     if exclude_purchase_id is not None:
         clauses.append(PurchaseReceipt.purchase_id != exclude_purchase_id)
-    active_status = Purchase.status.notin_(IGNORED_DUPLICATE_PURCHASE_STATUSES)
+    active_status = is_active_duplicate_purchase_expr()
     if current_purchase_id is not None:
         clauses.append(or_(PurchaseReceipt.purchase_id == current_purchase_id, active_status))
     else:
@@ -204,7 +239,8 @@ async def release_stale_ignored_fiscal_triple(
     exclude_purchase_id: int,
 ) -> int:
     """Освободить глобальный uq_receipt_fiscal, если (fn, fd, fp) остался
-    в чужом черновике ('wishes') или отменённой ('cancelled') закупке.
+    в чужом неактивном документе (отменённом 'cancelled' или несогласованном
+    черновике 'wishes' без approval_status in ('in_progress', 'approved')).
 
     Вызывается непосредственно перед вставкой нового PurchaseReceipt после того,
     как find_duplicate_receipt не нашёл активного дубля. Обнуляет только колонки
@@ -218,7 +254,7 @@ async def release_stale_ignored_fiscal_triple(
             PurchaseReceipt.fiscal_document_number == fd,
             PurchaseReceipt.fiscal_sign == fp,
             PurchaseReceipt.purchase_id != exclude_purchase_id,
-            Purchase.status.in_(IGNORED_DUPLICATE_PURCHASE_STATUSES),
+            is_ignored_duplicate_purchase_expr(),
         )
     )
     stale_rows = (await db.execute(stale_q)).scalars().all()

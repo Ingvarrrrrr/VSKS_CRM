@@ -24,6 +24,7 @@ from app.models.purchase import Purchase
 from app.models.purchase_receipt import PurchaseReceipt
 from app.routers.purchase_receipts_import import _fetch_and_create_receipt_from_qr
 from app.services.receipt_identity import (
+    ACTIVE_APPROVAL_STATUSES,
     IGNORED_DUPLICATE_PURCHASE_STATUSES,
     active_purchase_duplicate_filter,
     find_duplicate_receipt,
@@ -45,6 +46,9 @@ class _ScalarResult:
 
     def all(self):
         return list(self._items)
+
+    def one(self):
+        return self._items[0] if self._items else (0, Decimal("0"))
 
 
 class _InMemoryReceiptDB:
@@ -95,12 +99,17 @@ class _InMemoryReceiptDB:
     async def refresh(self, obj):
         return obj
 
+    async def rollback(self):
+        return None
+
     async def execute(self, stmt):
         sql = str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
         self.executed_sql.append(sql)
 
         entity = stmt.column_descriptions[0].get("entity")
         if entity is not PurchaseReceipt:
+            if len(stmt.column_descriptions) == 2:
+                return _ScalarResult([(0, Decimal("0"))])
             return _ScalarResult([])
 
         # Все запросы дублей PurchaseReceipt обязаны джойнить purchases
@@ -120,8 +129,16 @@ class _InMemoryReceiptDB:
         m_excl = re.search(r"purchase_receipts\.purchase_id\s*!=\s*(\d+)", sql)
         exclude_pid = int(m_excl.group(1)) if m_excl else None
 
-        requires_ignored_status = "purchases.status IN" in sql
-        excludes_ignored_status = "purchases.status NOT IN" in sql
+        requires_ignored_status = (
+            "purchases.status = 'cancelled'" in sql
+            and "purchases.approval_status IS NULL" in sql
+            and "purchases.approval_status NOT IN" in sql
+        )
+        excludes_ignored_status = (
+            "purchases.status != 'cancelled'" in sql
+            and "purchases.status != 'wishes'" in sql
+            and "purchases.approval_status IN" in sql
+        )
 
         m_fn = re.search(r"purchase_receipts\.fiscal_drive_number\s*=\s*'([^']+)'", sql)
         m_fd = re.search(r"purchase_receipts\.fiscal_document_number\s*=\s*(\d+)", sql)
@@ -138,9 +155,16 @@ class _InMemoryReceiptDB:
             if exclude_pid is not None and r.purchase_id == exclude_pid:
                 continue
             is_same = current_pid is not None and r.purchase_id == current_pid
-            if requires_ignored_status and p.status not in IGNORED_DUPLICATE_PURCHASE_STATUSES:
+            is_active = (p.status != "cancelled") and (
+                p.status != "wishes" or p.approval_status in ACTIVE_APPROVAL_STATUSES
+            )
+            is_ignored = (p.status == "cancelled") or (
+                p.status == "wishes"
+                and (p.approval_status is None or p.approval_status not in ACTIVE_APPROVAL_STATUSES)
+            )
+            if requires_ignored_status and not is_ignored:
                 continue
-            if excludes_ignored_status and not is_same and p.status in IGNORED_DUPLICATE_PURCHASE_STATUSES:
+            if excludes_ignored_status and not is_same and not is_active:
                 continue
             if fn_null and r.fiscal_drive_number is not None:
                 continue
@@ -202,9 +226,9 @@ def test_active_purchase_duplicate_filter_sql_contains_expected_statuses():
         )
     )
     assert "purchase_receipts.purchase_id = 42" in sql_other
-    assert "'wishes'" in sql_other
-    assert "'cancelled'" in sql_other
-    assert "NOT IN" in sql_other
+    assert "purchases.status != 'cancelled'" in sql_other
+    assert "purchases.status != 'wishes'" in sql_other
+    assert "purchases.approval_status IN ('in_progress', 'approved')" in sql_other
 
 
 @pytest.mark.asyncio

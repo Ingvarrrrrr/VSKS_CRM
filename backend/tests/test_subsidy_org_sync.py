@@ -191,3 +191,41 @@ async def test_router_update_subsidy_returns_synced_org_id():
     assert resp["contractor_id"] == 20
     assert resp["contractor_name"] == "ВСКС"
     assert db.commit.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_materialize_org_from_contractor_orders_by_id_asc_and_filters_active():
+    """При дублях организаций выбирается самая ранняя активная запись (is_active=True, ORDER BY id ASC)."""
+    from sqlalchemy.dialects import postgresql
+
+    from app.services.org_dedup import _materialize_org_from_contractor
+
+    contractor = SimpleNamespace(id=20, name="ВСКС", inn="7704229050")
+    org_min = SimpleNamespace(id=1, contractor_id=20, root_org_id=1, is_active=True)
+    org_dup = SimpleNamespace(id=116, contractor_id=20, root_org_id=1, is_active=True)
+
+    executed_stmts = []
+
+    async def fake_execute(stmt, *args, **kwargs):
+        executed_stmts.append(stmt)
+        if len(executed_stmts) == 1:
+            # Имитируем fallback по ИНН: первый запрос (по contractor_id) пуст
+            return _make_empty_result()
+        # Второй запрос (по inn) возвращает записи в порядке ORDER BY id ASC
+        return _make_result_with_scalars([org_min, org_dup])
+
+    db = AsyncMock()
+    db.execute = AsyncMock(side_effect=fake_execute)
+    db.flush = AsyncMock()
+
+    with patch("app.services.signatory_staff.ensure_signatory_staff_for_org", new_callable=AsyncMock):
+        chosen = await _materialize_org_from_contractor(db, contractor, account_org_id=1, commit=False)
+
+    assert chosen is org_min
+    assert chosen.id == 1
+    assert len(executed_stmts) == 2
+
+    for stmt in executed_stmts:
+        sql = str(stmt.compile(dialect=postgresql.dialect()))
+        assert "organizations.is_active IS true" in sql
+        assert "ORDER BY organizations.id ASC" in sql

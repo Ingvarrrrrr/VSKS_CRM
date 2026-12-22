@@ -42,13 +42,23 @@ async def _materialize_org_from_contractor(
     from app.models.organization import Organization
     from app.services.org_account_resolution import resolve_new_org_root_id
     org = (await db.execute(
-        select(Organization).where(Organization.contractor_id == contractor.id)
+        select(Organization)
+        .where(
+            Organization.contractor_id == contractor.id,
+            Organization.is_active.is_(True),
+        )
+        .order_by(Organization.id.asc())
     )).scalars().first()
     if org is None and contractor.inn:
         # Organization.inn — вычисляемое поле контрагента (column_property),
         # этот where корректно разворачивается в подзапрос к contractors.
         org = (await db.execute(
-            select(Organization).where(Organization.inn == contractor.inn)
+            select(Organization)
+            .where(
+                Organization.inn == contractor.inn,
+                Organization.is_active.is_(True),
+            )
+            .order_by(Organization.id.asc())
         )).scalars().first()
     if org is None:
         _root_org_id = await resolve_new_org_root_id(db, account_org_id, None)

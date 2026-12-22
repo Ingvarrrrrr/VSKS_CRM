@@ -44,6 +44,7 @@ from .morphology import _to_gen_fio as _fio_to_genitive
 # (Правило №6), преемник удалённой _merge_identical_items. См. докстринг
 # app.services.tz_items и _require_tz_duplicates_resolved_for_doc ниже.
 from app.services.tz_items import build_tz_rows
+from .advance_amount import resolve_advance_acceptance_amount
 
 
 # Инициалы вида "А.Б." или "a.b." — признак того, что в signatory_last_name
@@ -226,12 +227,19 @@ def _build_acceptance_doc_context(p, doc_type: str, doc_indices_csv: str | None)
                 def _fmt_doc_date(raw_date) -> str:
                     return _fmt_date(raw_date)
 
-                total_amount = sum(float(d.get("amount") or 0) for d in selected)
+                adv_amount = resolve_advance_acceptance_amount(
+                    p, raw_docs, selected, doc_indices_csv
+                )
+                if adv_amount is not None:
+                    amount_str = _fmt_money(adv_amount)
+                else:
+                    total_amount = sum(float(d.get("amount") or 0) for d in selected)
+                    amount_str = _fmt_money(total_amount) if total_amount else _legacy_amount()
                 return {
                     "acceptance_doc_name":   "; ".join(d.get("name") or "" for d in selected),
                     "acceptance_doc_number": "; ".join(d.get("number") or "" for d in selected),
                     "acceptance_doc_date":   "; ".join(_fmt_doc_date(d.get("date") or "") for d in selected),
-                    "acceptance_doc_amount": _fmt_money(total_amount) if total_amount else _legacy_amount(),
+                    "acceptance_doc_amount": amount_str,
                 }
 
     # Legacy fallback (all other doc_types OR no JSONB data)

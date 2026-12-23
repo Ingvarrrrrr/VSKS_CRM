@@ -91,8 +91,11 @@ def build_demo_context(doc_type: str) -> dict[str, Any]:
             "num": 1,
             "name": "Услуги мобильной связи",
             "description": "Корпоративная SIM-карта, тариф «Бизнес»",
-            "type": "услуга",
-            "item_kind": "услуга",
+            "type": "Услуга" if doc_type == "service_note_advance" else "услуга",
+            "item_kind": "Услуга" if doc_type == "service_note_advance" else "услуга",
+            "event_name": "Всероссийский слёт",
+            "contractor_name": "ООО «Интернет Решения»",
+            "contractor_full_name": "Общество с ограниченной ответственностью «Интернет Решения»",
             "quantity": "10",
             "unit": "шт.",
             "unit_price": "10 000,00",
@@ -108,8 +111,11 @@ def build_demo_context(doc_type: str) -> dict[str, Any]:
             "num": 2,
             "name": "Доступ к сети Интернет",
             "description": "Выделенный канал связи 100 Мбит/с",
-            "type": "услуга",
-            "item_kind": "услуга",
+            "type": "Услуга" if doc_type == "service_note_advance" else "услуга",
+            "item_kind": "Услуга" if doc_type == "service_note_advance" else "услуга",
+            "event_name": "Всероссийский слёт",
+            "contractor_name": "ИП Иванов И.И.",
+            "contractor_full_name": "Индивидуальный предприниматель Иванов Иван Иванович",
             "quantity": "1",
             "unit": "усл.",
             "unit_price": "30 000,00",
@@ -162,9 +168,35 @@ def build_demo_context(doc_type: str) -> dict[str, Any]:
         ctx["receipts_table"] = RECEIPTS_TABLE_MARKER
         ctx["receipts_list"] = RECEIPTS_LIST_MARKER
         ctx.setdefault("contractors_list", "ООО «Интернет Решения», ИП Иванов И.И.")
+        ctx["advance_event_groups"] = [
+            {
+                "num": 1,
+                "event_id": 1,
+                "event_name": "Всероссийский слёт",
+                "is_no_event": False,
+                "items": demo_items,
+                "items_count": len(demo_items),
+                "subtotal": "130 000,00",
+                "subtotal_numeric": 130000.0,
+                "subtotal_words": "сто тридцать тысяч рублей 00 копеек",
+            }
+        ]
+        ctx["advance_items_by_events_text"] = (
+            "Мероприятие: Всероссийский слёт\n"
+            "  1. [Услуга] Услуги мобильной связи — 10 шт. × 10 000,00 руб. = 100 000,00 руб. "
+            "(Контрагент: Общество с ограниченной ответственностью «Интернет Решения»)\n"
+            "  2. [Услуга] Доступ к сети Интернет — 1 усл. × 30 000,00 руб. = 30 000,00 руб. "
+            "(Контрагент: Индивидуальный предприниматель Иванов Иван Иванович)\n"
+            "  Итого по мероприятию «Всероссийский слёт»: 130 000,00 руб.\n\n"
+            "Общий итог: 130 000,00 руб."
+        )
+        ctx["items_description"] = ctx["advance_items_by_events_text"]
     else:
         ctx["receipts_table"] = ""
         ctx["receipts_list"] = ""
+        ctx["advance_event_groups"] = []
+        ctx["advance_items_by_events_text"] = ""
+        ctx.setdefault("items_description", "")
 
     for key in ("receipts", "receipt_images", "receipts_small", "receipts_full", "receipt_pairs", "left_receipts", "right_receipts"):
         ctx[key] = []

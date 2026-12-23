@@ -55,6 +55,7 @@ class PurchaseItemCreate(BaseModel):
     feo_planned_item_id: Optional[int] = None  # 27.4-15: FEO link для plan-graph version
     feo_category_id: Optional[int] = None  # FCAT-B1: per-item привязка к leaf FeoCategory
     needed_date: Optional[_Date] = None  # W2: дата потребности per-item
+    event_id: Optional[int] = None  # CL-50: per-item мероприятие (для авансовых отчётов и служебок)
     over_plan: bool = False  # false — расходует план элемента ФЭО; true — сверх плана
     # Стадия «Приняли» (5-я стадия жизненного цикла позиции): заполняется автоматически
     # при переходе закупки в delivered, правится вручную — см. purchase_transitions.py.
@@ -102,6 +103,7 @@ class PurchaseItemCreate(BaseModel):
 
 class PurchaseItemOut(PurchaseItemCreate):
     id: int
+    event_name: Optional[str] = None
     product_name: Optional[str] = None
     product_photo_url: Optional[str] = None
     product_description: Optional[str] = None

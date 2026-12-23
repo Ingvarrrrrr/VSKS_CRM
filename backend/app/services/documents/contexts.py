@@ -46,6 +46,10 @@ from .morphology import _to_gen_fio as _fio_to_genitive
 # app.services.tz_items и _require_tz_duplicates_resolved_for_doc ниже.
 from app.services.tz_items import build_tz_rows
 from .advance_amount import resolve_advance_acceptance_amount, resolve_advance_items_total
+from .advance_events_context import (
+    enrich_advance_item_dict,
+    load_advance_event_and_contractor_maps,
+)
 
 
 # Инициалы вида "А.Б." или "a.b." — признак того, что в signatory_last_name
@@ -293,14 +297,24 @@ async def _build_contract_items_context(p, db) -> dict:
     result_list = []
     total_numeric = 0.0
     _vat_mode = getattr(p, "vat_mode", None) or "uniform"
+    _is_advance = getattr(p, "purchase_method", None) == "advance"
+    _adv_ev_names: dict[int, str] = {}
+    _adv_ctr_names: dict[int, str] = {}
+    if _is_advance:
+        _adv_ev_names, _adv_ctr_names = await load_advance_event_and_contractor_maps(p, db)
     if contract_items_db:
         # Primary path: contract_items exist — use them
         _contract_header_on_top = bool(getattr(p, "contract_vat_on_top", False))
+        _p_items_by_id = {
+            getattr(it, "id", None): it
+            for it in (getattr(p, "items", None) or [])
+            if getattr(it, "id", None) is not None
+        }
         for idx, ci in enumerate(contract_items_db, start=1):
             tot = float(ci.total) if ci.total else 0.0
             _on_top = _effective_vat_on_top(getattr(ci, "vat_on_top", None), _contract_header_on_top, _vat_mode)
             unit_price_display = _document_unit_price(ci.unit_price, ci.total, ci.quantity, _on_top)
-            result_list.append({
+            entry = {
                 "num": idx,
                 "name": ci.name or "",
                 "quantity": _fmt_quantity(ci.quantity),
@@ -308,7 +322,14 @@ async def _build_contract_items_context(p, db) -> dict:
                 "unit_price": _fmt_money(unit_price_display),
                 "total": _fmt_money(ci.total),
                 "total_numeric": tot,
-            })
+            }
+            if _is_advance:
+                _src_pi = _p_items_by_id.get(getattr(ci, "source_item_id", None)) or ci
+                enrich_advance_item_dict(
+                    entry, _src_pi, p,
+                    event_names=_adv_ev_names, contractor_names=_adv_ctr_names,
+                )
+            result_list.append(entry)
             total_numeric += tot
     else:
         # D-08 fallback: contract_items empty — use purchase_items as deprecated alias
@@ -320,7 +341,7 @@ async def _build_contract_items_context(p, db) -> dict:
             tot = float(total) if total else 0.0
             _on_top = _effective_vat_on_top(getattr(item, "vat_on_top", None), _tz_header_on_top, _vat_mode)
             unit_price_display = _document_unit_price(row["unit_price"], total, row["quantity"], _on_top)
-            result_list.append({
+            entry = {
                 "num": idx,
                 "name": item.item_name or "",
                 "quantity": _fmt_quantity(row["quantity"]),
@@ -328,7 +349,13 @@ async def _build_contract_items_context(p, db) -> dict:
                 "unit_price": _fmt_money(unit_price_display),
                 "total": _fmt_money(total),
                 "total_numeric": tot,
-            })
+            }
+            if _is_advance:
+                enrich_advance_item_dict(
+                    entry, item, p,
+                    event_names=_adv_ev_names, contractor_names=_adv_ctr_names,
+                )
+            result_list.append(entry)
             total_numeric += tot
 
     return {
@@ -496,6 +523,7 @@ def _build_items_list_from_purchase_items(p, tz_override_mode=None, resolve_phot
     """
     description_mode = tz_override_mode or getattr(p, "description_mode", None) or "exact"
     items_list: list[dict] = []
+    _is_advance = getattr(p, "purchase_method", None) == "advance"
     _tz = build_tz_rows(getattr(p, "items", None) or [], getattr(p, "tz_duplicate_decisions", None))
     for idx, row in enumerate(_tz["rows"], start=1):
         item = row["item"]
@@ -506,7 +534,7 @@ def _build_items_list_from_purchase_items(p, tz_override_mode=None, resolve_phot
         # Сырые quantity/unit_price/description — единый расчёт, см.
         # _purchase_item_doc_values выше (ПРАВИЛО №6).
         _raw = _purchase_item_doc_values(p, item, row, description_mode)
-        items_list.append({
+        entry = {
             "num": idx,
             "name": _raw["name"],
             "description": _raw["description"],
@@ -533,7 +561,10 @@ def _build_items_list_from_purchase_items(p, tz_override_mode=None, resolve_phot
             # (пустой список для всех прочих позиций/форм — Правило №6,
             # единственный писатель app.services.item_form_summary::item_menu_lines).
             "menu_lines": item_menu_lines(item, item_form),
-        })
+        }
+        if _is_advance:
+            enrich_advance_item_dict(entry, item, p)
+        items_list.append(entry)
     return items_list
 
 

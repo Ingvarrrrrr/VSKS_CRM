@@ -67,13 +67,39 @@
                    редактируется в развёрнутой строке — чип здесь read-only, дублирования
                    редактирования нет (см. ItemsTableWish.vue — тот же ItemFeoCategoryChip,
                    то же feoNodes, второе дерево не заводим). -->
-              <ItemFeoCategoryChip
-                v-if="item.feo_category_id != null"
-                :category-id="item.feo_category_id"
-                :nodes="feoNodes || []"
-                :locked="isItemFeoCategoryLocked(item) || isWishItemCategoryLockedByPlan(item, !!isWishStage)"
-                class="mt-1"
-              />
+              <div class="d-flex align-center flex-wrap ga-1">
+                <ItemFeoCategoryChip
+                  v-if="item.feo_category_id != null"
+                  :category-id="item.feo_category_id"
+                  :nodes="feoNodes || []"
+                  :locked="isItemFeoCategoryLocked(item) || isWishItemCategoryLockedByPlan(item, !!isWishStage)"
+                  class="mt-1"
+                />
+                <v-chip
+                  v-if="item.item_type"
+                  size="x-small"
+                  variant="tonal"
+                  :color="item.item_type === 'услуга' ? 'teal' : item.item_type === 'работа' ? 'indigo' : 'primary'"
+                  class="mt-1"
+                >
+                  {{ item.item_type.charAt(0).toUpperCase() + item.item_type.slice(1) }}
+                </v-chip>
+                <v-tooltip v-if="eventNameFor(item)" :text="`Мероприятие: ${eventNameFor(item)}`" location="top" max-width="340">
+                  <template #activator="{ props: tip }">
+                    <v-chip
+                      v-bind="tip"
+                      size="x-small"
+                      variant="tonal"
+                      color="deep-purple"
+                      prepend-icon="mdi-calendar-outline"
+                      class="mt-1"
+                      style="max-width:220px"
+                    >
+                      <span class="text-truncate">{{ eventNameFor(item) }}</span>
+                    </v-chip>
+                  </template>
+                </v-tooltip>
+              </div>
             </td>
             <!-- Баг 2026-10-01 (QA): эта ячейка — ЧИСТО текстовая (никаких интерактивных
                  детей, в отличие от соседних @click.stop колонок с v-text-field/чекбоксом),
@@ -119,18 +145,13 @@
                   />
                 </template>
               </v-tooltip>
-              <PriceFreshnessStamp :price-meta="item._price_meta" />
-              <AvgPriceHint v-if="item.product_id" :stats="avgPriceFor?.(item) ?? null" :readonly="tzDisabled" @apply="emit('apply-avg-price', idx)" />
-              <MarketPriceHint
-                :product-id="item.product_id"
-                :item-name="item.item_name"
-                :quantity="item.quantity"
-                :unit="item.unit"
-                :unit-price="item.unit_price"
-                :is-from-subsidy-plan="isSubsidyPlanItem(item, planForItem?.(item))"
-                :readonly="tzDisabled || isItemFeoCategoryLocked(item)"
-                @apply-price="(p) => { applyMarketPriceToItem(item, p); emit('calc-item-total', idx) }"
-              />
+              <v-tooltip v-if="compactMarketBadge(item)" :text="compactMarketBadge(item)!.tooltip" location="top" max-width="340">
+                <template #activator="{ props: tip }">
+                  <div v-bind="tip" class="text-caption text-medium-emphasis text-no-wrap mt-1" style="font-size:11px;line-height:1.2">
+                    ≈ рын. {{ compactMarketBadge(item)!.priceText }}
+                  </div>
+                </template>
+              </v-tooltip>
             </td>
             </template>
             <td class="font-weight-medium" style="font-size:12px;white-space:nowrap">
@@ -222,21 +243,76 @@
               </div>
             </td>
           </tr>
-          <!-- Expanded sub-rows -->
+          <!-- Expanded sub-rows (Вариант А: 3 логических блока) -->
           <tr v-if="expanded[idx]" class="stage-row-wrapper">
-            <td colspan="10" style="padding:0 0 8px 48px">
+            <td colspan="10" style="padding:6px 10px 10px 48px">
+              <!-- Блок 1: Общие реквизиты позиции -->
+              <ItemStageCommonPanel
+                :item="item"
+                :idx="idx"
+                :readonly="readonly"
+                :feo-readonly="feoReadonly"
+                :tz-disabled="tzDisabled"
+                :is-advance="isAdvance"
+                :show-contractor-column="showContractorColumn"
+                :contractors="contractors"
+                :contractor-lookup-loading="contractorLookupLoading[idx] === true"
+                :contractor-filter="contractorFilter"
+                :contractor-name-by-id="contractorNameById"
+                :events="events"
+                :default-event-id="defaultEventId"
+                :allowed-item-types="allowedItemTypes"
+                :item-form="itemForm"
+                :row-item-form-choices="rowItemFormChoices"
+                :feo-nodes="feoNodes"
+                :feo-leaves="feoLeaves"
+                :node-amounts="nodeAmounts"
+                :feo-per-item="feoPerItem"
+                :feo-planned-per-item="feoPlannedPerItem"
+                :allow-per-item-plan="allowPerItemPlan"
+                :default-feo-category-id="defaultFeoCategoryId"
+                :effective-category-id="effectiveCategoryId(item)"
+                :is-wish-stage="isWishStage"
+                :is-over-budget="isOverBudget(item)"
+                :over-budget-delta="overBudgetDelta(item)"
+                :is-feo-missing="isFeoMissing(item)"
+                :planned-items="plannedItems"
+                :planned-selection="plannedSelectionFor ? plannedSelectionFor(item) : null"
+                :candidates="itemCandidates ? itemCandidates(item) : undefined"
+                :pending-by-planned-item="pendingByPlannedItem"
+                :pending-items-by-planned-item="pendingItemsByPlannedItem"
+                :purchase-id="purchaseId"
+                :wish-id="wishId"
+                :subsidy-id="subsidyId"
+                :subsidy-name="subsidyName"
+                :plan="planForItem?.(item) ?? null"
+                :plan-excess="planExcessFor?.(item) ?? null"
+                :category-residual="categoryResidualFor?.(item) ?? null"
+                :fmt-rub="fmtRub"
+                :format-number="formatNumber"
+                @contractor-search-input="(s) => emit('contractor-search-input', idx, s)"
+                @item-contractor-select="(v) => emit('item-contractor-select', idx, v)"
+                @open-contractor-quick-create="emit('open-contractor-quick-create', idx)"
+                @item-event-change="(v) => emit('item-event-change', idx, v)"
+                @item-type-change="(v) => emit('item-type-change', idx, v)"
+                @item-feo-change="(v) => emit('item-feo-change', idx, v)"
+                @item-planned-change="(v) => emit('item-planned-change', idx, v)"
+                @item-pick-unallocated="(pid) => emit('item-pick-unallocated', idx, pid)"
+                @planned-item-created="emit('planned-item-created')"
+                @planned-item-deleted="emit('planned-item-deleted')"
+                @open-propose-dialog="openProposeDialog"
+              />
+
+              <!-- Блок 2: Таблица стадий ТЗ / Дог / Пост (6 просторных колонок) -->
               <v-table density="compact" class="nested-stages-table">
                 <thead>
                   <tr>
-                    <th style="width:90px">Стадия</th>
-                    <th style="min-width:220px">Наименование</th>
-                    <th style="min-width:70px">Кол-во</th>
-                    <th style="min-width:130px">Ед.</th>
-                    <th style="min-width:110px">Цена ед., ₽</th>
-                    <th v-if="showVatColumnsInExpandRow" style="width:90px">НДС %</th>
-                    <th v-if="showVatColumnsInExpandRow" style="min-width:100px">НДС сумма, ₽</th>
-                    <th style="min-width:110px">{{ showVatColumnsInExpandRow ? 'Сумма с НДС, ₽' : 'Сумма, ₽' }}</th>
-                    <th style="min-width:180px">Контрагент</th>
+                    <th style="width:88px">Стадия</th>
+                    <th style="min-width:240px">Наименование</th>
+                    <th style="min-width:210px;width:225px">Кол-во и Ед.</th>
+                    <th style="min-width:130px;width:145px">Цена ед., ₽</th>
+                    <th v-if="showVatColumnsInExpandRow" style="min-width:230px;width:255px">НДС</th>
+                    <th style="min-width:120px;width:135px;text-align:right">{{ showVatColumnsInExpandRow ? 'Сумма с НДС, ₽' : 'Сумма, ₽' }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -261,36 +337,33 @@
                           </template>
                         </v-tooltip>
                       </div>
-                      <!-- Phase 27.1.1 fix: per-item contractor только для авансовых (advance_report). Inline contractor для обычных закупок убран — 1 контрагент на закупку. -->
                     </td>
-                    <!-- Узкая колонка-заглушка — сама панель формы строки теперь
-                         на всю ширину нижней строкой (item-form-row ниже), тот
-                         же приём, что stage-attrs-row ниже (владелец, п. С4,
-                         07.10: формула в колонке ~220px «странно разбито»). -->
-                    <td v-if="itemForm || (rowItemFormChoices && rowItemFormChoices.length)" colspan="3"></td>
+                    <td v-if="itemForm || (rowItemFormChoices && rowItemFormChoices.length)" colspan="2"></td>
                     <template v-else>
                     <td>
-                      <v-tooltip :disabled="!tzFrozen || readonly" :text="tzFrozenTooltip" location="top" max-width="280">
-                        <template #activator="{ props: tip }">
-                          <v-text-field v-bind="tip" v-model.number="item.quantity" v-number-only type="number" density="compact"
-                            variant="outlined" hide-details class="my-1"
-                            :class="{ 'tz-over-plan': planExcessFor?.(item)?.qtyOver }"
-                            :disabled="tzDisabled"
-                            @update:model-value="emit('calc-item-total', idx)" />
-                        </template>
-                      </v-tooltip>
-                      <div v-if="planForItem?.(item)?.planned_quantity != null" class="text-caption plan-hint"
-                        :class="planExcessFor?.(item)?.qtyOver ? 'text-error font-weight-bold' : 'text-medium-emphasis'">
-                        план: {{ formatNumber(planForItem!(item)!.planned_quantity) }}{{ planForItem!(item)!.unit ? ' ' + planForItem!(item)!.unit : '' }}
+                      <div class="d-flex ga-2 align-start">
+                        <div style="width:82px;flex:0 0 82px">
+                          <v-tooltip :disabled="!tzFrozen || readonly" :text="tzFrozenTooltip" location="top" max-width="280">
+                            <template #activator="{ props: tip }">
+                              <v-text-field v-bind="tip" v-model.number="item.quantity" v-number-only type="number" density="compact"
+                                variant="outlined" hide-details class="my-1"
+                                :class="{ 'tz-over-plan': planExcessFor?.(item)?.qtyOver }"
+                                :disabled="tzDisabled"
+                                @update:model-value="emit('calc-item-total', idx)" />
+                            </template>
+                          </v-tooltip>
+                          <div v-if="planForItem?.(item)?.planned_quantity != null" class="text-caption plan-hint"
+                            :class="planExcessFor?.(item)?.qtyOver ? 'text-error font-weight-bold' : 'text-medium-emphasis'">
+                            план: {{ formatNumber(planForItem!(item)!.planned_quantity) }}{{ planForItem!(item)!.unit ? ' ' + planForItem!(item)!.unit : '' }}
+                          </div>
+                        </div>
+                        <v-select
+                          v-model="item.unit" :items="unitSelectOptions(item.unit)" density="compact" variant="outlined"
+                          hide-details class="my-1 unit-select" style="min-width:110px;flex:1 1 110px" :disabled="readonly"
+                          :error="!isOkeiUnit(item.unit)"
+                          :title="!isOkeiUnit(item.unit) ? 'Выберите единицу измерения из списка' : (item.unit || undefined)"
+                        />
                       </div>
-                    </td>
-                    <td>
-                      <v-select
-                        v-model="item.unit" :items="unitSelectOptions(item.unit)" density="compact" variant="outlined"
-                        hide-details class="my-1 unit-select" :disabled="readonly"
-                        :error="!isOkeiUnit(item.unit)"
-                        :title="!isOkeiUnit(item.unit) ? 'Выберите единицу измерения из списка' : (item.unit || undefined)"
-                      />
                     </td>
                     <td>
                       <v-tooltip
@@ -318,26 +391,26 @@
                       <div v-else-if="planForItem?.(item)" class="text-caption plan-hint text-medium-emphasis">
                         {{ UNIT_PRICE_NOT_FIXED_HINT }}
                       </div>
-                      <PriceFreshnessStamp :price-meta="item._price_meta" />
-                      <MarketPriceHint
-                        :product-id="item.product_id"
-                        :item-name="item.item_name"
-                        :quantity="item.quantity"
-                        :unit="item.unit"
-                        :unit-price="item.unit_price"
-                        :is-from-subsidy-plan="isSubsidyPlanItem(item, planForItem?.(item))"
-                        :readonly="tzDisabled || isItemFeoCategoryLocked(item)"
-                        @apply-price="(p) => { applyMarketPriceToItem(item, p); emit('calc-item-total', idx) }"
-                      />
-                      <!-- 2026-10-02: построчный флаг «НДС сверху» — только в режиме
-                           per_item (в uniform цену целиком решает шапка PurchaseVatBlock).
-                           3 состояния (не checkbox) — владелец, после приёмки: нужен путь
-                           НАЗАД в «как у закупки» (null) из явно выставленных true/false. -->
+                    </td>
+                    </template>
+                    <!-- Колонка НДС: ставка + режим (в per_item) + сумма НДС -->
+                    <td v-if="showVatColumnsInExpandRow">
+                      <div class="d-flex align-center ga-2 my-1">
+                        <v-select
+                          :model-value="item.vat_rate"
+                          :items="vatRateOptions"
+                          item-title="title" item-value="value"
+                          density="compact" variant="outlined" hide-details
+                          class="vat-rate-select" style="min-width:142px;flex:1 1 142px" :disabled="readonly"
+                          placeholder="НДС %"
+                          @update:model-value="emit('vat-rate-change', idx, $event)"
+                        />
+                        <span class="text-caption text-no-wrap text-medium-emphasis">{{ fmtRub(vatAmount(item)) }}</span>
+                      </div>
                       <v-btn-toggle
                         v-if="(vatMode || 'uniform') === 'per_item'"
                         :model-value="vatOnTopToTriState(item.vat_on_top)"
-                        density="compact" rounded="lg" mandatory class="mt-1"
-                        style="transform:scale(0.8);transform-origin:left"
+                        density="compact" rounded="lg" mandatory class="vat-tri-toggle mb-1"
                         :disabled="tzDisabled"
                         @update:model-value="(v: string) => emit('vat-on-top-change', idx, triStateToVatOnTop(v as any))"
                       >
@@ -346,62 +419,11 @@
                         <v-btn value="on_top" size="x-small">сверху</v-btn>
                       </v-btn-toggle>
                     </td>
-                    </template>
-                    <!-- Fix 4/5: НДС % column. v-select, не v-combobox: см. комментарий
-                         про «[object Object]» в ItemsTableFlat.vue (тот же дефект). -->
-                    <td v-if="showVatColumnsInExpandRow">
-                      <v-select
-                        :model-value="item.vat_rate"
-                        :items="vatRateOptions"
-                        item-title="title" item-value="value"
-                        density="compact" variant="outlined" hide-details class="my-1"
-                        style="min-width:90px" :disabled="readonly"
-                        placeholder="НДС %"
-                        @update:model-value="emit('vat-rate-change', idx, $event)"
-                      />
-                    </td>
-                    <!-- Fix 4/5: НДС сумма column -->
-                    <td v-if="showVatColumnsInExpandRow" class="text-caption">{{ fmtRub(vatAmount(item)) }}</td>
-                    <!-- Fix 4/5: Сумма с НДС column -->
-                    <td class="text-caption font-weight-medium">{{ fmtRub(totalWithVat(item)) }}</td>
-                    <!-- Контрагент column -->
-                    <td>
-                      <!-- Контрагент (advance_report column mode) -->
-                      <template v-if="showContractorColumn">
-                        <v-autocomplete
-                          :model-value="item.contractor_id ? contractors.find(c => c.id === item.contractor_id) || null : null"
-                          :items="contractors" item-title="name" item-value="id" return-object
-                          variant="outlined" density="compact" clearable auto-select-first hide-details
-                          class="my-1" style="min-width:160px"
-                          :custom-filter="contractorFilter" :loading="contractorLookupLoading[idx] === true"
-                          placeholder="Поставщик..." :disabled="readonly"
-                          @update:search="(s: string) => emit('contractor-search-input', idx, s)"
-                          @update:model-value="(v: Contractor | null) => emit('item-contractor-select', idx, v)"
-                        >
-                          <template #append-inner>
-                            <v-btn icon="mdi-account-plus" size="x-small" variant="text" color="teal"
-                              :disabled="readonly" @click.stop="emit('open-contractor-quick-create', idx)" />
-                          </template>
-                        </v-autocomplete>
-                      </template>
-                      <!-- ТЗ contractor chip (non-advance mode, if contractor set from Phase 24 D-05) -->
-                      <v-chip
-                        v-else-if="item.contractor_id && contractorNameById(item.contractor_id)"
-                        size="x-small" color="info" variant="tonal"
-                        prepend-icon="mdi-store" style="max-width:170px;white-space:normal;height:auto"
-                        :title="contractorNameById(item.contractor_id)"
-                      >
-                        {{ contractorNameById(item.contractor_id) }}
-                      </v-chip>
-                      <span v-else class="text-medium-emphasis text-caption">—</span>
-                    </td>
+                    <td class="text-caption font-weight-medium text-right text-no-wrap">{{ fmtRub(totalWithVat(item)) }}</td>
                   </tr>
-                  <!-- Панель формы строки (Проживание/Питание) — на всю ширину
-                       нижней строки, та же конструкция, что stage-attrs-row
-                       ниже (владелец, п. С4, 07.10). -->
                   <tr v-if="itemForm || (rowItemFormChoices && rowItemFormChoices.length)" class="stage-tz-row item-form-row">
                     <td></td>
-                    <td :colspan="(showVatColumnsInExpandRow ? 9 : 7) - 1">
+                    <td :colspan="(showVatColumnsInExpandRow ? 6 : 5) - 1">
                       <ItemRowFormSwitch
                         :row-item-form-choices="rowItemFormChoices"
                         :item-form="itemForm"
@@ -417,165 +439,6 @@
                       />
                     </td>
                   </tr>
-                  <!-- ТЗ attributes row (full width): ФЭО каскад + Тип + Страна.
-                       Вынесено из узких колонок, чтобы числовая таблица влезала без горизонтального скролла. -->
-                  <tr class="stage-tz-row stage-attrs-row">
-                    <td></td>
-                    <td :colspan="(showVatColumnsInExpandRow ? 9 : 7) - 1">
-                      <div class="d-flex align-start ga-4 flex-wrap py-1">
-                        <!-- ФЭО позиция — горизонтальный каскад по уровням -->
-                        <!-- Владелец (29.10.2026): привязка видна всегда (hasFeoBinding), даже
-                             когда feoPerItem/allowPerItemPlan выключены — см. комментарий в
-                             ItemsTableFlat.vue::feo-attrs-row (тот же предикат, ПРАВИЛО №6). -->
-                        <div v-if="feoPerItem || allowPerItemPlan || hasFeoBinding(item)" class="d-flex align-start ga-2 flex-wrap" style="flex:1 1 460px;min-width:300px">
-                          <template v-if="feoPerItem || (item.from_plan && item.feo_category_id != null && item.feo_category_id !== defaultFeoCategoryId)">
-                            <div style="flex:1 1 auto;min-width:240px">
-                              <v-tooltip :text="itemFeoLockTooltip(item) || (!feoPerItem ? 'Категория/плановая позиция меняется только в режиме построчного ФЭО' : '')" :disabled="!itemFeoLockTooltip(item) && feoPerItem" location="top">
-                                <template #activator="{ props: lockTip }">
-                                  <div v-bind="lockTip">
-                                    <FeoTreeSelect
-                                      :model-value="item.feo_node_id ?? item.feo_category_id"
-                                      :nodes="feoNodes"
-                                      :leaves="feoLeaves"
-                                      :plan-positions="plannedItems || []"
-                                      :node-amounts="nodeAmounts"
-                                      :readonly="feoReadonly || isItemFeoCategoryLocked(item) || isWishItemCategoryLockedByPlan(item, !!isWishStage) || !feoPerItem"
-                                      :error="isFeoMissing(item)"
-                                      horizontal
-                                      label="ФЭО позиция"
-                                      required
-                                      :allow-unallocated="!!subsidyId"
-                                      :root-label="subsidyName"
-                                      @update:model-value="(v: number | null) => emit('item-feo-change', idx, v)"
-                                      @pick-unallocated="(parentId: number | null) => emit('item-pick-unallocated', idx, parentId)"
-                                    />
-                                  </div>
-                                </template>
-                              </v-tooltip>
-                              <v-chip v-if="feoLockChipLabel(item, !!isWishStage)" size="x-small" variant="tonal" color="grey" class="mt-1" prepend-icon="mdi-lock-outline">
-                                {{ feoLockChipLabel(item, !!isWishStage) }}
-                              </v-chip>
-                            </div>
-                            <div v-if="feoPerItem && isOverBudget(item)" class="text-caption text-warning mt-2 d-flex align-center ga-1" style="white-space:nowrap">
-                              <v-icon icon="mdi-alert-outline" size="14" />
-                              Превышение: {{ fmtRub(overBudgetDelta(item)) }}
-                            </div>
-                          </template>
-                          <!-- F-PLAN: выбор плановой позиции плана закупок (Ур.5 ФЭО) для этой позиции.
-                               category-id — узел каскада (лист или промежуточный), НЕ только feo_category_id;
-                               владелец 2026-08-17: в общем режиме падает на defaultFeoCategoryId — категорию,
-                               выбранную один раз в шапке заявки/закупки. Видна всегда при hasFeoBinding. -->
-                          <div
-                            v-if="feoPlannedPerItem || allowPerItemPlan || hasFeoBinding(item)"
-                            :data-field="`item-feo-planned-select-${item._uid ?? idx}`"
-                            style="flex:1 1 320px;min-width:260px"
-                          >
-                            <FeoPlannedItemsSelect
-                              :readonly="feoReadonly || !(feoPlannedPerItem || allowPerItemPlan)"
-                              :model-value="plannedSelectionFor ? plannedSelectionFor(item) : null"
-                              :category-id="effectiveCategoryId(item)"
-                              :nodes="feoNodes" :items="plannedItems || []"
-                              :subsidy-id="subsidyId"
-                              :amount="item.total_price" dense class="mt-1"
-                              :pending-by-planned-item="pendingByPlannedItem"
-                              :pending-items-by-planned-item="pendingItemsByPlannedItem"
-                              :purchase-id="purchaseId"
-                              :wish-id="wishId"
-                              :candidates="itemCandidates ? itemCandidates(item) : undefined"
-                              :prefill="{ name: item.item_name, quantity: item.quantity, unit: item.unit, amount: item.total_price, unitPrice: item.unit_price, itemType: item.item_type, productId: item.product_id }"
-                              :is-advance="isAdvance"
-                              @update:model-value="(v) => emit('item-planned-change', idx, v)"
-                              @planned-item-created="emit('planned-item-created')"
-                              @planned-item-deleted="emit('planned-item-deleted')" />
-                          </div>
-                          <!-- Владелец (2026-08-26, заявка №45/Минтруд_2026): «уже запланировано по
-                               статье»/«остаток на статье» — ТОЛЬКО когда нет выбранной КОНКРЕТНОЙ
-                               плановой позиции (см. categoryResidualFor в PurchaseItemsEditor.vue). -->
-                          <div v-if="categoryResidualFor?.(item)?.canViewBudget" class="text-caption plan-hint mt-1" style="min-width:240px">
-                            <div class="text-medium-emphasis">
-                              Занято по статье: {{ formatNumber(categoryResidualFor(item)!.alreadyPlanned) }} ₽
-                            </div>
-                            <div v-if="(categoryResidualFor(item)!.unlinkedActual ?? 0) > 0" class="text-medium-emphasis"
-                              title="Проверьте, не забыли ли привязать эти позиции к плановым — иначе сумма может задваиваться">
-                              в том числе не привязано к плану: {{ formatNumber(categoryResidualFor(item)!.unlinkedActual) }} ₽
-                            </div>
-                            <!-- Владелец (2026-09-03): база превышения — сколько заложено ПО ФЭО. -->
-                            <div v-if="categoryResidualFor(item)!.feoBudget != null" class="text-medium-emphasis">
-                              Финансирование по ФЭО: {{ formatNumber(categoryResidualFor(item)!.feoBudget) }} ₽
-                            </div>
-                            <div v-if="categoryResidualFor(item)!.residualBeforeItem != null"
-                              :class="categoryPlanResidualDisplay(item)?.cssClass || 'text-medium-emphasis'">
-                              {{ categoryPlanResidualDisplay(item)?.text }}
-                            </div>
-                          </div>
-                          <!-- Владелец (2026-09-03): без права feo_budget.view_leaf — только факт
-                               и размер превышения (см. ItemsTableFlat.vue). -->
-                          <div v-else-if="categoryExcessOnlyDisplay(item)" class="text-caption plan-hint mt-1"
-                            :class="categoryExcessOnlyDisplay(item)!.cssClass" style="min-width:240px">
-                            {{ categoryExcessOnlyDisplay(item)!.text }}
-                          </div>
-                        </div>
-                        <!-- Тип -->
-                        <!-- food-menu-editor.md: спец-форма принудительно ставит
-                             item_type='услуга' — селектор блокируем. -->
-                        <v-select v-model="item.item_type"
-                          :items="allowedItemTypes.map(t => ({ value: t, title: t.charAt(0).toUpperCase() + t.slice(1) }))"
-                          item-title="title" item-value="value" density="compact" variant="outlined"
-                          label="Тип" hide-details style="min-width:140px;max-width:180px" class="my-1" :disabled="readonly || !!itemForm || !!(rowItemFormChoices && rowItemFormChoices.length)"
-                          @update:model-value="(v: string) => emit('item-type-change', idx, v)" />
-                        <!-- Страна -->
-                        <v-text-field v-model="item.country_origin" density="compact"
-                          variant="outlined" hide-details class="my-1" label="Страна" placeholder="РФ"
-                          style="min-width:120px;max-width:160px" :disabled="readonly" />
-                      </div>
-                    </td>
-                  </tr>
-                  <!-- Своё ТЗ позиции (характеристики) — план item-tz-description.md, Этап Б
-                       (владелец, 14.10.2026). Полнота строка, как и stage-attrs-row выше:
-                       own (item.tz_description) — то, что реально сохраняется на сервер,
-                       item._description — каталожная подсказка (effectiveTz/isTzFromCatalog,
-                       ПРАВИЛО №6, см. utils/itemTz.ts). -->
-                  <tr class="stage-tz-row stage-tzdesc-row">
-                    <td></td>
-                    <td :colspan="(showVatColumnsInExpandRow ? 9 : 7) - 1">
-                      <div class="d-flex flex-column ga-1 py-1" style="max-width:720px">
-                        <v-textarea
-                          v-model="item.tz_description"
-                          density="compact" variant="outlined" hide-details
-                          rows="2" max-rows="6" auto-grow
-                          label="Характеристики (ТЗ) этой позиции"
-                          :placeholder="item._description || 'Характеристики не заданы'"
-                          :disabled="readonly"
-                        />
-                        <div class="d-flex align-center ga-2">
-                          <span v-if="isTzFromCatalog(item)" class="text-caption text-medium-emphasis">
-                            показано из каталога товара
-                          </span>
-                          <v-btn
-                            v-if="(item.tz_description || '').trim() && item._description"
-                            size="x-small" variant="text" color="primary" density="compact"
-                            prepend-icon="mdi-restore"
-                            :disabled="readonly"
-                            @click="resetTzToCatalog(item)"
-                          >
-                            вернуть из каталога
-                          </v-btn>
-                          <!-- «Предложить в каталог» (план item-tz-description.md,
-                               Этап В, п.4) — тот же критерий различия
-                               (tzTextsDiffer), что у WishTzSection.vue (ПРАВИЛО №6). -->
-                          <v-btn
-                            v-if="item.product_id && item.id && tzTextsDiffer(item.tz_description, item._description)"
-                            size="x-small" variant="text" color="teal" density="compact"
-                            prepend-icon="mdi-upload-outline"
-                            :disabled="readonly"
-                            @click="openProposeDialog(item)"
-                          >
-                            предложить в каталог
-                          </v-btn>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
                   <!-- Договор sub-row -->
                   <tr class="stage-contract-row">
                     <td><v-chip color="success" size="x-small" variant="tonal">Договор</v-chip></td>
@@ -583,59 +446,58 @@
                       <v-textarea
                         :model-value="getContractItemFor(idx)?.name ?? (isAdvance ? (items[idx] as any)?.item_name ?? '' : '')"
                         density="compact" variant="outlined" hide-details placeholder="Наименование по договору"
-                        rows="2" :max-rows="6" auto-grow class="my-1 flex-grow-1" style="min-width:260px"
+                        rows="2" :max-rows="6" auto-grow class="my-1 flex-grow-1" style="min-width:240px"
                         :disabled="readonly"
                         @update:model-value="(v: string) => emit('update-contract-field', idx, 'name', v)"
                       />
                     </td>
-                    <td v-if="hasItemForm" colspan="3">
-                      <v-btn-toggle
-                        v-if="(vatMode || 'uniform') === 'per_item'"
-                        :model-value="vatOnTopToTriState(getContractItemFor(idx)?.vat_on_top)"
-                        density="compact" rounded="lg" mandatory class="mt-1"
-                        style="transform:scale(0.8);transform-origin:left"
-                        :disabled="readonly"
-                        @update:model-value="(v: string) => emit('update-contract-field', idx, 'vat_on_top', triStateToVatOnTop(v as any))"
-                      >
-                        <v-btn value="default" size="x-small">как у закупки</v-btn>
-                        <v-btn value="included" size="x-small">с НДС</v-btn>
-                        <v-btn value="on_top" size="x-small">сверху</v-btn>
-                      </v-btn-toggle>
-                    </td>
+                    <td v-if="hasItemForm" colspan="2"></td>
                     <template v-else>
                     <td>
-                      <v-text-field
-                        :model-value="contractFieldNumber(getContractItemFor(idx)?.quantity ?? (isAdvance ? (items[idx] as any)?.quantity : null))"
-                        type="number" density="compact" variant="outlined" hide-details
-                        :disabled="readonly"
-                        @update:model-value="(v: string) => emit('update-contract-field', idx, 'quantity', Number(v))"
-                      />
-                    </td>
-                    <td>
-                      <v-text-field
-                        :model-value="getContractItemFor(idx)?.unit ?? (isAdvance ? (items[idx] as any)?.unit ?? '' : '')"
-                        density="compact" variant="outlined" hide-details
-                        :disabled="readonly"
-                        @update:model-value="(v: string) => emit('update-contract-field', idx, 'unit', v)"
-                      />
+                      <div class="d-flex ga-2 align-start my-1">
+                        <v-text-field
+                          :model-value="contractFieldNumber(getContractItemFor(idx)?.quantity ?? (isAdvance ? (items[idx] as any)?.quantity : null))"
+                          type="number" density="compact" variant="outlined" hide-details
+                          style="width:82px;flex:0 0 82px"
+                          :disabled="readonly"
+                          @update:model-value="(v: string) => emit('update-contract-field', idx, 'quantity', Number(v))"
+                        />
+                        <v-text-field
+                          :model-value="getContractItemFor(idx)?.unit ?? (isAdvance ? (items[idx] as any)?.unit ?? '' : '')"
+                          density="compact" variant="outlined" hide-details
+                          style="min-width:110px;flex:1 1 110px"
+                          :disabled="readonly"
+                          @update:model-value="(v: string) => emit('update-contract-field', idx, 'unit', v)"
+                        />
+                      </div>
                     </td>
                     <td>
                       <v-text-field
                         :model-value="contractPriceDisplay(idx)"
-                        density="compact" variant="outlined" hide-details
+                        density="compact" variant="outlined" hide-details class="my-1"
                         :disabled="readonly"
                         @update:model-value="(v: string) => contractPriceInput(idx, v)"
                         @blur="contractPriceBlur(idx)"
                       />
-                      <!-- 2026-10-02: построчный флаг «НДС сверху» для стадии «Договор»/УПД —
-                           только в режиме per_item, тот же generic update-contract-field,
-                           что и остальные поля строки Договор (ПРАВИЛО №6). 3 состояния —
-                           см. комментарий у аналогичного контрола строки ТЗ выше. -->
+                    </td>
+                    </template>
+                    <td v-if="showVatColumnsInExpandRow">
+                      <div class="d-flex align-center ga-2 my-1">
+                        <v-select
+                          :model-value="getContractItemFor(idx)?.vat_rate ?? items[idx]?.vat_rate ?? null"
+                          :items="vatRateOptions"
+                          item-title="title" item-value="value"
+                          density="compact" variant="outlined" hide-details
+                          class="vat-rate-select" style="min-width:142px;flex:1 1 142px" :disabled="readonly"
+                          placeholder="НДС %"
+                          @update:model-value="(v: any) => emit('contract-vat-change', idx, v)"
+                        />
+                        <span class="text-caption text-no-wrap text-medium-emphasis">{{ fmtRub(vatAmountForStage(idx, 'contract')) }}</span>
+                      </div>
                       <v-btn-toggle
                         v-if="(vatMode || 'uniform') === 'per_item'"
                         :model-value="vatOnTopToTriState(getContractItemFor(idx)?.vat_on_top)"
-                        density="compact" rounded="lg" mandatory class="mt-1"
-                        style="transform:scale(0.8);transform-origin:left"
+                        density="compact" rounded="lg" mandatory class="vat-tri-toggle mb-1"
                         :disabled="readonly"
                         @update:model-value="(v: string) => emit('update-contract-field', idx, 'vat_on_top', triStateToVatOnTop(v as any))"
                       >
@@ -644,42 +506,11 @@
                         <v-btn value="on_top" size="x-small">сверху</v-btn>
                       </v-btn-toggle>
                     </td>
-                    </template>
-                    <!-- Fix 4/5: НДС % column (Договор). v-select для единообразия
-                         со строкой ТЗ выше (тот же фиксированный список ставок). -->
-                    <td v-if="showVatColumnsInExpandRow">
-                      <v-select
-                        :model-value="getContractItemFor(idx)?.vat_rate ?? items[idx]?.vat_rate ?? null"
-                        :items="vatRateOptions"
-                        item-title="title" item-value="value"
-                        density="compact" variant="outlined" hide-details class="my-1"
-                        style="min-width:90px" :disabled="readonly"
-                        placeholder="НДС %"
-                        @update:model-value="(v: any) => emit('contract-vat-change', idx, v)"
-                      />
-                    </td>
-                    <!-- Fix 4/5: НДС сумма column (Договор) -->
-                    <td v-if="showVatColumnsInExpandRow" class="text-caption">{{ fmtRub(vatAmountForStage(idx, 'contract')) }}</td>
-                    <!-- Fix 4/5: Сумма с НДС column (Договор) -->
-                    <td class="text-caption font-weight-medium">{{ fmtRub(totalWithVatForStage(idx, 'contract')) }}</td>
-                    <td>
-                      <div class="d-flex align-center ga-1 flex-wrap" style="font-size:11px">
-                        <v-chip
-                          v-if="contractStageContractorName(idx)"
-                          size="x-small" color="success" variant="tonal"
-                          prepend-icon="mdi-store"
-                          style="max-width:260px;white-space:normal;height:auto"
-                          :title="contractStageContractorName(idx)"
-                        >
-                          {{ contractStageContractorName(idx) }}
-                        </v-chip>
-                        <span v-else class="text-medium-emphasis text-caption">—</span>
-                      </div>
-                    </td>
+                    <td class="text-caption font-weight-medium text-right text-no-wrap">{{ fmtRub(totalWithVatForStage(idx, 'contract')) }}</td>
                   </tr>
                   <tr v-if="hasItemForm" class="stage-contract-row item-form-row">
                     <td></td>
-                    <td :colspan="(showVatColumnsInExpandRow ? 9 : 7) - 1">
+                    <td :colspan="(showVatColumnsInExpandRow ? 6 : 5) - 1">
                       <ItemRowFormSwitch
                         :row-item-form-choices="rowItemFormChoices"
                         :item-form="itemForm"
@@ -699,88 +530,70 @@
                   <tr class="stage-delivery-row" :class="{ 'stage-delivery-empty': !isDeliveryFilled(idx) }">
                     <td><v-chip color="purple" size="x-small" variant="tonal">Поставка</v-chip></td>
                     <template v-if="isDelivered(idx)">
-                      <!-- delivered/paid: редактируемые accepted_name/accepted_quantity/accepted_unit
-                           (та же стадия «Приняли», что и в /comparison stages). Автозаполняется на
-                           переходе в delivered из договора/ТЗ, дальше правится вручную. -->
                       <td>
                         <v-textarea
                           :model-value="(items[idx] as any)?.accepted_name ?? ''"
                           density="compact" variant="outlined" hide-details placeholder="Наименование по приёмке"
-                          rows="2" :max-rows="6" auto-grow class="my-1 flex-grow-1" style="min-width:260px"
+                          rows="2" :max-rows="6" auto-grow class="my-1 flex-grow-1" style="min-width:240px"
                           :disabled="readonly"
                           @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_name', v)"
                         />
                       </td>
-                      <td v-if="hasItemForm" colspan="3"></td>
+                      <td v-if="hasItemForm" colspan="2"></td>
                       <template v-else>
                       <td>
-                        <v-text-field
-                          :model-value="contractFieldNumber((items[idx] as any)?.accepted_quantity)"
-                          type="number" density="compact" variant="outlined" hide-details
-                          :disabled="readonly"
-                          @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_quantity', v === '' ? null : Number(v))"
-                        />
-                      </td>
-                      <td>
-                        <v-combobox
-                          :model-value="(items[idx] as any)?.accepted_unit ?? ''"
-                          :items="unitOptions" density="compact" variant="outlined" hide-details
-                          :disabled="readonly"
-                          @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_unit', v)"
-                        />
+                        <div class="d-flex ga-2 align-start my-1">
+                          <v-text-field
+                            :model-value="contractFieldNumber((items[idx] as any)?.accepted_quantity)"
+                            type="number" density="compact" variant="outlined" hide-details
+                            style="width:82px;flex:0 0 82px"
+                            :disabled="readonly"
+                            @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_quantity', v === '' ? null : Number(v))"
+                          />
+                          <v-combobox
+                            :model-value="(items[idx] as any)?.accepted_unit ?? ''"
+                            :items="unitOptions" density="compact" variant="outlined" hide-details
+                            style="min-width:110px;flex:1 1 110px"
+                            :disabled="readonly"
+                            @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_unit', v)"
+                          />
+                        </div>
                       </td>
                       <td class="text-caption text-grey-darken-1">{{ formatMoneyInput(getContractItemFor(idx)?.unit_price) || '—' }}</td>
                       </template>
-                      <!-- Fix 4/5: НДС % readonly (Поставка) -->
-                      <td v-if="showVatColumnsInExpandRow" class="text-caption text-grey-darken-1">{{ effectiveVatRate(idx, 'delivery') ?? '—' }}</td>
-                      <!-- Fix 4/5: НДС сумма readonly (Поставка) -->
-                      <td v-if="showVatColumnsInExpandRow" class="text-caption text-grey-darken-1">{{ fmtRub(vatAmountForStage(idx, 'delivery')) }}</td>
-                      <!-- Fix 4/5: Сумма с НДС readonly (Поставка) -->
-                      <td class="text-caption text-grey-darken-1 font-weight-medium">
-                        {{ fmtRub(totalWithVatForStage(idx, 'delivery')) }}
+                      <td v-if="showVatColumnsInExpandRow" class="text-caption text-grey-darken-1">
+                        {{ effectiveVatRate(idx, 'delivery') ?? '—' }} · {{ fmtRub(vatAmountForStage(idx, 'delivery')) }}
                       </td>
-                      <td>
-                        <div class="d-flex align-center ga-1 flex-wrap">
-                          <v-chip
-                            v-if="deliveryStageContractorName(idx)"
-                            size="x-small" color="purple" variant="tonal"
-                            prepend-icon="mdi-truck-delivery" style="max-width:260px;white-space:normal;height:auto"
-                            :title="deliveryStageContractorName(idx)"
-                          >
-                            {{ deliveryStageContractorName(idx) }}
-                          </v-chip>
-                          <span v-else class="text-medium-emphasis text-caption">—</span>
-                        </div>
+                      <td class="text-caption text-grey-darken-1 font-weight-medium text-right text-no-wrap">
+                        {{ fmtRub(totalWithVatForStage(idx, 'delivery')) }}
                       </td>
                     </template>
                     <template v-else-if="isAdvance">
-                      <!-- advance, ещё не delivered: показываем данные из ТЗ вместо заглушки -->
                       <td>
                         <div
                           class="feo-name-display is-static"
                           :title="(items[idx] as any)?.item_name || ''"
                         >{{ (items[idx] as any)?.item_name || '—' }}</div>
                       </td>
-                      <td v-if="hasItemForm" colspan="3"></td>
+                      <td v-if="hasItemForm" colspan="2"></td>
                       <template v-else>
-                      <td class="text-caption text-grey-darken-1">{{ formatNumber((items[idx] as any)?.quantity) || '—' }}</td>
-                      <td class="text-caption text-grey-darken-1">{{ (items[idx] as any)?.unit ?? '—' }}</td>
+                      <td class="text-caption text-grey-darken-1">{{ formatNumber((items[idx] as any)?.quantity) || '—' }} {{ (items[idx] as any)?.unit ?? '' }}</td>
                       <td class="text-caption text-grey-darken-1">{{ formatMoneyInput((items[idx] as any)?.unit_price) || '—' }}</td>
                       </template>
-                      <td v-if="showVatColumnsInExpandRow" class="text-caption text-grey-darken-1">{{ (items[idx] as any)?.vat_rate ?? '—' }}</td>
-                      <td v-if="showVatColumnsInExpandRow" class="text-caption text-grey-darken-1">{{ fmtRub(vatAmount((items[idx] as any) ?? {})) }}</td>
-                      <td class="text-caption text-grey-darken-1 font-weight-medium">{{ fmtRub(Number((items[idx] as any)?.total_price ?? 0)) }}</td>
-                      <td></td>
+                      <td v-if="showVatColumnsInExpandRow" class="text-caption text-grey-darken-1">
+                        {{ (items[idx] as any)?.vat_rate ?? '—' }} · {{ fmtRub(vatAmount((items[idx] as any) ?? {})) }}
+                      </td>
+                      <td class="text-caption text-grey-darken-1 font-weight-medium text-right text-no-wrap">{{ fmtRub(Number((items[idx] as any)?.total_price ?? 0)) }}</td>
                     </template>
                     <template v-else>
-                      <td :colspan="(showVatColumnsInExpandRow ? 9 : 7) - 1" class="text-caption text-grey-lighten-1 text-center py-1">
+                      <td :colspan="(showVatColumnsInExpandRow ? 6 : 5) - 1" class="text-caption text-grey-lighten-1 text-center py-1">
                         Появится после перевода закупки в статус «Поставлено»
                       </td>
                     </template>
                   </tr>
                   <tr v-if="isDelivered(idx) && hasItemForm && acceptedDeliveryFor" class="stage-delivery-row item-form-row">
                     <td></td>
-                    <td :colspan="(showVatColumnsInExpandRow ? 9 : 7) - 1">
+                    <td :colspan="(showVatColumnsInExpandRow ? 6 : 5) - 1">
                       <ItemRowFormSwitch
                         :row-item-form-choices="rowItemFormChoices"
                         :item-form="itemForm"
@@ -798,7 +611,7 @@
                   </tr>
                   <tr v-else-if="isAdvance && !isDelivered(idx) && hasItemForm" class="stage-delivery-row item-form-row">
                     <td></td>
-                    <td :colspan="(showVatColumnsInExpandRow ? 9 : 7) - 1">
+                    <td :colspan="(showVatColumnsInExpandRow ? 6 : 5) - 1">
                       <ItemRowFormSwitch
                         :row-item-form-choices="rowItemFormChoices"
                         :item-form="itemForm"
@@ -813,6 +626,25 @@
                   </tr>
                 </tbody>
               </v-table>
+
+              <!-- Блок 3: Полоса рыночной цены под стадиями -->
+              <div
+                v-if="item.product_id || (item.item_name || '').trim() || item._price_meta"
+                class="d-flex align-center flex-wrap ga-3 px-3 py-2 mt-2 rounded border bg-white market-bar"
+              >
+                <PriceFreshnessStamp :price-meta="item._price_meta" />
+                <AvgPriceHint v-if="item.product_id" :stats="avgPriceFor?.(item) ?? null" :readonly="tzDisabled" @apply="emit('apply-avg-price', idx)" />
+                <MarketPriceHint
+                  :product-id="item.product_id"
+                  :item-name="item.item_name"
+                  :quantity="item.quantity"
+                  :unit="item.unit"
+                  :unit-price="item.unit_price"
+                  :is-from-subsidy-plan="isSubsidyPlanItem(item, planForItem?.(item))"
+                  :readonly="tzDisabled || isItemFeoCategoryLocked(item)"
+                  @apply-price="(p) => { applyMarketPriceToItem(item, p); emit('calc-item-total', idx) }"
+                />
+              </div>
             </td>
           </tr>
         </template>
@@ -867,35 +699,25 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useOkeiUnits } from '@/composables/useOkeiUnits'
-import FeoTreeSelect from '@/components/items/FeoTreeSelect.vue'
-import FeoPlannedItemsSelect from '@/components/items/FeoPlannedItemsSelect.vue'
+import ItemStageCommonPanel from '@/components/items/ItemStageCommonPanel.vue'
 import PriceFreshnessStamp from '@/components/items/PriceFreshnessStamp.vue'
 import AvgPriceHint from '@/components/items/AvgPriceHint.vue'
 import MarketPriceHint from '@/components/items/MarketPriceHint.vue'
-import { isSubsidyPlanItem, applyMarketPriceToItem } from '@/composables/useMarketPriceCheck'
-import type { AvgPriceStats } from '@/utils/avgPrice'
-import type { Contractor } from '@/components/items/types'
+import { isSubsidyPlanItem, applyMarketPriceToItem, useMarketPriceCheck } from '@/composables/useMarketPriceCheck'
+import { formatAvgPriceLabel, type AvgPriceStats } from '@/utils/avgPrice'
+import type { Contractor, EventOption } from '@/components/items/types'
 import type { FeoNode } from '@/composables/useFeoLeaves'
 import type { FeoPlanSelection, FeoPlanPosition } from '@/composables/useFeoPlannedResiduals'
 import type { FeoMatchCandidate } from '@/composables/useFeoPlanMatching'
-import { formatPlanResidual, formatMoneyInput, moneyFieldDisplay, moneyFieldOnInput, moneyFieldOnBlur, parseNumber as parseNumberUtil } from '@/utils/numberFormat'
+import { formatMoneyInput, moneyFieldDisplay, moneyFieldOnInput, moneyFieldOnBlur, parseNumber as parseNumberUtil } from '@/utils/numberFormat'
 import { UNIT_PRICE_NOT_FIXED_HINT, PLAN_PRICE_LOCKED_HINT } from '@/constants/planPriceLabels'
-import { isItemFeoCategoryLocked, feoLockChipLabel, FEO_CATEGORY_LOCKED_HINT, isWishItemCategoryLockedByPlan, hasFeoBinding } from '@/utils/feoItemLock'
-// item-forms-accommodation-transport.md: спец-форма позиции — ItemRowFormSwitch.vue
-// (переключатель формы строки + ItemFormFields внутри) заменяет колонки Кол-во/
-// Ед./Цена в развёрнутой ТЗ-подстроке (Правило №5/№6, единый рендерер,
-// общий для Flat/Stages/Wish/ItemsCardsView); свёрнутая сводная строка показывает
-// только компактную расшифровку (formatExtraAttrsSummary), редактирование —
-// после разворота строки.
+import { isItemFeoCategoryLocked, isWishItemCategoryLockedByPlan, FEO_CATEGORY_LOCKED_HINT } from '@/utils/feoItemLock'
 import ItemRowFormSwitch from '@/components/items/ItemRowFormSwitch.vue'
 import ItemFeoCategoryChip from '@/components/purchase/ItemFeoCategoryChip.vue'
 import type { ItemFormCode, ItemFormField } from '@/utils/itemAmounts'
 import { formatExtraAttrsSummary } from '@/utils/itemAmounts'
 import { vatOnTopToTriState, triStateToVatOnTop } from '@/composables/useVatCalc'
 import { itemFormDescriptor } from '@/composables/items/useItemForm'
-// Своё ТЗ позиции (план item-tz-description.md, Этап Б) — ЕДИНЫЙ хелпер
-// (ПРАВИЛО №6), см. docstring utils/itemTz.ts.
-import { isTzFromCatalog, resetTzToCatalog, tzTextsDiffer } from '@/utils/itemTz'
 import ProposeToCatalogDialog from '@/components/products/ProposeToCatalogDialog.vue'
 
 const { isOkeiUnit, unitSelectOptions } = useOkeiUnits()
@@ -933,6 +755,8 @@ const props = defineProps<{
   tzFrozen?: boolean
   allowedItemTypes: string[]
   contractors: Contractor[]
+  events?: EventOption[]
+  defaultEventId?: number | null
   contractorLookupLoading: Record<number, boolean>
   selectedItemIdxs: number[]
   allItemsSelected: boolean
@@ -1155,9 +979,13 @@ function specSummary(item: EditorItem): string {
 // См. feoAttrsEditable в defineProps выше — построчные ФЭО-контролы остаются
 // кликабельными даже при readonly=true, если родитель явно это разрешил.
 const feoReadonly = computed(() => props.readonly && !props.feoAttrsEditable)
+const { cachedFor } = useMarketPriceCheck()
 
-// Замок категории (владелец, 2026-09-20) — см. докстринг в ItemsTableFlat.vue,
-// тот же предикат/текст (utils/feoItemLock.ts, ПРАВИЛО №6).
+function eventNameFor(item: EditorItem): string {
+  if (item?.event_id == null) return ''
+  return (props.events || []).find(e => e.id === item.event_id)?.name || ''
+}
+
 function itemFeoLockTooltip(item: EditorItem): string | null {
   if (isItemFeoCategoryLocked(item) || isWishItemCategoryLockedByPlan(item, !!props.isWishStage)) {
     return FEO_CATEGORY_LOCKED_HINT
@@ -1165,59 +993,36 @@ function itemFeoLockTooltip(item: EditorItem): string | null {
   return null
 }
 
-// Дефект «РЕЕ-2026-00904» (владелец, 2026-09-02): протухший собственный feo_node_id
-// позиции (от старой категории ФЭО) при ВЫКЛЮЧЕННОМ feoPerItem скоупил дерево
-// плановых позиций на мёртвую категорию и закрывал единственный путь исправить
-// расхождение. Правило обязано совпадать с _effectiveFeoCategoryId в
-// PurchaseItemsEditor.vue: feoPerItem выключен → категория ШАПКИ, включён → своя
-// категория позиции (с фолбэком на шапку).
-function effectiveCategoryId(item: EditorItem): number | null {
-  if (!props.feoPerItem) return props.defaultFeoCategoryId ?? null
-  return item.feo_node_id ?? item.feo_category_id ?? props.defaultFeoCategoryId ?? null
-}
-
-// Шаг 5 «ТЗ не дороже и не больше плана» (владелец, 2026-08-07): краткая
-// подсказка для tooltip на summary-row (свёрнутая строка — там нет места на
-// отдельные подписи под каждым полем, как в развёрнутой ТЗ-подстроке).
 function tzPlanExcessLabel(item: EditorItem): string {
   const exc = props.planExcessFor?.(item)
   if (!exc) return ''
   const parts: string[] = []
-  if (exc.qtyOver) parts.push(`кол-во (план ${formatNumberSafe(exc.plan.planned_quantity)})`)
-  if (exc.priceOver) parts.push(`цена (план ${formatNumberSafe(exc.plan.unit_price)} ₽)`)
-  if (exc.totalOver) parts.push(`сумма (план ${formatNumberSafe(exc.plan.planned_amount)} ₽)`)
+  if (exc.qtyOver) parts.push(`кол-во (план ${props.formatNumber(exc.plan.planned_quantity)})`)
+  if (exc.priceOver) parts.push(`цена (план ${props.formatNumber(exc.plan.unit_price)} ₽)`)
+  if (exc.totalOver) parts.push(`сумма (план ${props.formatNumber(exc.plan.planned_amount)} ₽)`)
   return parts.join(', ')
 }
-function formatNumberSafe(v: number | null | undefined): string {
-  return props.formatNumber(v)
-}
 
-// Владелец (2026-08-26): та же логика, что categoryPlanResidualDisplay в
-// ItemsTableFlat.vue/ItemsCardsView.vue — «Остаток на статье» до ввода суммы
-// позиции, «Остаток на статье с учётом данной закупки» после.
-function categoryPlanResidualDisplay(item: EditorItem) {
-  const info = props.categoryResidualFor?.(item)
-  if (!info || info.residualBeforeItem == null) return null
-  if (info.hasItemTotal) {
-    return formatPlanResidual(info.residualWithItem, {
-      label: 'Остаток от финансирования по ФЭО с учётом этой закупки',
-      negativeLabel: 'Превышение над финансированием по ФЭО с учётом этой закупки',
-    })
+function compactMarketBadge(item: EditorItem): { priceText: string; tooltip: string } | null {
+  const avg = props.avgPriceFor?.(item)
+  if (avg?.avg_price != null) {
+    return {
+      priceText: Number(avg.avg_price).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₽',
+      tooltip: formatAvgPriceLabel(avg),
+    }
   }
-  return formatPlanResidual(info.residualBeforeItem, {
-    label: 'Остаток от финансирования по ФЭО',
-    negativeLabel: 'Превышение над финансированием по ФЭО',
-  })
+  const mkt = cachedFor({ productId: item.product_id, itemName: item.item_name, quantity: item.quantity })
+  const refPrice = mkt?.volume_price ?? mkt?.retail_price
+  if (refPrice != null && refPrice > 0) {
+    const text = Number(refPrice).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₽'
+    return { priceText: text, tooltip: `Рыночная цена: ${text}` }
+  }
+  return null
 }
 
-// Владелец (2026-09-03, повторно — «без прав видит только на сколько превысило
-// статью его хотелка», НЕ состояние статьи целиком): та же логика, что
-// categoryExcessOnlyDisplay в ItemsTableFlat.vue/ItemsCardsView.vue — excessAmount
-// уже клипован суммой ЭТОЙ позиции, подпись явно называет «эту позицию».
-function categoryExcessOnlyDisplay(item: EditorItem) {
-  const info = props.categoryResidualFor?.(item)
-  if (!info || info.canViewBudget || info.excessAmount == null) return null
-  return formatPlanResidual(-info.excessAmount, { negativeLabel: 'Эта позиция выходит за статью на' })
+function effectiveCategoryId(item: EditorItem): number | null {
+  if (!props.feoPerItem) return props.defaultFeoCategoryId ?? null
+  return item.feo_node_id ?? item.feo_category_id ?? props.defaultFeoCategoryId ?? null
 }
 
 const emit = defineEmits<{
@@ -1240,6 +1045,7 @@ const emit = defineEmits<{
   'item-planned-change': [idx: number, val: FeoPlanSelection | null]
   'item-pick-unallocated': [idx: number, parentId: number | null]
   'item-type-change': [idx: number, val: string]
+  'item-event-change': [idx: number, val: number | null]
   'items-changed': []
   'planned-item-created': []
   'planned-item-deleted': []
@@ -1328,6 +1134,20 @@ const emit = defineEmits<{
   white-space: nowrap;
   display: block;
   max-width: 100%;
+}
+.vat-rate-select :deep(.v-select__selection-text) {
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: unset;
+}
+.vat-tri-toggle :deep(.v-btn) {
+  font-size: 10px;
+  padding: 0 6px;
+  min-width: 0;
+  height: 24px !important;
+}
+.market-bar {
+  border-color: rgba(0, 0, 0, 0.12) !important;
 }
 .stage-tz-row td {
   background: rgba(25, 118, 210, 0.04);

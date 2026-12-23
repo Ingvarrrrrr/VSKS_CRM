@@ -269,6 +269,7 @@ async def list_purchases(
         selectinload(Purchase.contractor),
         selectinload(Purchase.feo_category),
         selectinload(Purchase.items).selectinload(PurchaseItem.product),
+        selectinload(Purchase.items).selectinload(PurchaseItem.event),
         selectinload(Purchase.files),
         selectinload(Purchase.event),
         # ПРАВИЛО №6 (группа D7): сериализатор берёт шапку договора (number/
@@ -552,6 +553,7 @@ async def load_purchase_for_out(db: AsyncSession, pid: int) -> Purchase | None:
             selectinload(Purchase.contractor),
             selectinload(Purchase.feo_category),
             selectinload(Purchase.items).selectinload(PurchaseItem.product),
+            selectinload(Purchase.items).selectinload(PurchaseItem.event),
             selectinload(Purchase.files),
             selectinload(Purchase.event),
             selectinload(Purchase.reimbursement_user),

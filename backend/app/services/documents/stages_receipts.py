@@ -15,6 +15,7 @@ from docx.shared import Cm as _Cm
 
 from app.models.purchase import Purchase
 from app.services.documents.advance_amount import resolve_advance_items_total
+from app.services.documents.advance_events_context import apply_advance_events_context
 from app.services.documents.doc_types import RECEIPTS_LIST_MARKER, RECEIPTS_TABLE_MARKER
 from app.services.documents.contexts import _build_contract_items_context
 from app.services.documents.contexts_contractors import apply_advance_contractors_context
@@ -84,6 +85,7 @@ async def build_contract_items_and_receipts_context(
         if p.purchase_method == "advance":
             _receipts, receipt_png_paths = await collect_purchase_receipts_and_pngs(p, db)
             apply_advance_contractors_context(context, p, receipts=_receipts)
+            await apply_advance_events_context(context, p, db)
 
             adv_items_total = resolve_advance_items_total(p)
             if adv_items_total is not None:
@@ -145,6 +147,7 @@ async def build_contract_items_and_receipts_context(
                 context["right_receipts"] = receipt_images_small[1::2]
         else:
             apply_advance_contractors_context(context, p, receipts=None)
+            await apply_advance_events_context(context, p, db)
             context["receipts"] = []
             context["receipt_images"] = []
             context["receipts_small"] = []

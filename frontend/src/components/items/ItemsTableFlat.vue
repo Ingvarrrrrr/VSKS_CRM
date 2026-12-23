@@ -27,7 +27,8 @@
           <th :style="resizeStyle('country')">Страна происхождения<span class="col-resize-handle" @mousedown="onResizeStart($event, 'country')">&nbsp;</span></th>
           <th v-if="vatMode === 'per_item'" style="min-width:130px">НДС</th>
           <th v-if="showNeededDate" style="min-width:150px">Дата поставки</th>
-          <th v-if="showContractorColumn" :style="resizeStyle('contractor')">Контрагент<span class="col-resize-handle" @mousedown="onResizeStart($event, 'contractor')">&nbsp;</span></th>
+          <th v-if="events && events.length" style="min-width:220px">Мероприятие</th>
+          <th v-if="showContractorColumn" :style="{ ...resizeStyle('contractor'), minWidth: '280px' }">Контрагент<span class="col-resize-handle" @mousedown="onResizeStart($event, 'contractor')">&nbsp;</span></th>
           <th :style="resizeStyle('actions')"><span class="col-resize-handle" @mousedown="onResizeStart($event, 'actions')">&nbsp;</span></th>
         </tr>
       </thead>
@@ -274,17 +275,37 @@
               @update:model-value="(e: string) => { item.needed_date = e || null; emit('items-changed') }"
             />
           </td>
-          <td v-if="showContractorColumn" :style="resizeStyle('contractor')">
+          <td v-if="events && events.length" style="min-width:220px">
+            <v-autocomplete
+              :model-value="item.event_id ?? null"
+              :items="events"
+              item-title="name" item-value="id"
+              variant="outlined" density="compact" clearable hide-details
+              :class="['my-1 full-wrap-autocomplete', { 'has-selection': item.event_id != null }]"
+              :placeholder="defaultEventName ? `По умолчанию: ${defaultEventName}` : 'Не выбрано'"
+              :disabled="readonly"
+              @update:model-value="(v: number | null) => emit('item-event-change', idx, v ?? null)"
+            >
+              <template #selection="{ item: sel }">
+                <span class="full-wrap-selection">{{ sel.raw?.name || sel.title }}</span>
+              </template>
+            </v-autocomplete>
+          </td>
+          <td v-if="showContractorColumn" :style="{ ...resizeStyle('contractor'), minWidth: '280px' }">
             <v-autocomplete
               :model-value="item.contractor_id ? contractors.find(c => c.id === item.contractor_id) || null : null"
               :items="contractors" item-title="name" item-value="id" return-object
               variant="outlined" density="compact" clearable auto-select-first hide-details
-              class="my-1" :custom-filter="contractorFilter" :loading="contractorLookupLoading[idx] === true"
-              :menu-props="{ maxWidth: 500 }" placeholder="Поставщик. Поиск по названию или ИНН..."
+              :class="['my-1 full-wrap-autocomplete', { 'has-selection': !!item.contractor_id }]"
+              :custom-filter="contractorFilter" :loading="contractorLookupLoading[idx] === true"
+              :menu-props="{ maxWidth: 640 }" placeholder="Поставщик. Поиск по названию или ИНН..."
               :disabled="readonly"
               @update:search="(s: string) => emit('contractor-search-input', idx, s)"
               @update:model-value="(v: Contractor | null) => emit('item-contractor-select', idx, v)"
             >
+              <template #selection="{ item: sel }">
+                <span class="full-wrap-selection">{{ sel.raw?.name || sel.title }}</span>
+              </template>
               <template #item="{ item: i, props: itemProps }">
                 <v-list-item v-bind="itemProps" :title="undefined">
                   <template #title><span style="white-space:normal;word-break:break-word;line-height:1.4">{{ i.raw.name }}</span></template>
@@ -496,7 +517,7 @@ import type { MatchCandidate } from '@/composables/useItemMatching'
 import type { FeoPlanSelection, FeoPlanPosition } from '@/composables/useFeoPlannedResiduals'
 
 import type { FeoMatchCandidate } from '@/composables/useFeoPlanMatching'
-import type { Contractor, ProductLike, ItemsDisplayRow } from '@/components/items/types'
+import type { Contractor, EventOption, ProductLike, ItemsDisplayRow } from '@/components/items/types'
 import type { FeoNode } from '@/composables/useFeoLeaves'
 import { formatPlanResidual, formatMoneyInput, moneyFieldDisplay, moneyFieldOnInput, moneyFieldOnBlur } from '@/utils/numberFormat'
 import { UNIT_PRICE_NOT_FIXED_HINT, PLAN_PRICE_LOCKED_HINT } from '@/constants/planPriceLabels'
@@ -629,6 +650,8 @@ const props = defineProps<{
   } | null
   showContractorColumn: boolean
   showNeededDate?: boolean
+  events?: EventOption[]
+  defaultEventId?: number | null
   contractors: Contractor[]
   contractorLookupLoading: Record<number, boolean>
   selectedItemIdxs: number[]
@@ -700,7 +723,10 @@ const bodyRows = computed<ItemsDisplayRow[]>(() =>
 )
 
 const totalColCount = computed(() =>
-  10 + (props.vatMode === 'per_item' ? 1 : 0) + (props.showNeededDate ? 1 : 0) + (props.showContractorColumn ? 1 : 0)
+  10 + (props.vatMode === 'per_item' ? 1 : 0) + (props.showNeededDate ? 1 : 0) + (props.events && props.events.length ? 1 : 0) + (props.showContractorColumn ? 1 : 0)
+)
+const defaultEventName = computed(() =>
+  props.defaultEventId != null ? (props.events || []).find(e => e.id === props.defaultEventId)?.name || '' : ''
 )
 
 // Задача владельца (сессия 2026-08-21): GET /api/purchases/{id} отдаёт на каждой
@@ -779,6 +805,7 @@ const emit = defineEmits<{
   'item-planned-change': [idx: number, val: FeoPlanSelection | null]
   'item-pick-unallocated': [idx: number, parentId: number | null]
   'item-type-change': [idx: number, val: string]
+  'item-event-change': [idx: number, val: number | null]
   'items-changed': []
   'planned-item-created': []
   'planned-item-deleted': []
@@ -873,4 +900,8 @@ tbody td:nth-child(2) { vertical-align: middle; }
 .items-flat-table :deep(.v-select__selection) { font-size: 12px; }
 .items-flat-table :deep(.v-autocomplete .v-field__input) { font-size: 12px !important; }
 .items-flat-table :deep(.v-textarea .v-field__input) { font-size: 12px !important; }
+.full-wrap-autocomplete :deep(.v-field__input) { flex-wrap: wrap; height: auto; min-height: 36px; padding-top: 5px; padding-bottom: 5px; }
+.full-wrap-autocomplete.has-selection :deep(.v-field:not(.v-field--focused) input) { flex: 0 0 2px; width: 2px; min-width: 2px; opacity: 0; padding: 0; }
+.full-wrap-autocomplete :deep(.v-autocomplete__selection) { max-width: 100%; margin: 2px 0; }
+.full-wrap-selection { white-space: normal; word-break: break-word; line-height: 1.3; font-size: 12px; }
 </style>

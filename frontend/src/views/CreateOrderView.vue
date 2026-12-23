@@ -673,9 +673,11 @@
                   item-title="name" item-value="id"
                   :label="formMode === 'advance_report' ? 'Мероприятие' : 'Мероприятие *'"
                   variant="outlined" density="compact"
+                  :clearable="formMode === 'advance_report'"
                   :rules="formMode === 'advance_report' ? [] : [v => !!v || 'Обязательное поле']"
-                  hint="К какому мероприятию относится закупка" persistent-hint
+                  :hint="formMode === 'advance_report' ? 'Мероприятие по умолчанию для позиций (можно уточнить в каждой позиции)' : 'К какому мероприятию относится закупка'" persistent-hint
                   class="flex-grow-1"
+                  @update:model-value="onHeaderEventChange"
                 />
                 <v-tooltip v-if="!isNew && !form.event_id" location="top" text="Мероприятие не привязано">
                   <template #activator="{ props: tooltipProps }">
@@ -938,6 +940,8 @@
             :pointer-target="pointerTarget"
             :form-mode="formMode"
             :contractors="contractors"
+            :events="filteredEvents"
+            :default-event-id="form.event_id"
             :feo-per-item="form.feo_per_item"
             :level2-id="itemsFeoLevel2"
             :subsidy-id="form.subsidy_id"
@@ -2620,6 +2624,9 @@ interface OrderItem {
   // item-forms-accommodation-transport.md: поля спец-формы позиции («Проживание»/
   // «Перевозки автобусом») — единственное хранилище (mirrors PurchaseItem.extra_attrs),
   // отправляется на бэк как есть (см. save(): ...rest spread ниже по файлу).
+  vat_rate?: string | null
+  vat_on_top?: boolean | null
+  event_id?: number | null
   extra_attrs?: Record<string, any> | null
   // UI-only: not sent to backend
   _selectedProduct?: Product | null
@@ -3242,12 +3249,20 @@ const allEvents = ref<EventItem[]>([])
 // шаблон, "Мероприятие *") молча схлопывался бы вместе со своей v-col.
 const filteredEvents = computed(() => {
   const base = allEvents.value.filter(e => e.subsidy_id === form.subsidy_id && e.is_active)
-  if (form.event_id != null && !base.some(e => e.id === form.event_id)) {
-    const current = allEvents.value.find(e => e.id === form.event_id)
-    if (current) return [...base, current]
-  }
-  return base
+  const itemEventIds = new Set(items.value.map(i => i.event_id).filter((id): id is number => id != null))
+  if (form.event_id != null) itemEventIds.add(form.event_id)
+  const extra = allEvents.value.filter(e => itemEventIds.has(e.id) && !base.some(b => b.id === e.id))
+  return extra.length ? [...base, ...extra] : base
 })
+
+function onHeaderEventChange(newEventId: number | null) {
+  if (formMode.value !== 'advance_report') return
+  for (const it of items.value) {
+    if (it.event_id == null) {
+      it.event_id = newEventId ?? null
+    }
+  }
+}
 const currentSubsidyOrgId = computed(() =>
   subsidies.value.find(s => s.id === form.subsidy_id)?.org_id ?? null
 )
@@ -5060,6 +5075,7 @@ const loadPurchase = async () => {
         vat_on_top: i.vat_on_top ?? null,  // 2026-10-02: построчный «НДС сверху» (per_item), null = «как у закупки»
         feo_planned_item_id: i.feo_planned_item_id ?? null,  // F-PIF1: per-item FEO (legacy)
         feo_category_id: i.feo_category_id ?? null,  // FCAT-F1: per-item leaf FeoCategory
+        event_id: i.event_id ?? null,
         // item-forms-accommodation-transport.md: без этого поля здесь «сохранить →
         // перезагрузить страницу» теряло бы значения формы («Проживание»/«Перевозки»).
         extra_attrs: i.extra_attrs || {},
@@ -5723,6 +5739,7 @@ const doSave = async (adminOverride: boolean): Promise<boolean> => {
           : (rest.feo_planned_item_id ?? null)
         return {
           ...rest,
+          event_id: rest.event_id ?? null,
           unit_price: numOrNull(rest.unit_price),
           quantity: numOrNull(rest.quantity),
           feo_planned_item_id: keepPlannedItemId,
@@ -6017,6 +6034,7 @@ function serializeItemsSnapshot(list: any[]): string {
       item_form: i.item_form ?? null,
       feo_category_id: i.feo_category_id ?? null,
       feo_planned_item_id: i.feo_planned_item_id ?? null,
+      event_id: i.event_id ?? null,
       country_origin: i.country_origin || '',
       tz_description: i.tz_description ?? null,
       extra_attrs: i.extra_attrs || {},

@@ -27,6 +27,7 @@ from app.services.documents.morphology import _inflect_phrase_genitive
 from app.services.documents.stages_amounts import resolve_vat_exemption_article
 from app.services.documents.contexts_extra import contractor_org_type_for_docs
 from app.services.documents.initiator_contacts import initiator_contacts
+from app.services.documents.advance_events_context import build_advance_events_context
 
 
 def build_base_context_part1(
@@ -154,6 +155,13 @@ def build_base_context_part1(
         "items_count": len(items_list),
         "item_names": p.subject or ", ".join(i["name"] for i in items_list if i["name"]),
         "item_categories": item_categories_str,
+        **(
+            lambda _adv: {
+                "advance_event_groups": _adv["advance_event_groups"],
+                "advance_items_by_events_text": _adv["advance_items_by_events_text"],
+                "items_description": _adv["advance_items_by_events_text"],
+            }
+        )(build_advance_events_context(p)),
     }
     return context
 

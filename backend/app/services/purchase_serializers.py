@@ -28,6 +28,7 @@ async def items_out_with_contractor_map(db, items) -> list:
     """
     from sqlalchemy import select as _select
     from app.models.contractor import Contractor as _Contractor
+    from app.models.event import Event as _Event
 
     _items = list(items or [])
     _contractor_ids = {it.contractor_id for it in _items if it.contractor_id}
@@ -37,13 +38,21 @@ async def items_out_with_contractor_map(db, items) -> list:
         _rows = (await db.execute(_select(_Contractor).where(_Contractor.id.in_(_contractor_ids)))).scalars().all()
         _names = {c.id: c.name for c in _rows}
         _inns = {c.id: c.inn for c in _rows}
-    return [_item_to_out(it, contractor_names=_names, contractor_inns=_inns) for it in _items]
+    _event_ids = {getattr(it, "event_id", None) for it in _items if getattr(it, "event_id", None)}
+    _event_names: dict = {}
+    if _event_ids:
+        _ev_rows = (await db.execute(_select(_Event.id, _Event.name).where(_Event.id.in_(_event_ids)))).all()
+        _event_names = {eid: ename for eid, ename in _ev_rows}
+    return [
+        _item_to_out(it, contractor_names=_names, contractor_inns=_inns, event_names=_event_names)
+        for it in _items
+    ]
 
 
 def _item_to_out(
     item: PurchaseItem, plan_residual=None, plan_planned_amount=None,
     contractor_names: dict | None = None, contractor_inns: dict | None = None,
-    light: bool = False,
+    light: bool = False, event_names: dict | None = None,
 ) -> PurchaseItemOut:
     """`light=True` — реестр (GET /api/purchases/) не показывает описание
     позиции (владелец, 21.10.2026, перф «список грузится долго» часть 3):
@@ -65,11 +74,23 @@ def _item_to_out(
     # FK (contractor_id) — источник истины, когда задан; contractor_names/contractor_inns —
     # bulk-карты (тот же приём, что и для шапки закупки), без N+1 на страницу.
     _ic = _item_contractor(item, name_map=contractor_names, inn_map=contractor_inns)
+    _item_event_id = getattr(item, 'event_id', None)
+    if event_names is not None:
+        _item_event_name = event_names.get(_item_event_id) if _item_event_id else None
+    else:
+        _item_event_obj = (
+            item.__dict__.get('event')
+            if hasattr(item, '_sa_instance_state')
+            else getattr(item, 'event', None)
+        )
+        _item_event_name = getattr(_item_event_obj, 'name', None) if _item_event_obj else getattr(item, 'event_name', None)
     return PurchaseItemOut(
         id=item.id,
         wish_item_id=getattr(item, 'wish_item_id', None),
         from_plan=getattr(item, 'from_plan', False) or False,
         product_id=item.product_id,
+        event_id=_item_event_id,
+        event_name=_item_event_name,
         item_name=item.item_name,
         item_type=item.item_type,
         quantity=item.quantity,
@@ -136,6 +157,7 @@ def _purchase_to_full(
     economy_map: dict | None = None, subsidy_sandbox_map: dict | None = None,
     ceiling_map: dict | None = None, light_items: bool = False,
     receipt_file_meta_map: dict | None = None,
+    event_names: dict | None = None,
 ) -> PurchaseOutFull:
     # Ленивый импорт — избежать цикла на уровне модуля: purchases.py (ядро)
     # импортирует _purchase_to_full ОТСЮДА, поэтому этот модуль не может
@@ -175,7 +197,7 @@ def _purchase_to_full(
     items = [
         _item_to_out(
             i, *(_ipm.get(i.id) or (None, None)), contractor_names=contractors, contractor_inns=contractor_inns,
-            light=light_items,
+            light=light_items, event_names=event_names,
         )
         for i in (p.items or [])
     ]

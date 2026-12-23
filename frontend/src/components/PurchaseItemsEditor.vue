@@ -331,6 +331,8 @@
           :category-residual-for="categoryResidualFor"
           :subsidy-id="props.subsidyId"
           :subsidy-name="props.subsidyName"
+          :events="props.events"
+          :default-event-id="props.defaultEventId"
           :show-vat-columns-in-expand-row="showVatColumnsInExpandRow"
           :show-contractor-column="showContractorColumn"
           :vat-mode="props.vatMode || 'uniform'"
@@ -388,6 +390,7 @@
           @item-planned-change="onItemPlannedChange"
           @item-pick-unallocated="pickUnallocatedForItem"
           @item-type-change="onItemTypeChange"
+          @item-event-change="onItemEventChange"
           @update-contract-field="updateContractField"
           @contract-vat-change="onContractVatRateChange"
           @update-accepted-field="updateAcceptedField"
@@ -445,6 +448,8 @@
           :node-amounts="nodeAmounts"
           :subsidy-id="props.subsidyId"
           :subsidy-name="props.subsidyName"
+          :events="props.events"
+          :default-event-id="props.defaultEventId"
           :unit-options="UNIT_OPTIONS"
           :vat-rate-options="VAT_RATE_OPTIONS"
           :is-over-budget="isOverBudget"
@@ -480,6 +485,7 @@
           @item-planned-change="onItemPlannedChange"
           @item-pick-unallocated="pickUnallocatedForItem"
           @item-type-change="onItemTypeChange"
+          @item-event-change="onItemEventChange"
           @items-changed="emitUpdate"
           @planned-item-created="emit('planned-item-created')"
           @planned-item-deleted="emit('planned-item-deleted')"
@@ -528,6 +534,8 @@
           :node-amounts="nodeAmounts"
           :subsidy-id="props.subsidyId"
           :subsidy-name="props.subsidyName"
+          :events="props.events"
+          :default-event-id="props.defaultEventId"
           :unit-options="UNIT_OPTIONS"
           :vat-rate-options="VAT_RATE_OPTIONS"
           :resize-style="resizeStyle"
@@ -565,6 +573,7 @@
           @item-planned-change="onItemPlannedChange"
           @item-pick-unallocated="pickUnallocatedForItem"
           @item-type-change="onItemTypeChange"
+          @item-event-change="onItemEventChange"
           @items-changed="emitUpdate"
           @planned-item-created="emit('planned-item-created')"
           @planned-item-deleted="emit('planned-item-deleted')"
@@ -921,6 +930,7 @@ import CreatePlannedBulkDialog from '@/components/items/CreatePlannedBulkDialog.
 import FeoPlannedBulkMatchDialog from '@/components/items/feo-planned/FeoPlannedBulkMatchDialog.vue'
 import SplitItemDialog from '@/components/items/SplitItemDialog.vue'
 import type { ContractItem } from '@/types/contractItem'
+import type { EventOption } from '@/components/items/types'
 import {
   copyFromPurchase as apiCopyFromPurchase,
   copyNamesFromPurchase as apiCopyNamesFromPurchase,
@@ -1010,6 +1020,8 @@ interface EditorItem {
   over_plan?: boolean | null
   // Per-item delivery date (ISO 'YYYY-MM-DD' | null)
   needed_date?: string | null
+  // Per-item event binding (advance report / purchase items)
+  event_id?: number | null
   // Стадия «Приняли» (5-я стадия жизненного цикла позиции): автозаполняется на delivered,
   // правится вручную — см. «Поставка» подстрока в ItemsTableStages.vue.
   accepted_name?: string | null
@@ -1162,6 +1174,8 @@ const props = withDefaults(defineProps<{
   pointerTarget?: string | null
   formMode?: string                          // Phase 26-X: 'advance_report' → показывать колонку Контрагент
   contractors?: Contractor[]                 // Phase 26-JJ: shared contractors state from parent
+  events?: EventOption[]
+  defaultEventId?: number | null
   // F-PIF1/F-PIF2: per-item FEO selector props
   feoPerItem?: boolean
   level2Id?: number | null
@@ -1263,6 +1277,8 @@ const props = withDefaults(defineProps<{
   vatExemptionAutoBasis: null,
   pointerTarget: null,
   formMode: 'default',
+  events: () => [],
+  defaultEventId: null,
   feoPerItem: false,
   level2Id: null,
   subsidyId: null,
@@ -2455,7 +2471,7 @@ function onContractVatOnTopToggle(v: boolean) {
 // обрезается многоточием самим v-select при наведении видно полностью через title).
 const { onResizeStart, resizeStyle } = useResizableColumns('purchase-items-editor', {
   name: 320, type: 128, qty: 90, unit: 170, price: 130, sum: 130,
-  country: 110, contractor: 200, actions: 80,
+  country: 110, contractor: 280, actions: 80,
 })
 
 onMounted(async () => {
@@ -2551,6 +2567,31 @@ const {
   props, localItems, selectedItemIdxs, feoNodes, feoLeaves, canViewLeafBudget,
   emitUpdate, showSnack,
 })
+
+async function onItemEventChange(idx: number, eventId: number | null) {
+  const normalized = eventId ?? null
+  const sel = selectedItemIdxs.value
+  const targets = sel.length > 1 && sel.includes(idx) ? sel : [idx]
+  const itemIds: number[] = []
+  for (const i of targets) {
+    const it = localItems.value[i]
+    if (!it) continue
+    it.event_id = normalized
+    if ((it as any).id) itemIds.push((it as any).id)
+  }
+  emitUpdate()
+  if (props.purchaseId && itemIds.length && !props.readonly) {
+    await Promise.all(
+      itemIds.map(itemId =>
+        apiFetch(`/purchases/${props.purchaseId}/items/${itemId}`, {
+          method: 'PATCH',
+          body: { event_id: normalized },
+          suppressErrorDialog: true,
+        }).catch(() => null),
+      ),
+    )
+  }
+}
 
 // ── ISSUE-3 PART B: bulk-assign FEO level to selected items + «Создать в плане
 // закупок» (владелец 2026-08-06) — composables/items/useItemsBulkFeo.ts ──────

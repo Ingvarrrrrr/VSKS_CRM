@@ -17,6 +17,7 @@ from app.models.purchase import Purchase
 from app.models.purchase_item import PurchaseItem
 from app.models.product import Product
 from app.models.feo_category import FeoCategory
+from app.models.event import Event
 from app.models.user import User
 from app.auth.jwt import get_current_user, ADMIN_ROLES
 from app.services.feo_plan import assert_no_unapproved_excess, assert_tz_not_over_plan, assert_tz_batch_not_over_plan
@@ -186,6 +187,7 @@ class _ItemPatchBody(BaseModel):
     # 'per_item'; None здесь значит «не прислали» (см. model_fields_set ниже),
     # не «сбросить на null» — явный null тоже различим через model_fields_set.
     vat_on_top: Optional[bool] = None
+    event_id: Optional[int] = None
 
 
 @router.patch("/{pid}/items/{item_id}")
@@ -628,6 +630,16 @@ async def patch_purchase_item(
         it.extra_attrs = body.extra_attrs or {}
     if _item_form_set:
         it.item_form = body.item_form
+    if "event_id" in body.model_fields_set:
+        if body.event_id is not None:
+            _ev = await db.get(Event, body.event_id)
+            if not _ev:
+                raise HTTPException(404, "Мероприятие не найдено")
+            if p.subsidy_id and _ev.subsidy_id != p.subsidy_id:
+                raise HTTPException(422, "Мероприятие относится к другой субсидии")
+            it.event_id = body.event_id
+        else:
+            it.event_id = None
     if _qty_set or _price_set or _vat_on_top_set or _extra_attrs_set or _item_form_set:
         # ПРАВИЛО №6: compute_item_total/apply_item_amounts — единственный
         # писатель total_price (item-forms-accommodation-transport.md). Для
@@ -742,6 +754,10 @@ async def patch_purchase_item(
         await assert_ceiling_not_worsened(db, p.subsidy_id, _ceiling_before)
 
     await db.commit()
+    _item_event_name = None
+    if getattr(it, "event_id", None):
+        _ev_out = await db.get(Event, it.event_id)
+        _item_event_name = _ev_out.name if _ev_out else None
     return {
         "ok": True, "item_id": it.id, "item_name": it.item_name,
         "tz_description": it.tz_description,
@@ -749,6 +765,8 @@ async def patch_purchase_item(
         "unit_price": float(it.unit_price or 0), "total_price": float(it.total_price or 0),
         "vat_on_top": it.vat_on_top,
         "item_form": it.item_form,
+        "event_id": it.event_id,
+        "event_name": _item_event_name,
         "feo_category_id": it.feo_category_id,
         "feo_planned_item_id": it.feo_planned_item_id,
         "planned_quantity": float(it.planned_quantity) if it.planned_quantity is not None else None,
@@ -1074,6 +1092,7 @@ async def split_purchase_item(
     _src_vat_rate = it.vat_rate
     _src_receipt_id = it.receipt_id
     _src_needed_date = it.needed_date
+    _src_event_id = getattr(it, "event_id", None)
     _src_final_unit_price = it.final_unit_price
     _src_planned_unit_price = it.planned_unit_price
     _src_extra_attrs = it.extra_attrs or {}
@@ -1126,6 +1145,7 @@ async def split_purchase_item(
             total_with_vat=total_with_vats[i],
             receipt_id=_src_receipt_id,
             needed_date=_src_needed_date,
+            event_id=_src_event_id,
             # W1 (hard link заявка↔строка закупки): одна позиция заявки не может
             # соответствовать двум строкам закупки — у НОВЫХ частей wish_item_id
             # всегда NULL, привязку к заявке «наследует» только исходная строка.

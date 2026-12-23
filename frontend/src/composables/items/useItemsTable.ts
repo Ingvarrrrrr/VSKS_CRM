@@ -22,6 +22,7 @@ export interface UseItemsTableDeps {
     defaultFeoPlannedItemId?: number | null
     feoPerItem?: boolean
     defaultFeoCategoryId?: number | null
+    defaultEventId?: number | null
   }
   emit: {
     (event: 'update:modelValue', items: EditorItem[]): void
@@ -111,6 +112,7 @@ export function useItemsTable(deps: UseItemsTableDeps) {
       if (props.feoPerItem && newItem.feo_category_id == null && props.defaultFeoCategoryId != null) {
         newItem.feo_category_id = props.defaultFeoCategoryId
       }
+      newItem.event_id = props.defaultEventId ?? null
     }
     if (atStart) {
       // Кнопка в шапке: новая строка сверху, чтобы была видна без прокрутки длинного списка

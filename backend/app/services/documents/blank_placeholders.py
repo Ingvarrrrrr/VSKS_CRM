@@ -72,6 +72,15 @@ _NEVER_BLANK: frozenset[str] = frozenset({
     "description",
     "receipts_table",
     "receipts_list",
+    "advance_event_groups",
+    "advance_items_by_events_text",
+    "items_description",
+})
+
+_LIST_ITEM_NEVER_BLANK: frozenset[str] = _NEVER_BLANK | frozenset({
+    "event_name",
+    "contractor_name",
+    "contractor_full_name",
 })
 
 _MARKERS: tuple[str, ...] = (MISSING_CONTRACTOR_TEXT, MISSING_PURCHASE_TEXT)
@@ -143,11 +152,11 @@ def _is_contractor_key(key: str) -> bool:
     return key.startswith("contractor_")
 
 
-def _apply_to_flat_dict(data: dict) -> dict:
+def _apply_to_flat_dict(data: dict, never_blank: frozenset[str] = _NEVER_BLANK) -> dict:
     """Возвращает НОВЫЙ dict — одноуровневая обработка пустых полей."""
     out = dict(data)
     for key, value in list(out.items()):
-        if key in _NEVER_BLANK:
+        if key in never_blank:
             continue
         if not _is_empty(value):
             continue
@@ -175,7 +184,7 @@ def apply_blank_placeholders(context: dict) -> dict:
         items = out.get(list_key)
         if isinstance(items, list):
             out[list_key] = [
-                _apply_to_flat_dict(item) if isinstance(item, dict) else item
+                _apply_to_flat_dict(item, never_blank=_LIST_ITEM_NEVER_BLANK) if isinstance(item, dict) else item
                 for item in items
             ]
     return out

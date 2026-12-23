@@ -1,6 +1,7 @@
+from typing import Optional
 from sqlalchemy import Boolean, Column, Integer, String, Text, Numeric, ForeignKey, text, Date
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
 
@@ -43,6 +44,9 @@ class PurchaseItem(Base):
     vat_on_top = Column(Boolean, nullable=True)
     receipt_id = Column(Integer, ForeignKey('purchase_receipts.id', ondelete='SET NULL'), nullable=True, index=True)  # Phase 26-BB
     needed_date = Column(Date, nullable=True)   # дата потребности per-item
+    event_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("events.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     # Часть объединённой плановой позиции (владелец, 12.10.2026, план
     # merged-item-parts.md) — какому элементу FeoPlannedItem.parts
     # принадлежит эта строка закупки. key тот же, что в parts[].key (номер
@@ -106,3 +110,4 @@ class PurchaseItem(Base):
     feo_planned_item = relationship("FeoPlannedItem")
     feo_category = relationship("FeoCategory")
     contractor = relationship("Contractor", foreign_keys=[contractor_id])
+    event = relationship("Event")

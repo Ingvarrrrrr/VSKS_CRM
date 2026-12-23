@@ -3,6 +3,13 @@
 // kept here so extracted children can type their props/emits without duplicating
 // the definitions. The parent re-imports these so there is a single source.
 
+export interface EventOption {
+  id: number
+  name: string
+  subsidy_id?: number
+  is_active?: boolean
+}
+
 export interface Contractor {
   id: number
   name: string

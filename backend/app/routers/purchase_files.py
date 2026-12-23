@@ -14,11 +14,11 @@ from app.models.purchase_receipt import PurchaseReceipt
 from app.schemas.schemas import PurchaseFileOut
 from app.services.purchase_file_receipts import (
     cleanup_unreferenced_files,
-    delete_receipt_cascade,
     find_receipt_for_purchase_file,
     linked_file_ids_and_names_for_receipt,
     load_receipt_meta_for_purchase,
 )
+from app.services.receipt_sync import delete_receipt_cascade
 from app.services.purchase_files_bulk import (  # noqa: F401
     _store_purchase_file,
     run_bulk_upload_scan_archive,
@@ -327,10 +327,12 @@ async def delete_file(
         filepaths_to_check = await delete_receipt_cascade(
             db,
             purchase,
-            pid,
             linked_receipt,
             files_to_delete=files_to_delete,
             extra_file_id=pf.id,
+            purchase_id=pid,
+            cleanup_disk=False,
+            force_recalc=False,
         )
         await _recompute_from_receipts_core(pid, db)
     else:

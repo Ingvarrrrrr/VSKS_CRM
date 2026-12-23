@@ -1264,26 +1264,52 @@ async def delete_purchase_item(
         import logging as _log
         _log.getLogger(__name__).warning("entity_change record failed for purchase_item delete: %s", _exc)
 
+    _prev_receipt_ids = {it.receipt_id} if getattr(it, "receipt_id", None) is not None else set()
+    if p is not None and getattr(p, "purchase_method", None) == "advance":
+        from sqlalchemy import delete as _del
+        from app.models.contract_item import ContractItem as _CI
+        await db.execute(
+            _del(_CI).where(_CI.purchase_id == pid, _CI.source_item_id == it.id)
+        )
     await db.delete(it)
     await db.flush()
+    _pruned_receipt_ids: list[int] = []
+    if p and _prev_receipt_ids:
+        from app.services.receipt_sync import prune_orphaned_receipts_after_items_change
+        _pruned_receipt_ids = await prune_orphaned_receipts_after_items_change(db, p, _prev_receipt_ids)
     if p:
-        await _recalc_purchase_totals(p, db)
-        # Если удалена ПОСЛЕДНЯЯ позиция закупки (и она ещё не в замороженном
-        # статусе), recalc_purchase_money по умолчанию не трогает пустую закупку
-        # (защита легаси-импорта без позиций) — явно обнуляем сумму, чтобы
-        # пустая закупка не держала старый резерв в ФЭО.
-        if p.status not in TZ_FROZEN_STATUSES:
+        is_adv = getattr(p, "purchase_method", None) == "advance"
+        if is_adv:
+            from app.services.purchase_money_writer import recalc_purchase_money
             rem_cnt = (await db.execute(
                 select(func.count(PurchaseItem.id)).where(PurchaseItem.purchase_id == p.id)
             )).scalar() or 0
             if rem_cnt == 0:
-                from app.services.purchase_money_writer import recalc_purchase_money
-                await recalc_purchase_money(db, p, items_total=Decimal("0"))
+                await recalc_purchase_money(db, p, items_total=Decimal("0"), force_plan=True)
                 p.planned_quantity = 0
+            else:
+                await recalc_purchase_money(db, p, force_plan=True)
+        else:
+            await _recalc_purchase_totals(p, db)
+            # Если удалена ПОСЛЕДНЯЯ позиция закупки (и она ещё не в замороженном
+            # статусе), recalc_purchase_money по умолчанию не трогает пустую закупку
+            # (защита легаси-импорта без позиций) — явно обнуляем сумму, чтобы
+            # пустая закупка не держала старый резерв в ФЭО.
+            if p.status not in TZ_FROZEN_STATUSES:
+                rem_cnt = (await db.execute(
+                    select(func.count(PurchaseItem.id)).where(PurchaseItem.purchase_id == p.id)
+                )).scalar() or 0
+                if rem_cnt == 0:
+                    from app.services.purchase_money_writer import recalc_purchase_money
+                    await recalc_purchase_money(db, p, items_total=Decimal("0"))
+                    p.planned_quantity = 0
     if p and p.subsidy_id:
         await _create_plan_graph_version(subsidy_id=p.subsidy_id, db=db, user=current_user, note=f"Авто-версия: изменение позиций закупки #{p.purchase_number or p.id}")
     await db.commit()
-    return {"ok": True, "deleted_item_id": item_id}
+    res_payload: dict = {"ok": True, "deleted_item_id": item_id}
+    if _pruned_receipt_ids:
+        res_payload["deleted_receipt_ids"] = _pruned_receipt_ids
+    return res_payload
 
 
 @router.post("/{pid}/sync-from-plan")
@@ -1326,6 +1352,7 @@ async def sync_purchase_items_from_plan(
     changes = []
     removed_items_count = 0
     updated_items_count = 0
+    _removed_receipt_ids: set[int] = set()
 
     for it in items:
         if not it.feo_planned_item_id:
@@ -1359,6 +1386,8 @@ async def sync_purchase_items_from_plan(
                 source="autoassign",
                 source_ref=fpi.id,
             ))
+            if getattr(it, "receipt_id", None) is not None:
+                _removed_receipt_ids.add(it.receipt_id)
             await db.delete(it)
             removed_items_count += 1
 
@@ -1397,6 +1426,9 @@ async def sync_purchase_items_from_plan(
             updated_items_count += 1
 
     await db.flush()
+    if _removed_receipt_ids:
+        from app.services.receipt_sync import prune_orphaned_receipts_after_items_change
+        await prune_orphaned_receipts_after_items_change(db, p, _removed_receipt_ids)
 
     # Пересчёт итогов закупки
     rem_items = (await db.execute(

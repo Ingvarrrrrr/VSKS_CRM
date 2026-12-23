@@ -5147,16 +5147,7 @@ const loadPurchase = async () => {
   }
 
   // Load acceptance docs
-  acceptanceDocs.value = (data.acceptance_docs || []).map((d: any) => ({
-    name: d.name || d.type || '',
-    number: d.number || '',
-    date: d.date || '',
-    amount: d.amount != null && d.amount !== '' ? Number(d.amount) : null,
-    file_id: d.file_id || null,
-    ...(d.type ? { type: d.type } : {}),
-    ...(d.receipt_id != null ? { receipt_id: d.receipt_id } : {}),
-    ...(d.source ? { source: d.source } : {}),
-  }))
+  acceptanceDocs.value = mapAcceptanceDocsFromServer(data.acceptance_docs)
   // Migrate legacy single fields if no acceptance_docs
   if (!acceptanceDocs.value.length && data.acceptance_doc_name) {
     acceptanceDocs.value = [{ name: data.acceptance_doc_name, number: data.acceptance_doc_number || '', date: data.acceptance_doc_date || '', amount: data.acceptance_doc_amount ? Number(data.acceptance_doc_amount) : null }]
@@ -5352,9 +5343,23 @@ const { manualReceiptDialog, openManualReceiptDialog, saveManualReceipt } =
     if (isEdit.value && purchaseId.value) await loadPurchase()
   })
 
+function mapAcceptanceDocsFromServer(docsRaw: any[] | null | undefined) {
+  return (docsRaw || []).map((d: any) => ({
+    name: d.name || d.type || '',
+    number: d.number || '',
+    date: d.date || '',
+    amount: d.amount != null && d.amount !== '' ? Number(d.amount) : null,
+    file_id: d.file_id || null,
+    ...(d.type ? { type: d.type } : {}),
+    ...(d.receipt_id != null ? { receipt_id: d.receipt_id } : {}),
+    ...(d.source ? { source: d.source } : {}),
+  }))
+}
+
 async function syncAfterReceiptDeleted(deletedReceiptId: number) {
   receipts.value = receipts.value.filter(r => r.id !== deletedReceiptId)
   items.value = items.value.filter(item => item.receipt_id !== deletedReceiptId)
+  acceptanceDocs.value = acceptanceDocs.value.filter(d => d.receipt_id !== deletedReceiptId)
   if (serverAutosaveTimer) {
     clearTimeout(serverAutosaveTimer)
     serverAutosaveTimer = null
@@ -5383,7 +5388,7 @@ const {
   (deletedReceiptId: number) => syncAfterReceiptDeleted(deletedReceiptId),
 )
 
-handlePurchaseFileDeleted = async ({ file, deletedReceiptId }) => {
+handlePurchaseFileDeleted = async ({ fileId, file, deletedReceiptId }) => {
   const wasReceiptFile = deletedReceiptId != null
     || file?.file_type === 'receipt'
     || file?.file_type === 'acceptance_doc'
@@ -5393,10 +5398,17 @@ handlePurchaseFileDeleted = async ({ file, deletedReceiptId }) => {
   if (deletedReceiptId != null) {
     await syncAfterReceiptDeleted(deletedReceiptId)
     await loadReceipts()
-  } else if (wasReceiptFile) {
-    await Promise.all([loadReceipts(), loadReceiptFiles()])
-    if (isEdit.value && purchaseId.value) {
-      await loadPurchase()
+  } else {
+    if (fileId != null) {
+      acceptanceDocs.value.forEach(d => {
+        if (d.file_id === fileId) d.file_id = null
+      })
+    }
+    if (wasReceiptFile) {
+      await Promise.all([loadReceipts(), loadReceiptFiles()])
+      if (isEdit.value && purchaseId.value) {
+        await loadPurchase()
+      }
     }
   }
 }
@@ -5844,6 +5856,20 @@ const doSave = async (adminOverride: boolean): Promise<boolean> => {
             if (updated.items[idx]?.id != null) (it as any).id = updated.items[idx].id
           })
         }
+      }
+      if (Array.isArray(updated.acceptance_docs)) {
+        acceptanceDocs.value = mapAcceptanceDocsFromServer(updated.acceptance_docs)
+        ensurePlaceholderDoc()
+      }
+      if (Array.isArray(updated.files)) {
+        uploadedFiles.value = updated.files
+      }
+      savedNmck.value = updated.total_nmck != null ? Number(updated.total_nmck) : null
+      if (formMode.value === 'advance_report' || form.purchase_method === 'advance') {
+        form.contract_price = updated.contract_price != null ? Number(updated.contract_price) : null
+        await Promise.all([loadReceipts(), loadReceiptFiles()])
+      } else if (receipts.value.length > 0) {
+        await Promise.all([loadReceipts(), loadReceiptFiles()])
       }
       savedItemsSnapshot.value = serializeItemsSnapshot(items.value)
       // Phase 27.1 W-2: unconditionally save contract_items when status >= contracted

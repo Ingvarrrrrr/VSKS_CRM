@@ -123,6 +123,7 @@ def build_base_context_part1(
         "total_nmcd": _fmt_money(plan_amount_val),
         "total_nmck": _fmt_money(plan_amount_val),
         "nmck": _fmt_money(plan_amount_val),
+        "nmck_words": _rubles_to_words(plan_amount_val),
         # ПРАВИЛО №6: было `p.contract_price or doc_amount_val` (truthy на 0) —
         # contract_amount_val = contract_amount(), тот же расчёт, что и
         # _resolve_doc_amount() для CONTRACT_FAMILY_DOC_TYPES.

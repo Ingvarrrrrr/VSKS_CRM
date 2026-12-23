@@ -41,9 +41,9 @@ from app.models.user import User
 from app.schemas.schemas import ReceiptCreate, ReceiptOut
 from app.services.purchase_file_receipts import (
     cleanup_unreferenced_files,
-    delete_receipt_cascade,
     linked_file_ids_and_names_for_receipt,
 )
+from app.services.receipt_sync import delete_receipt_cascade
 
 # ── re-exports for external callers (see module docstring) ──────────────────
 from app.services.receipts_parsing import (  # noqa: F401
@@ -134,9 +134,11 @@ async def delete_receipt(
     filepaths_to_check = await delete_receipt_cascade(
         db,
         purchase,
-        purchase_id,
         r,
         files_to_delete=files_to_delete,
+        purchase_id=purchase_id,
+        cleanup_disk=False,
+        force_recalc=False,
     )
     await _recompute_from_receipts_core(purchase_id, db)
     await db.commit()

@@ -16,6 +16,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.models.purchase import Purchase
+from app.services.documents.advance_amount import resolve_advance_items_total
 from app.services.documents.contexts import _resolve_doc_amount
 from app.services.documents.templates import _resolve_vat_exemption_basis
 from app.services.documents.formatting import _fmt_money_plain
@@ -97,6 +98,19 @@ def compute_amounts_and_vat(p: Purchase, doc_type: str) -> dict:
     _contract_amount_raw = _contract_amount_fn(p, contract_items_total=_ci_total_for_contract)
     contract_amount_val = float(_contract_amount_raw) if _contract_amount_raw is not None else doc_amount_val
 
+    # Для авансового отчёта в служебной записке (service_note_advance и все service_note*)
+    # при наличии p.items итоговые суммы строго равны сумме фактических оставшихся PurchaseItem
+    # (через SSOT advance_amount.py), без оглядки на устаревшие receipt.total_sum / contract_price.
+    is_advance = (getattr(p, "purchase_method", None) == "advance")
+    adv_items_total = resolve_advance_items_total(p)
+    if adv_items_total is not None:
+        items_sum_val = adv_items_total
+        if doc_type and doc_type.startswith("service_note"):
+            doc_amount_val = adv_items_total
+            plan_amount_val = adv_items_total
+            contract_amount_val = adv_items_total
+            amount_is_planned = False
+
     # VAT calculations.
     # Ставка берётся ТОЛЬКО из того, что ввёл пользователь — никаких
     # придуманных значений по умолчанию (владелец, 2026-09-04: «нет НДС
@@ -106,7 +120,6 @@ def compute_amounts_and_vat(p: Purchase, doc_type: str) -> dict:
     # None+vat_applicable уже отбит выше в _require_vat_rate_for_doc —
     # сюда с таким сочетанием можно дойти только для остальных doc_type,
     # где vat_rate/vat_info_line в шаблоне не используются.
-    is_advance = (p.purchase_method == 'advance')
     items_with_vat = [it for it in (p.items or []) if getattr(it, 'vat_rate', None)]
     vat_mode = (getattr(p, "vat_mode", None) or "uniform")
 

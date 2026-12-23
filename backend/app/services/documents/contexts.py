@@ -33,6 +33,7 @@ from .formatting import (
     _fmt_quantity,
     _fio_to_initials,
     _normalize_signatory_position,
+    _rubles_to_words,
 )
 # Склонение ФИО в родительный падеж — ОДИН расчёт (ПРАВИЛО №6): petrovich
 # через morphology._to_gen_fio, а не грубая эвристика formatting._fio_to_genitive
@@ -44,7 +45,7 @@ from .morphology import _to_gen_fio as _fio_to_genitive
 # (Правило №6), преемник удалённой _merge_identical_items. См. докстринг
 # app.services.tz_items и _require_tz_duplicates_resolved_for_doc ниже.
 from app.services.tz_items import build_tz_rows
-from .advance_amount import resolve_advance_acceptance_amount
+from .advance_amount import resolve_advance_acceptance_amount, resolve_advance_items_total
 
 
 # Инициалы вида "А.Б." или "a.b." — признак того, что в signatory_last_name
@@ -200,8 +201,8 @@ def _build_acceptance_doc_context(p, doc_type: str, doc_indices_csv: str | None)
     """
     SZ_TYPES = ("service_note_payment", "service_note_advance")
 
-    def _legacy_amount():
-        return _fmt_money(
+    def _legacy_amount_val() -> float:
+        raw = (
             _acceptance_total_amount(p)
             or p.contract_price
             or p.planned_total_price
@@ -209,6 +210,10 @@ def _build_acceptance_doc_context(p, doc_type: str, doc_indices_csv: str | None)
             or _sum_items_price(p)
             or 0
         )
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return 0.0
 
     if doc_type in SZ_TYPES:
         raw_docs: list = p.acceptance_docs or []
@@ -231,15 +236,16 @@ def _build_acceptance_doc_context(p, doc_type: str, doc_indices_csv: str | None)
                     p, raw_docs, selected, doc_indices_csv
                 )
                 if adv_amount is not None:
-                    amount_str = _fmt_money(adv_amount)
+                    amount_val = adv_amount
                 else:
                     total_amount = sum(float(d.get("amount") or 0) for d in selected)
-                    amount_str = _fmt_money(total_amount) if total_amount else _legacy_amount()
+                    amount_val = total_amount if total_amount else _legacy_amount_val()
                 return {
                     "acceptance_doc_name":   "; ".join(d.get("name") or "" for d in selected),
                     "acceptance_doc_number": "; ".join(d.get("number") or "" for d in selected),
                     "acceptance_doc_date":   "; ".join(_fmt_doc_date(d.get("date") or "") for d in selected),
-                    "acceptance_doc_amount": amount_str,
+                    "acceptance_doc_amount": _fmt_money(amount_val),
+                    "acceptance_doc_amount_words": _rubles_to_words(amount_val),
                 }
 
     # Legacy fallback (all other doc_types OR no JSONB data)
@@ -248,15 +254,19 @@ def _build_acceptance_doc_context(p, doc_type: str, doc_indices_csv: str | None)
     # фолбэком на legacy-скаляры для немигрированных закупок), не напрямую
     # из скаляров.
     _acc = _acceptance_derived_scalars(p)
+    adv_items_total = resolve_advance_items_total(p) if doc_type in SZ_TYPES else None
+    if adv_items_total is not None:
+        fallback_amount_val = adv_items_total
+    elif _acc["amount"]:
+        fallback_amount_val = float(_acc["amount"])
+    else:
+        fallback_amount_val = _legacy_amount_val()
     return {
         "acceptance_doc_name":   _acc["name"] or "",
         "acceptance_doc_number": _acc["number"] or "",
         "acceptance_doc_date":   _fmt_date(_acc["date"]) or "",
-        "acceptance_doc_amount": (
-            _fmt_money(_acc["amount"])
-            if _acc["amount"]
-            else _legacy_amount()
-        ),
+        "acceptance_doc_amount": _fmt_money(fallback_amount_val),
+        "acceptance_doc_amount_words": _rubles_to_words(fallback_amount_val),
     }
 
 

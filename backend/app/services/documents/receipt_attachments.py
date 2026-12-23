@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.purchase import Purchase
 from app.models.purchase_file import PurchaseFile
 from app.models.purchase_receipt import PurchaseReceipt
+from app.services.receipt_sync import is_check_png_filename
 from app.services.receipts_render import _render_receipt_png
 
 logger = logging.getLogger(__name__)
@@ -68,9 +69,24 @@ def _is_pdf_file(pf: PurchaseFile) -> bool:
     return _file_ext(pf) == ".pdf"
 
 
-def _linked_receipt_file_ids(p: Purchase, rendered_receipt_ids: set[int]) -> set[int]:
-    """Вернуть file_id записей acceptance_docs, связанных с уже отрендеренными чеками."""
+def _linked_receipt_file_ids(
+    p: Purchase,
+    receipts: Iterable[PurchaseReceipt],
+    rendered_receipt_ids: set[int],
+) -> set[int]:
+    """Вернуть file_id записей acceptance_docs / PurchaseReceipt, связанных с живыми чеками."""
     excluded: set[int] = set()
+    live_ids: set[int] = set(rendered_receipt_ids)
+    for r in receipts:
+        rid = getattr(r, "id", None)
+        if rid is not None:
+            live_ids.add(int(rid))
+        rfid = getattr(r, "file_id", None)
+        if rfid is not None:
+            try:
+                excluded.add(int(rfid))
+            except (TypeError, ValueError):
+                pass
     docs = getattr(p, "acceptance_docs", None) or []
     if not isinstance(docs, list):
         return excluded
@@ -79,7 +95,7 @@ def _linked_receipt_file_ids(p: Purchase, rendered_receipt_ids: set[int]) -> set
             continue
         rcpt_id = ad.get("receipt_id")
         file_id = ad.get("file_id")
-        if rcpt_id in rendered_receipt_ids and file_id is not None:
+        if rcpt_id in live_ids and file_id is not None:
             try:
                 excluded.add(int(file_id))
             except (TypeError, ValueError):
@@ -160,6 +176,19 @@ def _write_png_bytes_to_temp(png_bytes: bytes) -> str:
     return tmp.name
 
 
+def _receipt_dedup_key(r: PurchaseReceipt):
+    fn = str(getattr(r, "fiscal_drive_number", None) or "").strip()
+    fd = str(getattr(r, "fiscal_document_number", None) or "").strip()
+    fp = str(getattr(r, "fiscal_sign", None) or "").strip()
+    if fn and fd and fp:
+        return ("triple", fn, fd, fp)
+    if fd:
+        inn = str(getattr(r, "seller_inn", None) or "").strip()
+        total = getattr(r, "total_sum", None)
+        return ("fd", fd, inn, str(total) if total is not None else "")
+    return None
+
+
 def collect_receipt_png_paths_sync(
     p: Purchase,
     receipts: Iterable[PurchaseReceipt],
@@ -167,25 +196,55 @@ def collect_receipt_png_paths_sync(
 ) -> list[str]:
     """Синхронное ядро сбора PNG для чеков + прикреплённых файлов чеков (удобно для unit-тестов)."""
     png_paths: list[str] = []
+    receipts_list = list(receipts or [])
+    seen_receipt_ids: set[int] = set()
+    seen_receipt_keys: set[tuple] = set()
     rendered_receipt_ids: set[int] = set()
     rendered_hashes: set[str] = set()
 
-    for r in receipts:
+    for r in receipts_list:
+        rid = getattr(r, "id", None)
+        if rid is not None and int(rid) in seen_receipt_ids:
+            continue
+        rkey = _receipt_dedup_key(r)
+        if rkey is not None and rkey in seen_receipt_keys:
+            continue
+        if rid is not None:
+            seen_receipt_ids.add(int(rid))
+        if rkey is not None:
+            seen_receipt_keys.add(rkey)
         try:
             png_bytes = _render_receipt_png(r)
             png_paths.append(_write_png_bytes_to_temp(png_bytes))
-            if getattr(r, "id", None) is not None:
-                rendered_receipt_ids.add(int(r.id))
+            if rid is not None:
+                rendered_receipt_ids.add(int(rid))
             rendered_hashes.add(hashlib.sha256(png_bytes).hexdigest())
         except Exception as exc:
             logger.warning("render receipt %s skipped: %s", getattr(r, "id", "?"), exc)
 
-    excluded_file_ids = _linked_receipt_file_ids(p, rendered_receipt_ids)
+    excluded_file_ids = _linked_receipt_file_ids(p, receipts_list, rendered_receipt_ids)
+    seen_file_ids: set[int] = set()
+    seen_filepaths: set[str] = set()
 
     for pf in receipt_files:
         pf_id = getattr(pf, "id", None)
-        if pf_id is not None and int(pf_id) in excluded_file_ids:
+        if pf_id is not None:
+            int_pf_id = int(pf_id)
+            if int_pf_id in excluded_file_ids or int_pf_id in seen_file_ids:
+                continue
+            seen_file_ids.add(int_pf_id)
+
+        pf_file_type = getattr(pf, "file_type", None)
+        if pf_file_type is not None and pf_file_type not in RECEIPT_FILE_TYPES:
             continue
+
+        # Системные check_*.png никогда не добираются вторым кругом из purchase_files:
+        # живые чеки уже отрендерены из purchase_receipts, а осиротевшие check_*.png
+        # (не связанные с живым PurchaseReceipt) в служебку попадать не должны.
+        pf_name = getattr(pf, "filename", None) or getattr(pf, "filepath", None)
+        if is_check_png_filename(pf_name):
+            continue
+
         content_hash = getattr(pf, "content_hash", None)
         if content_hash and content_hash in rendered_hashes:
             continue
@@ -194,6 +253,12 @@ def collect_receipt_png_paths_sync(
         if not filepath or not os.path.exists(filepath):
             logger.warning("receipt file %s missing on disk: %s", pf_id, filepath)
             continue
+        norm_fp = os.path.normpath(filepath)
+        if norm_fp in seen_filepaths:
+            continue
+        seen_filepaths.add(norm_fp)
+        if content_hash:
+            rendered_hashes.add(content_hash)
 
         try:
             if _is_image_file(pf):

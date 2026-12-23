@@ -8,20 +8,22 @@
 """
 from __future__ import annotations
 
+import hashlib
 from decimal import Decimal
+import logging
 import os
 import re
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.contract_item import ContractItem
 from app.models.purchase import Purchase
 from app.models.purchase_file import PurchaseFile
-from app.models.purchase_item import PurchaseItem
 from app.models.purchase_receipt import PurchaseReceipt
 from app.services import acceptance_docs as _acc_docs
+
+logger = logging.getLogger(__name__)
 
 _CHECK_FILENAME_RE = re.compile(r"^check_(\d+)\.[^.]+$", re.IGNORECASE)
 
@@ -98,6 +100,10 @@ def _build_file_to_receipt_map(
                 receipt_by_image_path.setdefault(norm_r_path, r)
 
     direct_file_id_to_receipt: Dict[int, PurchaseReceipt] = {}
+    for r in receipts:
+        rfid = getattr(r, "file_id", None)
+        if rfid is not None:
+            direct_file_id_to_receipt[int(rfid)] = r
     acceptance_docs = getattr(purchase, "acceptance_docs", None) if purchase is not None else None
     if acceptance_docs:
         for doc in acceptance_docs:
@@ -174,16 +180,25 @@ def linked_file_ids_and_names_for_receipt(
     purchase: Optional[Purchase],
     receipt: PurchaseReceipt,
 ) -> Tuple[Set[int], List[str]]:
-    """Возвращает (file_ids из acceptance_docs, ожидаемые имена check_<fd|id>.png)."""
+    """Возвращает (file_ids из acceptance_docs/receipt.file_id, ожидаемые имена check_<fd|id>.png)."""
     receipt_id = getattr(receipt, "id", None)
     linked_file_ids: Set[int] = set()
+    rfid = getattr(receipt, "file_id", None)
+    if rfid is not None:
+        linked_file_ids.add(int(rfid))
     acceptance_docs = getattr(purchase, "acceptance_docs", None) if purchase is not None else None
     if acceptance_docs and receipt_id is not None:
         for d in acceptance_docs:
             if isinstance(d, dict) and d.get("receipt_id") == receipt_id and d.get("file_id") is not None:
                 linked_file_ids.add(int(d["file_id"]))
     fd = getattr(receipt, "fiscal_document_number", None)
-    expected_names = [f"check_{fd}.png" if fd else f"check_{receipt_id}.png"]
+    expected_names: List[str] = []
+    if fd:
+        expected_names.append(f"check_{fd}.png")
+    if receipt_id is not None:
+        id_name = f"check_{receipt_id}.png"
+        if id_name not in expected_names:
+            expected_names.append(id_name)
     return linked_file_ids, expected_names
 
 
@@ -192,19 +207,39 @@ def remove_receipt_from_acceptance_docs(
     receipt_id: int,
     *,
     extra_file_id: Optional[int] = None,
+    extra_file_ids: Optional[Iterable[int]] = None,
+    fiscal_document_number: Any = None,
 ) -> list:
-    """Убирает записи чека (по receipt_id и опционально file_id) из acceptance_docs.
+    """Убирает записи чека (по receipt_id, file_id и номеру ФД) из acceptance_docs.
 
     Если после удаления acceptance_docs стал пустым — обнуляет legacy-скаляры
     acceptance_doc_name/number/date/amount, чтобы кэш не держал удалённый чек.
     """
     if not purchase or not getattr(purchase, "acceptance_docs", None):
         return []
-    removed = _acc_docs.remove_doc(
-        purchase,
-        lambda d: d.get("receipt_id") == receipt_id
-        or (extra_file_id is not None and d.get("file_id") == extra_file_id),
-    )
+    matched_fids: Set[int] = set(int(f) for f in (extra_file_ids or ()) if f is not None)
+    if extra_file_id is not None:
+        matched_fids.add(int(extra_file_id))
+    fd_str = str(fiscal_document_number or "").strip()
+
+    def _matches(d: dict) -> bool:
+        doc_rid = d.get("receipt_id")
+        if doc_rid is not None:
+            return doc_rid == receipt_id
+        dfid = d.get("file_id")
+        if dfid is not None and matched_fids:
+            try:
+                if int(dfid) in matched_fids:
+                    return True
+            except (TypeError, ValueError):
+                pass
+        if fd_str:
+            kind = str(d.get("type") or d.get("name") or "").strip().lower()
+            if kind == "чек" and str(d.get("number") or "").strip() == fd_str:
+                return True
+        return False
+
+    removed = _acc_docs.remove_doc(purchase, _matches)
     if removed and not getattr(purchase, "acceptance_docs", None):
         purchase.acceptance_doc_name = None
         purchase.acceptance_doc_number = None
@@ -222,103 +257,19 @@ async def delete_receipt_cascade(
     files_to_delete: Sequence[PurchaseFile] = (),
     extra_file_id: Optional[int] = None,
 ) -> Set[str]:
-    """Единая точка каскадного удаления чека (ПРАВИЛО №6).
+    """Обёртка обратной совместимости над SSOT `receipt_sync.delete_receipt_cascade`."""
+    from app.services.receipt_sync import delete_receipt_cascade as _ssot_delete_receipt_cascade
 
-    Выполняется ДО db.delete(receipt), чтобы:
-      1) убрать чек из purchase.acceptance_docs (+ legacy-скаляры);
-      2) удалить связанные PurchaseFile (и собрать пути на диске для cleanup);
-      3) удалить ContractItem и PurchaseItem именно этого чека
-         (WHERE purchase_id = pid AND receipt_id = rid) ДО удаления самого
-         чека — иначе FK ON DELETE SET NULL обнулил бы receipt_id и позиции
-         остались бы в закупке сиротами; ручные позиции (receipt_id IS NULL)
-         и позиции других чеков не затрагиваются;
-      4) деактивировать осиротевшие auto_created FeoPlannedItem (если были);
-      5) удалить сам PurchaseReceipt и пересчитать суммы Purchase.
-    """
-    receipt_id = receipt.id
-    remove_receipt_from_acceptance_docs(purchase, receipt_id, extra_file_id=extra_file_id)
-
-    filepaths_to_check: Set[str] = set()
-    for pf in files_to_delete:
-        fp = getattr(pf, "filepath", None)
-        if fp:
-            filepaths_to_check.add(fp)
-    for attr in ("image_path", "filepath"):
-        rp = getattr(receipt, attr, None)
-        if rp:
-            filepaths_to_check.add(rp)
-
-    for pf in files_to_delete:
-        await db.delete(pf)
-
-    # Сначала находим позиции этого чека (id + feo_planned_item_id), чистим
-    # связанные ContractItem и удаляем PurchaseItem ДО db.delete(receipt).
-    pi_rows = (await db.execute(
-        select(PurchaseItem.id, PurchaseItem.feo_planned_item_id).where(
-            PurchaseItem.purchase_id == purchase_id,
-            PurchaseItem.receipt_id == receipt_id,
-        )
-    )).all()
-    pi_ids = [row[0] for row in pi_rows if row[0] is not None]
-    fpi_ids = {row[1] for row in pi_rows if len(row) > 1 and row[1] is not None}
-
-    ci_deleted = False
-    if pi_ids:
-        ci_res = await db.execute(
-            delete(ContractItem).where(
-                ContractItem.purchase_id == purchase_id,
-                ContractItem.source_item_id.in_(pi_ids),
-            )
-        )
-        ci_deleted = bool(getattr(ci_res, "rowcount", 0))
-
-    await db.execute(
-        delete(PurchaseItem).where(
-            PurchaseItem.purchase_id == purchase_id,
-            PurchaseItem.receipt_id == receipt_id,
-        )
+    return await _ssot_delete_receipt_cascade(
+        db,
+        purchase,
+        receipt,
+        files_to_delete=files_to_delete,
+        extra_file_id=extra_file_id,
+        purchase_id=purchase_id,
+        cleanup_disk=False,
+        force_recalc=False,
     )
-    await db.flush()
-
-    if fpi_ids:
-        from app.models.feo_planned_item import FeoPlannedItem
-        from app.services.plan_autoassign import deactivate_if_orphaned
-
-        fpis = (await db.execute(
-            select(FeoPlannedItem).where(FeoPlannedItem.id.in_(fpi_ids))
-        )).scalars().all()
-        for fpi in fpis:
-            await deactivate_if_orphaned(db, fpi)
-
-    await db.delete(receipt)
-    await db.flush()
-
-    if purchase is not None:
-        purchase.recompute_snapshot_hash = None
-        if pi_ids:
-            from app.routers.purchases import TZ_FROZEN_STATUSES
-            from app.services.purchase_money_writer import _is_framework_head, recalc_purchase_money
-
-            rem_pi = (await db.execute(
-                select(func.count(PurchaseItem.id)).where(PurchaseItem.purchase_id == purchase_id)
-            )).scalar() or 0
-            rem_ci = (await db.execute(
-                select(func.count(ContractItem.id)).where(ContractItem.purchase_id == purchase_id)
-            )).scalar() or 0
-
-            if ci_deleted and rem_ci == 0 and not _is_framework_head(purchase):
-                purchase.contract_price = None
-
-            is_advance = getattr(purchase, "purchase_method", None) == "advance"
-            if rem_pi == 0 and (purchase.status not in TZ_FROZEN_STATUSES or is_advance):
-                await recalc_purchase_money(
-                    db, purchase, items_total=Decimal("0"), force_plan=is_advance,
-                )
-                purchase.planned_quantity = 0
-            else:
-                await recalc_purchase_money(db, purchase, force_plan=is_advance)
-
-    return filepaths_to_check
 
 
 async def cleanup_unreferenced_files(db: AsyncSession, filepaths_to_check: Set[str]) -> None:
@@ -329,7 +280,67 @@ async def cleanup_unreferenced_files(db: AsyncSession, filepaths_to_check: Set[s
                 select(func.count(PurchaseFile.id)).where(PurchaseFile.filepath == fp)
             )).scalar() or 0
             if ref_count == 0:
-                os.remove(fp)
+                try:
+                    os.remove(fp)
+                except OSError as exc:
+                    logger.warning("Failed to remove unreferenced file %s: %s", fp, exc)
+
+
+async def attach_or_reuse_receipt_png(
+    db: AsyncSession,
+    purchase: Purchase,
+    receipt: PurchaseReceipt,
+    render_fn: Callable[[PurchaseReceipt], bytes],
+    upload_dir: str,
+) -> Tuple[Optional[int], bool]:
+    """Создать или переиспользовать `check_*.png` для чека, очистив осиротевшие копии."""
+    from app.services.receipt_sync import cleanup_orphaned_check_files
+
+    png_bytes = render_fn(receipt)
+    content_hash = hashlib.sha256(png_bytes).hexdigest()
+    existing_pf = (await db.execute(
+        select(PurchaseFile).where(
+            PurchaseFile.purchase_id == purchase.id,
+            PurchaseFile.content_hash == content_hash,
+        ).limit(1)
+    )).scalar_one_or_none()
+
+    created = False
+    if existing_pf:
+        pf_id = existing_pf.id
+        keep_path = getattr(existing_pf, "filepath", None)
+    else:
+        dest_dir = os.path.join(upload_dir, str(purchase.id))
+        os.makedirs(dest_dir, exist_ok=True)
+        receipt_label = f"check_{receipt.fiscal_document_number or receipt.id}.png"
+        dest_path = os.path.join(dest_dir, receipt_label)
+        with open(dest_path, "wb") as fh:
+            fh.write(png_bytes)
+        pf = PurchaseFile(
+            purchase_id=purchase.id,
+            filename=receipt_label,
+            original_name=f"Чек № {receipt.fiscal_document_number or receipt.id}.png",
+            filepath=dest_path,
+            mime_type="image/png",
+            size=len(png_bytes),
+            file_type="acceptance_doc",
+            doc_format="scan",
+            content_hash=content_hash,
+            is_active=True,
+        )
+        db.add(pf)
+        await db.flush()
+        pf_id = pf.id
+        keep_path = dest_path
+        created = True
+
+    await cleanup_orphaned_check_files(
+        db,
+        purchase,
+        keep_file_ids={pf_id} if pf_id else None,
+        keep_filepaths={keep_path} if keep_path else None,
+    )
+    return pf_id, created
 
 
 async def load_receipt_meta_for_purchase(

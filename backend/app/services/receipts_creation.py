@@ -320,42 +320,10 @@ async def _create_receipt_with_items(
         # Phase 26-W: чек → файл в покупке + ссылка в acceptance_docs
         pf_id = None
         try:
-            import os as _os, hashlib as _hashlib
-            from app.models.purchase_file import PurchaseFile as _PF
+            import os as _os
+            from app.services.purchase_file_receipts import attach_or_reuse_receipt_png
             UPLOAD_DIR = _os.environ.get('UPLOAD_DIR', '/app/uploads')
-            png_bytes = _render_receipt_png(receipt)
-            content_hash = _hashlib.sha256(png_bytes).hexdigest()
-            # Dedup: если файл с таким hash уже привязан к этой закупке — переиспользовать
-            existing_pf = (await db.execute(
-                select(_PF).where(
-                    _PF.purchase_id == purchase_id,
-                    _PF.content_hash == content_hash,
-                ).limit(1)
-            )).scalar_one_or_none()
-            if existing_pf:
-                pf_id = existing_pf.id
-            else:
-                dest_dir = _os.path.join(UPLOAD_DIR, str(purchase_id))
-                _os.makedirs(dest_dir, exist_ok=True)
-                receipt_label = f"check_{receipt.fiscal_document_number or receipt.id}.png"
-                dest_path = _os.path.join(dest_dir, receipt_label)
-                with open(dest_path, 'wb') as _f:
-                    _f.write(png_bytes)
-                pf = _PF(
-                    purchase_id=purchase_id,
-                    filename=receipt_label,
-                    original_name=f"Чек № {receipt.fiscal_document_number or receipt.id}.png",
-                    filepath=dest_path,
-                    mime_type='image/png',
-                    size=len(png_bytes),
-                    file_type='acceptance_doc',
-                    doc_format='scan',
-                    content_hash=content_hash,
-                    is_active=True,
-                )
-                db.add(pf)
-                await db.flush()
-                pf_id = pf.id
+            pf_id, _ = await attach_or_reuse_receipt_png(db, p, receipt, _render_receipt_png, UPLOAD_DIR)
         except Exception as _attach_exc:
             import logging as _logging
             _logging.getLogger(__name__).warning(f"receipt {receipt.id} file attach skipped: {_attach_exc}")

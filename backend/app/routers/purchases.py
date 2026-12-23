@@ -1177,6 +1177,7 @@ async def update_purchase(
     # и обычное auto_assign_planned_items/move_or_detach_planned_item — для
     # остальных).
     _old_advance_fpi_ids: set[int] = {i.feo_planned_item_id for i in p.items if i.feo_planned_item_id is not None}
+    _old_linked_receipt_ids: set[int] = {i.receipt_id for i in p.items if getattr(i, "receipt_id", None) is not None}
     # Phase 31: capture old values for diff-tracking BEFORE any mutation
     _old_purchase_values = {f: getattr(p, f, None) for f in PURCHASE_TRACKED_FIELDS}
     # Employees/managers can save any purchase they have access to (org-level access checked at list level)
@@ -1507,9 +1508,11 @@ async def update_purchase(
     # его формулу) — сюда передаём чистую Σ purchase_items.total_price.
     from app.services.purchase_money_writer import recalc_purchase_money
     _items_total_put = (
-        sum((i.total_price or Decimal("0")) for i in items_data) if items_data else None
+        sum((i.total_price or Decimal("0")) for i in items_data)
+        if items_data
+        else (Decimal("0") if _is_advance_update else None)
     )
-    await recalc_purchase_money(db, p, items_total=_items_total_put)
+    await recalc_purchase_money(db, p, items_total=_items_total_put, force_plan=_is_advance_update)
     if (p.contract_id != old_contract_id or p.purchase_contract_type != old_type) and data.framework_seq is None:
         p.framework_seq = None  # force re-assignment below
     # phase26-j-1 (fix: hotfix после регрессии): sync только при ИЗМЕНЕНИИ contract_id,
@@ -1702,6 +1705,9 @@ async def update_purchase(
             "relink_contract_items: восстановлено %d связей source_item_id для закупки #%s (update_purchase)",
             _relinked_count, pid,
         )
+    if _old_linked_receipt_ids:
+        from app.services.receipt_sync import prune_orphaned_receipts_after_items_change
+        await prune_orphaned_receipts_after_items_change(db, p, _old_linked_receipt_ids)
     # Владелец (14.10.2026): from_plan СТАРОЙ строки побеждает то, что пришло
     # с клиентом (см. _old_from_plan_by_id выше) — тот же id_map, второй
     # матчер не заводим. Несопоставленные (действительно новые) позиции

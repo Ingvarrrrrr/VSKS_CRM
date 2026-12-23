@@ -34,6 +34,16 @@ def sum_advance_items(items) -> float:
     return sum(item_amount(it) for it in (items or []))
 
 
+def resolve_advance_items_total(p) -> Optional[float]:
+    """Фактическая сумма оставшихся `p.items` для авансового отчёта (None если не-аванс или пусто)."""
+    if getattr(p, "purchase_method", None) != "advance":
+        return None
+    items = list(getattr(p, "items", None) or [])
+    if not items:
+        return None
+    return sum_advance_items(items)
+
+
 def _norm_receipt_id(val):
     if val is None or val == "" or isinstance(val, bool):
         return None

@@ -14,9 +14,11 @@ from docxtpl import DocxTemplate, InlineImage
 from docx.shared import Cm as _Cm
 
 from app.models.purchase import Purchase
+from app.services.documents.advance_amount import resolve_advance_items_total
 from app.services.documents.doc_types import RECEIPTS_LIST_MARKER, RECEIPTS_TABLE_MARKER
 from app.services.documents.contexts import _build_contract_items_context
 from app.services.documents.contexts_contractors import apply_advance_contractors_context
+from app.services.documents.formatting import _fmt_money, _rubles_to_words
 from app.services.documents.receipt_attachments import collect_purchase_receipts_and_pngs
 
 logger = logging.getLogger(__name__)
@@ -82,6 +84,18 @@ async def build_contract_items_and_receipts_context(
         if p.purchase_method == "advance":
             _receipts, receipt_png_paths = await collect_purchase_receipts_and_pngs(p, db)
             apply_advance_contractors_context(context, p, receipts=_receipts)
+
+            adv_items_total = resolve_advance_items_total(p)
+            if adv_items_total is not None:
+                receipts_total_val = adv_items_total
+                if doc_type == "service_note_advance":
+                    context["contract_items_total"] = _fmt_money(adv_items_total)
+                    context["contract_items_total_numeric"] = adv_items_total
+            else:
+                receipts_total_val = sum(float(getattr(r, "total_sum", 0) or 0) for r in _receipts)
+            context["receipts_total"] = _fmt_money(receipts_total_val)
+            context["receipts_total_words"] = _rubles_to_words(receipts_total_val)
+            context["total_sum"] = _fmt_money(receipts_total_val)
 
             # Phase 26-fff: одно превью PNG используется для нескольких InlineImage
             # с разной шириной — для разных layouts в шаблоне.

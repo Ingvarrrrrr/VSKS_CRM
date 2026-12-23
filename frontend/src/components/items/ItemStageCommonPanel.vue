@@ -198,6 +198,15 @@
         </div>
       </v-col>
     </v-row>
+
+    <!-- Ряд 3 (авансовый отчёт): бухгалтерские коды ОКПД2, КОСГУ, Счёт дебета (АО-1) -->
+    <ItemAccountingCodesBar
+      v-if="isAdvanceReport || isAdvance"
+      :item="item"
+      :purchase-id="purchaseId"
+      :readonly="readonly"
+      :can-edit-codes="canEditAccountingCodes"
+    />
   </div>
 </template>
 
@@ -205,6 +214,7 @@
 import { computed } from 'vue'
 import FeoTreeSelect from '@/components/items/FeoTreeSelect.vue'
 import FeoPlannedItemsSelect from '@/components/items/FeoPlannedItemsSelect.vue'
+import ItemAccountingCodesBar from '@/components/items/ItemAccountingCodesBar.vue'
 import type { Contractor, EventOption } from '@/components/items/types'
 import type { FeoNode } from '@/composables/useFeoLeaves'
 import type { FeoPlanSelection, FeoPlanPosition } from '@/composables/useFeoPlannedResiduals'
@@ -221,6 +231,8 @@ const props = defineProps<{
   feoReadonly: boolean
   tzDisabled: boolean
   isAdvance: boolean
+  isAdvanceReport?: boolean
+  canEditAccountingCodes?: boolean
   showContractorColumn: boolean
   contractors: Contractor[]
   contractorLookupLoading: boolean

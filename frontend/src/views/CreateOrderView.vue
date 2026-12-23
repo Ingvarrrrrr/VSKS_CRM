@@ -952,6 +952,8 @@
             :contract-vat-on-top="form.contract_vat_on_top"
             :pointer-target="pointerTarget"
             :form-mode="formMode"
+            :is-advance-report="isAdvanceReport"
+            :can-edit-accounting-codes="canEditAccountingCodes"
             :contractors="contractors"
             :events="filteredEvents"
             :default-event-id="form.event_id"
@@ -1665,6 +1667,31 @@
                 </v-list-item>
               </v-list>
             </v-menu>
+            <v-btn
+              v-if="isAdvanceReport && isEdit && purchaseId"
+              prepend-icon="mdi-file-excel-outline"
+              variant="tonal"
+              color="green-darken-2"
+              size="small"
+              :loading="ao1Downloading"
+              @click="downloadAo1Excel"
+              title="Выгрузить авансовый отчёт по форме АО-1 (ОКУД 0504505) в Excel"
+            >
+              Скачать АО-1 (Excel)
+            </v-btn>
+            <v-btn
+              v-if="isAdvanceReport && isEdit && purchaseId && items.length > 0"
+              prepend-icon="mdi-auto-fix"
+              variant="tonal"
+              color="deep-purple"
+              size="small"
+              :loading="autoFillingAccountingCodes"
+              :disabled="!canEditAccountingCodes"
+              @click="autoFillAccountingCodes"
+              title="Автоматически подобрать ОКПД2, КОСГУ и счёт дебета с помощью ИИ"
+            >
+              Подобрать коды ИИ
+            </v-btn>
             <v-menu>
               <template #activator="{ props: menuProps }">
                 <v-btn
@@ -2268,6 +2295,7 @@ import { useFabrikantPackage } from '@/composables/purchase/useFabrikantPackage'
 import PurchaseConfirmDialogs from '@/components/purchase/PurchaseConfirmDialogs.vue'
 import KpDialog from '@/components/purchase/KpDialog.vue'
 import { useContractorLookup } from '@/composables/purchase/useContractorLookup'
+import { useAdvanceAccountingActions } from '@/composables/purchase/useAdvanceAccountingActions'
 import AddContractorDialog from '@/components/purchase/AddContractorDialog.vue'
 import EgrulDiffDialog from '@/components/purchase/EgrulDiffDialog.vue'
 import { useDocPickerDialogs } from '@/composables/purchase/useDocPickerDialogs'
@@ -2642,6 +2670,10 @@ interface OrderItem {
   vat_rate?: string | null
   vat_on_top?: boolean | null
   event_id?: number | null
+  okpd2_code?: string | null
+  kosgu_code?: string | null
+  debit_account?: string | null
+  codes_locked_by_user?: boolean
   extra_attrs?: Record<string, any> | null
   // UI-only: not sent to backend
   _selectedProduct?: Product | null
@@ -3741,6 +3773,22 @@ const isAdmin = computed(() => ADMIN_ROLES.includes(userRole as typeof ADMIN_ROL
 // (isSaas = OWNER_ROLES) согласованная закупка не закрывается; сервер их тоже
 // пропускает (_guard_feo_category_change_after_approval).
 const isPurchaseLockedForEdit = computed(() => isEdit.value && form.approval_status === 'approved' && !isSaas.value)
+const isAdvanceReport = computed(() => formMode.value === 'advance_report' || form.purchase_method === 'advance')
+const isAccountantOrAdmin = computed(() =>
+  userRole.value === 'accountant' || ADMIN_ROLES.includes(userRole.value as typeof ADMIN_ROLES[number]),
+)
+const canEditAccountingCodes = computed(() => !isPurchaseLockedForEdit.value || isAccountantOrAdmin.value)
+const {
+  autoFillingAccountingCodes,
+  ao1Downloading,
+  autoFillAccountingCodes,
+  downloadAo1Excel,
+} = useAdvanceAccountingActions({
+  purchaseId,
+  purchaseNumber: computed(() => form.purchase_number),
+  items,
+  showSnack,
+})
 
 // ── Approval (Согласование) — extracted to ApprovalPanel.vue ─────────────────
 const approvalPanelRef = ref<InstanceType<typeof ApprovalPanel> | null>(null)
@@ -5163,6 +5211,10 @@ const loadPurchase = async () => {
         feo_planned_item_id: i.feo_planned_item_id ?? null,  // F-PIF1: per-item FEO (legacy)
         feo_category_id: i.feo_category_id ?? null,  // FCAT-F1: per-item leaf FeoCategory
         event_id: i.event_id ?? null,
+        okpd2_code: i.okpd2_code ?? null,
+        kosgu_code: i.kosgu_code ?? null,
+        debit_account: i.debit_account ?? null,
+        codes_locked_by_user: !!i.codes_locked_by_user,
         // item-forms-accommodation-transport.md: без этого поля здесь «сохранить →
         // перезагрузить страницу» теряло бы значения формы («Проживание»/«Перевозки»).
         extra_attrs: i.extra_attrs || {},
@@ -5835,6 +5887,9 @@ const doSave = async (adminOverride: boolean): Promise<boolean> => {
         return {
           ...rest,
           event_id: eventPerItem.value ? (rest.event_id ?? null) : (form.event_id ?? null),
+          okpd2_code: rest.okpd2_code ?? null,
+          kosgu_code: rest.kosgu_code ?? null,
+          debit_account: rest.debit_account ?? null,
           unit_price: numOrNull(rest.unit_price),
           quantity: numOrNull(rest.quantity),
           feo_planned_item_id: keepPlannedItemId,

@@ -1568,6 +1568,15 @@ async def update_purchase(
     # Для гейта цены (см. _assert_from_plan_items_price_unchanged ниже) —
     # старая цена той же строки, по тому же id_map.
     _old_price_by_id: dict[int, object] = {it.id: it.unit_price for it in p.items}
+    _old_accounting_by_id: dict[int, tuple] = {
+        it.id: (
+            (getattr(it, "okpd2_code", None) or "").strip() or None,
+            (getattr(it, "kosgu_code", None) or "").strip() or None,
+            (getattr(it, "debit_account", None) or "").strip() or None,
+            bool(getattr(it, "codes_locked_by_user", False)),
+        )
+        for it in p.items
+    }
 
     # item-forms-accommodation-transport.md: p.contract_form уже обновлён setattr-
     # циклом выше (payload_dict), значит item_form_for_purchase_item(p, item)
@@ -1636,6 +1645,9 @@ async def update_purchase(
         _d_contractor_id_put = d.pop("contractor_id", None)
         _d_contractor_inn_put = d.pop("contractor_inn", None)
         _d_contractor_name_put = d.pop("contractor_name", None)
+        for _code_k_put in ("okpd2_code", "kosgu_code", "debit_account"):
+            if _code_k_put in d and d[_code_k_put] is not None:
+                d[_code_k_put] = str(d[_code_k_put]).strip() or None
         item = PurchaseItem(purchase_id=pid, **d)
         _created_items_put.append(item)
         # «Проживание и питание»: форма по строке (item.item_form), см.
@@ -1715,6 +1727,7 @@ async def update_purchase(
     # матчер не заводим. Несопоставленные (действительно новые) позиции
     # остаются со значением из payload (дефолт False у новых).
     _flushed_by_id = {fi.id: fi for fi in _flushed_items}
+    _matched_new_ids_codes: set[int] = set()
     for _old_id, _new_id in _purchase_item_id_map.items():
         if _old_id in _old_from_plan_by_id:
             _new_item_fp = _flushed_by_id.get(_new_id)
@@ -1731,6 +1744,22 @@ async def update_purchase(
                         SimpleNamespace(from_plan=True, unit_price=_old_price_by_id[_old_id]),
                         _new_item_fp.unit_price,
                     )
+        if _old_id in _old_accounting_by_id:
+            _new_item_ac = _flushed_by_id.get(_new_id)
+            if _new_item_ac is not None:
+                _matched_new_ids_codes.add(_new_id)
+                _o_okpd2, _o_kosgu, _o_debit, _o_locked = _old_accounting_by_id[_old_id]
+                _n_okpd2 = (getattr(_new_item_ac, "okpd2_code", None) or "").strip() or None
+                _n_kosgu = (getattr(_new_item_ac, "kosgu_code", None) or "").strip() or None
+                _n_debit = (getattr(_new_item_ac, "debit_account", None) or "").strip() or None
+                if (_n_okpd2, _n_kosgu, _n_debit) != (_o_okpd2, _o_kosgu, _o_debit):
+                    _new_item_ac.codes_locked_by_user = True
+                else:
+                    _new_item_ac.codes_locked_by_user = bool(_new_item_ac.codes_locked_by_user) or _o_locked
+    for _fi in _flushed_items:
+        if _fi.id not in _matched_new_ids_codes:
+            if any(getattr(_fi, _ck, None) for _ck in ("okpd2_code", "kosgu_code", "debit_account")):
+                _fi.codes_locked_by_user = True
 
     for idx, pi in enumerate(_flushed_items):
         if pi.feo_planned_item_id is not None:

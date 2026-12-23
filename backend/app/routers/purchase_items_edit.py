@@ -188,6 +188,9 @@ class _ItemPatchBody(BaseModel):
     # не «сбросить на null» — явный null тоже различим через model_fields_set.
     vat_on_top: Optional[bool] = None
     event_id: Optional[int] = None
+    okpd2_code: Optional[str] = None
+    kosgu_code: Optional[str] = None
+    debit_account: Optional[str] = None
 
 
 @router.patch("/{pid}/items/{item_id}")
@@ -640,6 +643,17 @@ async def patch_purchase_item(
             it.event_id = body.event_id
         else:
             it.event_id = None
+    if any(k in body.model_fields_set for k in ("okpd2_code", "kosgu_code", "debit_account")):
+        from app.services.accounting_codes_catalog import normalize_code_str, normalize_debit_account
+        if "okpd2_code" in body.model_fields_set:
+            val = normalize_code_str(body.okpd2_code)
+            it.okpd2_code = val[:32] if val else None
+        if "kosgu_code" in body.model_fields_set:
+            val = normalize_code_str(body.kosgu_code)
+            it.kosgu_code = val[:16] if val else None
+        if "debit_account" in body.model_fields_set:
+            it.debit_account = normalize_debit_account(body.debit_account)
+        it.codes_locked_by_user = True
     if _qty_set or _price_set or _vat_on_top_set or _extra_attrs_set or _item_form_set:
         # ПРАВИЛО №6: compute_item_total/apply_item_amounts — единственный
         # писатель total_price (item-forms-accommodation-transport.md). Для
@@ -767,6 +781,10 @@ async def patch_purchase_item(
         "item_form": it.item_form,
         "event_id": it.event_id,
         "event_name": _item_event_name,
+        "okpd2_code": getattr(it, "okpd2_code", None),
+        "kosgu_code": getattr(it, "kosgu_code", None),
+        "debit_account": getattr(it, "debit_account", None),
+        "codes_locked_by_user": bool(getattr(it, "codes_locked_by_user", False)),
         "feo_category_id": it.feo_category_id,
         "feo_planned_item_id": it.feo_planned_item_id,
         "planned_quantity": float(it.planned_quantity) if it.planned_quantity is not None else None,
@@ -1101,6 +1119,10 @@ async def split_purchase_item(
     # части разбивки — те же позиции, с тем же названием/товаром, поэтому
     # наследуют то же ТЗ, что и исходная строка.
     _src_tz_description = it.tz_description
+    _src_okpd2_code = getattr(it, "okpd2_code", None)
+    _src_kosgu_code = getattr(it, "kosgu_code", None)
+    _src_debit_account = getattr(it, "debit_account", None)
+    _src_codes_locked = bool(getattr(it, "codes_locked_by_user", False))
 
     # Часть 1 — мутируем исходную строку: id, история (EntityChange), wish_item_id
     # и прочие ссылки сохраняются (правило: «исходная строка сохраняется»).
@@ -1154,6 +1176,10 @@ async def split_purchase_item(
             # _check_rows выше (находка QA 2026-08-18).
             over_plan=bool(it.over_plan),
             tz_description=_src_tz_description,
+            okpd2_code=_src_okpd2_code,
+            kosgu_code=_src_kosgu_code,
+            debit_account=_src_debit_account,
+            codes_locked_by_user=_src_codes_locked,
         )
         # ПРАВИЛО №6 (группа D5, QA round 2): единственный писатель —
         # item_contractor.set_item_contractor (не голый contractor_id=.../

@@ -149,6 +149,7 @@ async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, forc
     # но raw_json содержит товары — создать PurchaseItem из raw_json.
     # Это закрывает кейс «чек загружен, items_data не распарсился при импорте».
     items_autocreated = 0
+    _autocreated_items_list = []
     if not existing_total:
         for r in receipts:
             linked_count = (await db.execute(
@@ -198,8 +199,17 @@ async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, forc
                 # ПРАВИЛО №6 (группа D5): единственный писатель — item_contractor.set_item_contractor.
                 set_item_contractor(_auto_item, contractor_id=cid, inn=c_inn, name=c_name)
                 db.add(_auto_item)
+                _autocreated_items_list.append(_auto_item)
                 items_autocreated += 1
         if items_autocreated:
+            if p.purchase_method == "advance":
+                try:
+                    from types import SimpleNamespace as _SNS
+                    from app.services.advance_accounting_codes import auto_fill_purchase_accounting_codes
+                    await auto_fill_purchase_accounting_codes(db, _SNS(items=_autocreated_items_list), force=False)
+                except Exception as _ac_exc:
+                    import logging as _lg_ac
+                    _lg_ac.getLogger(__name__).warning(f"recompute accounting codes autofill skipped: {_ac_exc}")
             await db.flush()
 
     # Шаг A: items с receipt_id → overwrite contractor если mismatch +

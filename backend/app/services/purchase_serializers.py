@@ -144,6 +144,10 @@ def _item_to_out(
         # этот конструктор НЕ from_attributes, каждое поле отдельным kwarg.
         item_form=getattr(item, 'item_form', None),
         split_column_key=getattr(item, 'split_column_key', None),
+        okpd2_code=getattr(item, 'okpd2_code', None),
+        kosgu_code=getattr(item, 'kosgu_code', None),
+        debit_account=getattr(item, 'debit_account', None),
+        codes_locked_by_user=getattr(item, 'codes_locked_by_user', False) or False,
     )
 
 

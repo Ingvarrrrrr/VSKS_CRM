@@ -316,6 +316,7 @@ from app.routers import cell_marks as cell_marks_router
 from app.routers import task_badges, task_delegation, task_reports, task_comments
 from app.routers import exports as exports_router
 from app.routers import okpd2 as okpd2_router
+from app.routers import accounting_codes as accounting_codes_router
 from app.routers import expense_codes as expense_codes_router
 from app.routers import diag as diag_router
 from app.routers import games as games_router
@@ -618,6 +619,8 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(incidents_router.router)            # /api/incidents
     app.include_router(exports_router.router)              # /api/exports
     app.include_router(okpd2_router.router)                # /api/okpd2
+    app.include_router(accounting_codes_router.catalog_router)   # /api/accounting-codes/catalog
+    app.include_router(accounting_codes_router.purchase_router)  # /api/purchases/{id}/...accounting-codes, advance-report-ao1.xlsx
     app.include_router(expense_codes_router.router)         # /api/expense-codes
 
     app.include_router(diag_router.router)                 # /api/diag/*

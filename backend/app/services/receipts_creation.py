@@ -299,6 +299,13 @@ async def _create_receipt_with_items(
                     _new_items_list, p_check.feo_category_id, db,
                     note="авансовым отчётом (загрузка чека)",
                 )
+            try:
+                from types import SimpleNamespace as _SNS
+                from app.services.advance_accounting_codes import auto_fill_purchase_accounting_codes
+                await auto_fill_purchase_accounting_codes(db, _SNS(items=_new_items_list), force=False)
+            except Exception as _ac_exc:
+                import logging as _logging_ac
+                _logging_ac.getLogger(__name__).warning(f"accounting codes autofill skipped: {_ac_exc}")
             await db.commit()
     except Exception as _ci_exc:
         import logging as _logging

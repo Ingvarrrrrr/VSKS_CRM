@@ -340,6 +340,8 @@
           :tz-vat-on-top="!!props.tzVatOnTop"
           :contract-vat-on-top="!!props.contractVatOnTop"
           :is-advance="isAdvance"
+          :is-advance-report="isAdvance"
+          :can-edit-accounting-codes="props.canEditAccountingCodes"
           :expanded="expanded"
           :contract-items-total="contractItemsTotal"
           :purchase-planned-total="purchasePlannedTotal"
@@ -1028,6 +1030,11 @@ interface EditorItem {
   needed_date?: string | null
   // Per-item event binding (advance report / purchase items)
   event_id?: number | null
+  // Бухгалтерские коды (авансовый отчёт / АО-1)
+  okpd2_code?: string | null
+  kosgu_code?: string | null
+  debit_account?: string | null
+  codes_locked_by_user?: boolean
   // Стадия «Приняли» (5-я стадия жизненного цикла позиции): автозаполняется на delivered,
   // правится вручную — см. «Поставка» подстрока в ItemsTableStages.vue.
   accepted_name?: string | null
@@ -1179,6 +1186,8 @@ const props = withDefaults(defineProps<{
   // pub-pointer/pub-glow подсветки, сам composable живёт в родителе.
   pointerTarget?: string | null
   formMode?: string                          // Phase 26-X: 'advance_report' → показывать колонку Контрагент
+  isAdvanceReport?: boolean
+  canEditAccountingCodes?: boolean
   contractors?: Contractor[]                 // Phase 26-JJ: shared contractors state from parent
   events?: EventOption[]
   defaultEventId?: number | null
@@ -1284,6 +1293,8 @@ const props = withDefaults(defineProps<{
   vatExemptionAutoBasis: null,
   pointerTarget: null,
   formMode: 'default',
+  isAdvanceReport: false,
+  canEditAccountingCodes: undefined,
   events: () => [],
   defaultEventId: null,
   eventPerItem: false,
@@ -2418,7 +2429,7 @@ const {
 const showContractorColumn = computed(() => props.formMode === 'advance_report')
 
 // isAdvance: для авансовых закупок Договор/Поставка sub-rows показывают данные из ТЗ
-const isAdvance = computed(() => props.formMode === 'advance_report')
+const isAdvance = computed(() => !!(props.isAdvanceReport || props.formMode === 'advance_report'))
 
 // VAT-per-row helpers, item/stage totals and contract-vs-plan savings % —
 // composables/items/useItemsTotals.ts. Phase 26-NN: showVatColumnsInExpandRow

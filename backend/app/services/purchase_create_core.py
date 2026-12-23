@@ -211,6 +211,11 @@ async def insert_purchase_with_items(
         _d_contractor_id = d.pop("contractor_id", None)
         _d_contractor_inn = d.pop("contractor_inn", None)
         _d_contractor_name = d.pop("contractor_name", None)
+        for _code_k in ("okpd2_code", "kosgu_code", "debit_account"):
+            if _code_k in d and d[_code_k] is not None:
+                d[_code_k] = str(d[_code_k]).strip() or None
+        if any(d.get(_code_k) for _code_k in ("okpd2_code", "kosgu_code", "debit_account")):
+            d["codes_locked_by_user"] = True
         item = PurchaseItem(purchase_id=p.id, **d)
         _created_items.append(item)
         # «Проживание и питание»: форма берётся ПО СТРОКЕ (item.item_form),

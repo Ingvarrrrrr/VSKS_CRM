@@ -254,6 +254,8 @@
                 :feo-readonly="feoReadonly"
                 :tz-disabled="tzDisabled"
                 :is-advance="isAdvance"
+                :is-advance-report="isAdvanceReport ?? isAdvance"
+                :can-edit-accounting-codes="canEditAccountingCodes"
                 :show-contractor-column="showContractorColumn"
                 :contractors="contractors"
                 :contractor-lookup-loading="contractorLookupLoading[idx] === true"
@@ -836,6 +838,8 @@ const props = defineProps<{
   tzVatOnTop?: boolean
   contractVatOnTop?: boolean
   isAdvance: boolean
+  isAdvanceReport?: boolean
+  canEditAccountingCodes?: boolean
   // expand state (parent-owned)
   expanded: Record<number, boolean>
   // savings badge computeds

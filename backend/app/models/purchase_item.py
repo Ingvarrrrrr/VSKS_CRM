@@ -104,6 +104,10 @@ class PurchaseItem(Base):
     # ОДНА функция-источник app.services.item_tz.effective_item_tz (ПРАВИЛО
     # №6), не читать это поле напрямую в документах/выдаче.
     tz_description = Column(Text, nullable=True)
+    okpd2_code = Column(String(32), nullable=True)
+    kosgu_code = Column(String(16), nullable=True)
+    debit_account = Column(String(32), nullable=True)
+    codes_locked_by_user = Column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
 
     purchase = relationship("Purchase", back_populates="items")
     product = relationship("Product")

@@ -100,6 +100,10 @@ class PurchaseItemCreate(BaseModel):
     # тоже нужно (round-trip PUT пересоздаёт позиции целиком, тот же приём,
     # что и wish_item_id/from_plan выше).
     tz_description: Optional[str] = None
+    okpd2_code: Optional[str] = None
+    kosgu_code: Optional[str] = None
+    debit_account: Optional[str] = None
+    codes_locked_by_user: bool = False
 
 class PurchaseItemOut(PurchaseItemCreate):
     id: int

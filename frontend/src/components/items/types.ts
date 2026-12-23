@@ -54,3 +54,36 @@ export interface ItemsDisplayRow {
   count?: number
   sum?: number
 }
+
+export interface Okpd2Option {
+  code: string
+  name: string
+  section?: string | null
+}
+
+export interface KosguOption {
+  code: string
+  name: string
+  item_type?: string
+}
+
+export interface DebitAccountOption {
+  code: string
+  name: string
+  group?: string
+}
+
+export interface AccountingCodesPatchResponse {
+  id: number
+  okpd2_code: string | null
+  kosgu_code: string | null
+  debit_account: string | null
+  codes_locked_by_user: boolean
+}
+
+export interface AutoFillAccountingCodesResponse {
+  updated_count: number
+  skipped_locked: number
+  provider: string
+  items: AccountingCodesPatchResponse[]
+}

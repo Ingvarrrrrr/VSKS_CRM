@@ -35,19 +35,25 @@
           <!-- Summary row -->
           <tr :id="`item-row-${item._uid ?? idx}`" class="summary-row" style="cursor:pointer" @click="emit('toggle-expand', idx)">
             <td style="width:36px;text-align:center">
-              <v-btn
-                :icon="expanded[idx] ? 'mdi-chevron-up' : 'mdi-chevron-down'"
-                size="small" variant="text" density="compact"
-                @click.stop="emit('toggle-expand', idx)"
-              />
+              <div class="summary-cell-top justify-center">
+                <v-btn
+                  :icon="expanded[idx] ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+                  size="small" variant="text" density="compact"
+                  @click.stop="emit('toggle-expand', idx)"
+                />
+              </div>
             </td>
             <td style="width:36px;padding:0 4px;text-align:center" @click.stop>
-              <v-checkbox :model-value="selectedItemIdxs.includes(idx)" density="compact" hide-details :rules="[]"
-                @update:model-value="(val: boolean | null) => emit('toggle-item-select', idx, val)" />
+              <div class="summary-cell-top justify-center">
+                <v-checkbox :model-value="selectedItemIdxs.includes(idx)" density="compact" hide-details :rules="[]"
+                  @update:model-value="(val: boolean | null) => emit('toggle-item-select', idx, val)" />
+              </div>
             </td>
-            <td style="width:36px;text-align:center;font-size:12px;font-weight:500" class="text-medium-emphasis">{{ idx + 1 }}</td>
+            <td style="width:36px;text-align:center;font-size:12px;font-weight:500" class="text-medium-emphasis">
+              <div class="summary-cell-top justify-center">{{ idx + 1 }}</div>
+            </td>
             <td>
-              <div class="d-flex align-center gap-1">
+              <div class="summary-cell-top gap-1">
                 <v-tooltip v-if="item._photo_url" location="right">
                   <template #activator="{ props: tip }">
                     <v-avatar v-bind="tip" size="28" rounded="sm" class="flex-shrink-0" style="overflow:hidden">
@@ -112,14 +118,14 @@
                  — оттуда и баг «данные Питания попали в обе строки, Проживание пропало».
                  Клик здесь должен вести себя как клик по остальной части summary-row. -->
             <td v-if="itemForm || (rowItemFormChoices && rowItemFormChoices.length)" colspan="2" class="text-caption text-medium-emphasis" style="max-width:220px">
-              {{ specSummary(item) || 'Разверните строку, чтобы заполнить' }}
+              <div class="summary-cell-top">{{ specSummary(item) || 'Разверните строку, чтобы заполнить' }}</div>
             </td>
             <template v-else>
             <td @click.stop>
               <v-tooltip :disabled="!tzFrozen || readonly" :text="tzFrozenTooltip" location="top" max-width="280">
                 <template #activator="{ props: tip }">
                   <v-text-field v-bind="tip" v-model.number="item.quantity" v-number-only type="number" density="compact"
-                    variant="outlined" hide-details class="my-1 summary-num-input"
+                    variant="outlined" hide-details class="summary-num-input"
                     :class="{ 'tz-over-plan': planExcessFor?.(item)?.qtyOver }"
                     :disabled="tzDisabled"
                     @update:model-value="emit('calc-item-total', idx)" />
@@ -137,7 +143,7 @@
                     v-bind="tip"
                     v-number-only
                     :model-value="moneyFieldDisplay(item, 'unit_price')"
-                    density="compact" variant="outlined" hide-details class="my-1 summary-num-input"
+                    density="compact" variant="outlined" hide-details class="summary-num-input"
                     :class="{ 'tz-over-plan': planExcessFor?.(item)?.priceOver }"
                     :disabled="tzDisabled || isItemFeoCategoryLocked(item)"
                     @update:model-value="(v: string) => { item.unit_price = moneyFieldOnInput(item, 'unit_price', v) as any; emit('calc-item-total', idx) }"
@@ -155,37 +161,41 @@
             </td>
             </template>
             <td class="font-weight-medium" style="font-size:12px;white-space:nowrap">
-              {{ fmtRub(totalWithVat(item)) }}
-              <v-tooltip v-if="planExcessFor?.(item)" location="top" max-width="280">
-                <template #activator="{ props: tip }">
-                  <v-icon v-bind="tip" icon="mdi-alert-circle" color="error" size="14" class="ml-1" />
-                </template>
-                <span>ТЗ превышает план: {{ tzPlanExcessLabel(item) }}</span>
-              </v-tooltip>
+              <div class="summary-cell-top">
+                {{ fmtRub(totalWithVat(item)) }}
+                <v-tooltip v-if="planExcessFor?.(item)" location="top" max-width="280">
+                  <template #activator="{ props: tip }">
+                    <v-icon v-bind="tip" icon="mdi-alert-circle" color="error" size="14" class="ml-1" />
+                  </template>
+                  <span>ТЗ превышает план: {{ tzPlanExcessLabel(item) }}</span>
+                </v-tooltip>
+              </div>
             </td>
             <td>
-              <div class="d-flex ga-1 flex-wrap align-center">
+              <div class="summary-cell-top d-flex ga-1 flex-wrap align-center">
                 <span class="summary-stage-chip summary-stage-chip--tz">ТЗ: {{ stageTotals(idx).tz > 0 ? stageTotals(idx).tz.toLocaleString('ru-RU') + ' ₽' : '—' }}</span>
                 <span class="summary-stage-chip summary-stage-chip--contract">Дог: {{ stageTotals(idx).dog > 0 ? stageTotals(idx).dog.toLocaleString('ru-RU') + ' ₽' : '—' }}</span>
                 <span class="summary-stage-chip summary-stage-chip--delivery">Пост: {{ stageTotals(idx).delivery > 0 ? stageTotals(idx).delivery.toLocaleString('ru-RU') + ' ₽' : '—' }}</span>
               </div>
             </td>
             <td style="text-align:center">
-              <v-tooltip v-if="item.match_confirmed === false && item.product_id" text="Fuzzy-match — требует подтверждения" location="top">
-                <template #activator="{ props: tip }">
-                  <v-icon v-bind="tip" color="warning" icon="mdi-alert" size="small" />
-                </template>
-              </v-tooltip>
-              <v-icon v-else-if="item.product_id" color="success" icon="mdi-check" size="small" />
-              <v-tooltip v-else-if="item.item_name" text="Позиция не привязана к каталогу — выберите товар или создайте новый" location="top">
-                <template #activator="{ props: tip }">
-                  <v-icon v-bind="tip" color="warning" icon="mdi-alert" size="small" />
-                </template>
-              </v-tooltip>
-              <v-icon v-else color="grey" icon="mdi-minus" size="small" />
+              <div class="summary-cell-top justify-center">
+                <v-tooltip v-if="item.match_confirmed === false && item.product_id" text="Fuzzy-match — требует подтверждения" location="top">
+                  <template #activator="{ props: tip }">
+                    <v-icon v-bind="tip" color="warning" icon="mdi-alert" size="small" />
+                  </template>
+                </v-tooltip>
+                <v-icon v-else-if="item.product_id" color="success" icon="mdi-check" size="small" />
+                <v-tooltip v-else-if="item.item_name" text="Позиция не привязана к каталогу — выберите товар или создайте новый" location="top">
+                  <template #activator="{ props: tip }">
+                    <v-icon v-bind="tip" color="warning" icon="mdi-alert" size="small" />
+                  </template>
+                </v-tooltip>
+                <v-icon v-else color="grey" icon="mdi-minus" size="small" />
+              </div>
             </td>
             <td @click.stop>
-              <div class="d-flex">
+              <div class="summary-cell-top d-flex">
                 <v-tooltip v-if="item.match_confirmed === false && item.product_id" text="Подтвердить матч" location="top">
                   <template #activator="{ props: tip }">
                     <v-btn v-bind="tip" icon="mdi-check-bold" size="x-small" variant="tonal"
@@ -332,22 +342,24 @@
                   <tr class="stage-tz-row">
                     <td><span class="stage-badge stage-badge--tz">ТЗ</span></td>
                     <td>
-                      <div class="d-flex align-center gap-1">
+                      <div class="stage-name-cell">
                         <div
-                          class="feo-name-display flex-grow-1"
+                          class="feo-name-display stage-name-field"
                           :class="{ 'is-empty': !item.item_name, 'is-readonly': readonly }"
                           :title="item.item_name || ''"
                           @click="!readonly && emit('open-product-picker', idx)"
                         >{{ item.item_name || 'Нажмите для выбора...' }}</div>
-                        <v-btn v-if="item.item_name && !readonly" icon="mdi-close" size="x-small" variant="text"
-                          class="flex-shrink-0" @click.stop="emit('clear-item', idx)" />
-                        <v-tooltip v-if="item.item_name" :text="item.product_id ? 'Редактировать товар в каталоге' : 'Создать товар в каталоге из этой позиции'" location="top">
-                          <template #activator="{ props: tip }">
-                            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="x-small" variant="tonal"
-                              color="teal" class="flex-shrink-0" :disabled="readonly"
-                              @click.stop="emit('open-quick-product-edit', item)" />
-                          </template>
-                        </v-tooltip>
+                        <div class="stage-name-actions">
+                          <v-btn v-if="item.item_name && !readonly" icon="mdi-close" size="x-small" variant="text"
+                            class="flex-shrink-0" @click.stop="emit('clear-item', idx)" />
+                          <v-tooltip v-if="item.item_name" :text="item.product_id ? 'Редактировать товар в каталоге' : 'Создать товар в каталоге из этой позиции'" location="top">
+                            <template #activator="{ props: tip }">
+                              <v-btn v-bind="tip" icon="mdi-pencil-outline" size="x-small" variant="tonal"
+                                color="teal" class="flex-shrink-0" :disabled="readonly"
+                                @click.stop="emit('open-quick-product-edit', item)" />
+                            </template>
+                          </v-tooltip>
+                        </div>
                       </div>
                     </td>
                     <td v-if="itemForm || (rowItemFormChoices && rowItemFormChoices.length)" colspan="2"></td>
@@ -383,6 +395,7 @@
                             v-number-only
                             :model-value="moneyFieldDisplay(item, 'unit_price')"
                             density="compact" variant="outlined" hide-details
+                            class="stage-price-input"
                             :class="{ 'tz-over-plan': planExcessFor?.(item)?.priceOver }"
                             :disabled="tzDisabled || isItemFeoCategoryLocked(item)"
                             @update:model-value="(v: string) => { item.unit_price = moneyFieldOnInput(item, 'unit_price', v) as any; emit('calc-item-total', idx) }"
@@ -442,13 +455,16 @@
                   <tr class="stage-contract-row">
                     <td><span class="stage-badge stage-badge--contract">Договор</span></td>
                     <td>
-                      <v-textarea
-                        :model-value="getContractItemFor(idx)?.name ?? (isAdvance ? (items[idx] as any)?.item_name ?? '' : '')"
-                        density="compact" variant="outlined" hide-details placeholder="Наименование по договору"
-                        rows="1" auto-grow class="stage-name-textarea flex-grow-1"
-                        :disabled="readonly"
-                        @update:model-value="(v: string) => emit('update-contract-field', idx, 'name', v)"
-                      />
+                      <div class="stage-name-cell">
+                        <v-textarea
+                          :model-value="getContractItemFor(idx)?.name ?? (isAdvance ? (items[idx] as any)?.item_name ?? '' : '')"
+                          density="compact" variant="outlined" hide-details placeholder="Наименование по договору"
+                          rows="1" auto-grow class="stage-name-textarea stage-name-field"
+                          :disabled="readonly"
+                          @update:model-value="(v: string) => emit('update-contract-field', idx, 'name', v)"
+                        />
+                        <div class="stage-name-actions" />
+                      </div>
                     </td>
                     <td v-if="hasItemForm" colspan="2"></td>
                     <template v-else>
@@ -474,6 +490,7 @@
                       <v-text-field
                         :model-value="contractPriceDisplay(idx)"
                         density="compact" variant="outlined" hide-details
+                        class="stage-price-input"
                         :disabled="readonly"
                         @update:model-value="(v: string) => contractPriceInput(idx, v)"
                         @blur="contractPriceBlur(idx)"
@@ -530,13 +547,16 @@
                     <td><span class="stage-badge stage-badge--delivery">Поставка</span></td>
                     <template v-if="isDelivered(idx)">
                       <td>
-                        <v-textarea
-                          :model-value="(items[idx] as any)?.accepted_name ?? ''"
-                          density="compact" variant="outlined" hide-details placeholder="Наименование по приёмке"
-                          rows="1" auto-grow class="stage-name-textarea flex-grow-1"
-                          :disabled="readonly"
-                          @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_name', v)"
-                        />
+                        <div class="stage-name-cell">
+                          <v-textarea
+                            :model-value="(items[idx] as any)?.accepted_name ?? ''"
+                            density="compact" variant="outlined" hide-details placeholder="Наименование по приёмке"
+                            rows="1" auto-grow class="stage-name-textarea stage-name-field"
+                            :disabled="readonly"
+                            @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_name', v)"
+                          />
+                          <div class="stage-name-actions" />
+                        </div>
                       </td>
                       <td v-if="hasItemForm" colspan="2"></td>
                       <template v-else>
@@ -558,7 +578,11 @@
                           />
                         </div>
                       </td>
-                      <td class="text-caption stage-readonly-cell mono-num">{{ formatMoneyInput(getContractItemFor(idx)?.unit_price) || '—' }}</td>
+                      <td class="text-caption stage-readonly-cell mono-num">
+                        <div class="stage-readonly-box stage-price-input">
+                          {{ formatMoneyInput(getContractItemFor(idx)?.unit_price) || '—' }}
+                        </div>
+                      </td>
                       </template>
                       <td v-if="showVatColumnsInExpandRow" class="text-caption stage-readonly-cell">
                         {{ effectiveVatRate(idx, 'delivery') ?? '—' }} · <span class="mono-num">{{ fmtRub(vatAmountForStage(idx, 'delivery')) }}</span>
@@ -569,10 +593,13 @@
                     </template>
                     <template v-else-if="isAdvance">
                       <td>
-                        <div
-                          class="feo-name-display is-static"
-                          :title="(items[idx] as any)?.item_name || ''"
-                        >{{ (items[idx] as any)?.item_name || '—' }}</div>
+                        <div class="stage-name-cell">
+                          <div
+                            class="feo-name-display is-static stage-name-field"
+                            :title="(items[idx] as any)?.item_name || ''"
+                          >{{ (items[idx] as any)?.item_name || '—' }}</div>
+                          <div class="stage-name-actions" />
+                        </div>
                       </td>
                       <td v-if="hasItemForm" colspan="2"></td>
                       <template v-else>
@@ -582,7 +609,11 @@
                           <span class="stage-unit-input text-truncate">{{ (items[idx] as any)?.unit ?? '' }}</span>
                         </div>
                       </td>
-                      <td class="text-caption stage-readonly-cell mono-num">{{ formatMoneyInput((items[idx] as any)?.unit_price) || '—' }}</td>
+                      <td class="text-caption stage-readonly-cell mono-num">
+                        <div class="stage-readonly-box stage-price-input">
+                          {{ formatMoneyInput((items[idx] as any)?.unit_price) || '—' }}
+                        </div>
+                      </td>
                       </template>
                       <td v-if="showVatColumnsInExpandRow" class="text-caption stage-readonly-cell">
                         {{ (items[idx] as any)?.vat_rate ?? '—' }} · <span class="mono-num">{{ fmtRub(vatAmount((items[idx] as any) ?? {})) }}</span>
@@ -1084,9 +1115,14 @@ const emit = defineEmits<{
   word-break: break-word;
   line-height: 1.3;
   font-size: 12px;
-  min-height: 32px;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
   background: rgb(var(--v-theme-surface));
   color: rgba(var(--v-theme-on-surface), 0.87);
+}
+.feo-name-display.stage-name-field {
+  min-width: 0;
 }
 .v-theme--dark .feo-name-display {
   border-color: rgba(255, 255, 255, 0.12);
@@ -1112,15 +1148,34 @@ const emit = defineEmits<{
   color: #cbd5e1;
 }
 
+.summary-row > td {
+  vertical-align: top !important;
+  padding-top: 12px !important;
+  padding-bottom: 10px !important;
+  height: auto !important;
+}
+.summary-cell-top {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+}
 .summary-row:hover {
   background: rgba(var(--v-theme-on-surface), 0.03);
+}
+.summary-num-input :deep(.v-field) {
+  --v-input-control-height: 34px;
+  --v-field-padding-top: 0px;
+  --v-field-padding-bottom: 0px;
+  height: 34px !important;
+  min-height: 34px !important;
 }
 .summary-num-input :deep(.v-text-field input),
 .summary-num-input :deep(.v-field__input) {
   font-size: 12px !important;
-  padding-top: 4px !important;
-  padding-bottom: 4px !important;
-  min-height: 32px !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  min-height: 34px !important;
+  height: 34px !important;
 }
 .summary-num-input :deep(.v-field),
 .nested-stages-table :deep(.v-field) {
@@ -1183,6 +1238,9 @@ const emit = defineEmits<{
   color: #94a3b8;
   border-bottom-color: rgba(255, 255, 255, 0.10) !important;
 }
+.nested-stages-table :deep(tbody tr) {
+  height: 76px;
+}
 .nested-stages-table :deep(tbody td) {
   vertical-align: middle;
   padding: 8px 10px !important;
@@ -1195,6 +1253,28 @@ const emit = defineEmits<{
   border-bottom: none !important;
 }
 
+.stage-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stage-name-field {
+  flex: 1;
+  min-width: 0;
+}
+.stage-name-actions {
+  width: 52px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.stage-name-actions :deep(.v-btn) {
+  width: 24px;
+  height: 24px;
+}
+
 .stage-col-total {
   text-align: right !important;
   white-space: nowrap !important;
@@ -1205,18 +1285,46 @@ const emit = defineEmits<{
   gap: 8px;
 }
 .stage-qty-input {
-  width: 76px;
-  flex: 0 0 76px;
+  width: 60px;
+  flex: 0 0 60px;
+  flex-shrink: 0;
 }
 .stage-unit-input {
-  min-width: 100px;
-  flex: 1 1 100px;
+  width: 104px;
+  flex: 0 0 104px;
+  flex-shrink: 0;
+}
+.stage-price-input {
+  width: 112px;
+  flex-shrink: 0;
+}
+.stage-price-input :deep(.v-field) {
+  --v-field-padding-start: 12px;
+  --v-field-padding-end: 12px;
+}
+.stage-readonly-box {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+}
+.v-theme--dark .stage-readonly-box {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.02);
 }
 
+.stage-name-textarea :deep(.v-field) {
+  --v-input-control-height: 34px;
+  min-height: 34px !important;
+}
 .stage-name-textarea :deep(.v-field__input) {
-  min-height: 32px !important;
-  padding-top: 5px !important;
-  padding-bottom: 5px !important;
+  min-height: 34px !important;
+  padding-top: 6px !important;
+  padding-bottom: 6px !important;
+  font-size: 12px !important;
   line-height: 1.35;
 }
 .stage-name-textarea :deep(textarea) {
@@ -1224,14 +1332,26 @@ const emit = defineEmits<{
   resize: none !important;
 }
 
-.nested-stages-table :deep(.v-text-field input),
-.nested-stages-table :deep(.v-combobox input),
-.nested-stages-table :deep(.v-text-field .v-field__input),
-.nested-stages-table :deep(.v-combobox .v-field__input) {
+.nested-stages-table :deep(.v-input:not(.v-textarea)) {
+  --v-input-control-height: 34px;
+  --v-field-padding-top: 0px;
+  --v-field-padding-bottom: 0px;
+}
+.nested-stages-table :deep(.v-input:not(.v-textarea) .v-field) {
+  height: 34px !important;
+  min-height: 34px !important;
+}
+.nested-stages-table :deep(.v-input:not(.v-textarea) input),
+.nested-stages-table :deep(.v-input:not(.v-textarea) .v-field__input),
+.nested-stages-table :deep(.v-select .v-select__selection-text) {
   font-size: 12px !important;
-  padding-top: 4px !important;
-  padding-bottom: 4px !important;
-  min-height: 32px !important;
+}
+.nested-stages-table :deep(.v-input:not(.v-textarea) .v-field__input) {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  min-height: 34px !important;
+  height: 34px !important;
+  align-items: center;
 }
 .unit-select :deep(.v-select__selection) {
   max-width: 100%;

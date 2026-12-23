@@ -13,17 +13,6 @@ interface AccountingItemLike {
   codes_locked_by_user?: boolean
 }
 
-function parseFilenameFromDisposition(disposition: string, fallback: string): string {
-  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i)
-  if (utf8Match) {
-    const raw = utf8Match[1].trim().replace(/^"|"$/g, '')
-    try { return decodeURIComponent(raw) } catch { return raw }
-  }
-  const plain = disposition.match(/filename="?([^";]+)"?/)
-  if (plain) return plain[1].trim()
-  return fallback
-}
-
 export function useAdvanceAccountingActions(opts: {
   purchaseId: ComputedRef<number | null>
   purchaseNumber: ComputedRef<string | null | undefined>
@@ -31,7 +20,8 @@ export function useAdvanceAccountingActions(opts: {
   showSnack: (text: string, color?: ToastType) => void
 }) {
   const autoFillingAccountingCodes = ref(false)
-  const ao1Downloading = ref(false)
+  const downloadingAo1 = ref(false)
+  const downloadingAo1Word = ref(false)
   const { ensureOkpd2Option } = useAccountingCodesCatalog()
 
   async function autoFillAccountingCodes(): Promise<void> {
@@ -76,13 +66,20 @@ export function useAdvanceAccountingActions(opts: {
     }
   }
 
-  async function downloadAo1Excel(): Promise<void> {
-    if (!opts.purchaseId.value || ao1Downloading.value) return
-    ao1Downloading.value = true
+  async function downloadAo1File(params: {
+    loadingRef: Ref<boolean>
+    endpointSuffix: string
+    filenamePrefix: string
+    ext: string
+    label: string
+  }): Promise<void> {
+    const id = opts.purchaseId.value
+    if (!id || params.loadingRef.value) return
+    params.loadingRef.value = true
     try {
       const token = localStorage.getItem('auth_token')
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
-      const res = await fetch(`/api/purchases/${opts.purchaseId.value}/advance-report-ao1.xlsx`, {
+      const res = await fetch(`/api/purchases/${id}/${params.endpointSuffix}`, {
         credentials: 'include',
         headers,
       })
@@ -105,13 +102,11 @@ export function useAdvanceAccountingActions(opts: {
         opts.showSnack('Сервер вернул пустой файл АО-1', 'error')
         return
       }
-      const num = String(opts.purchaseNumber.value ?? opts.purchaseId.value)
+      const rawNum = String(opts.purchaseNumber.value ?? id)
         .replace(/[\\/:*?"<>|\r\n]+/g, '_')
         .trim()
-      const fallbackName = `AO-1_${num || opts.purchaseId.value}.xlsx`
-      const disposition = res.headers.get('Content-Disposition') || ''
-      const rawName = parseFilenameFromDisposition(disposition, fallbackName)
-      const filename = rawName.replace(/[\\/:*?"<>|\r\n]+/g, '_').trim() || fallbackName
+      const num = rawNum || String(id)
+      const filename = `${params.filenamePrefix}${num}.${params.ext}`
 
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -123,16 +118,38 @@ export function useAdvanceAccountingActions(opts: {
       document.body.removeChild(a)
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (err: any) {
-      opts.showSnack(err?.message || 'Ошибка скачивания АО-1 (Excel)', 'error')
+      opts.showSnack(err?.message || `Ошибка скачивания ${params.label}`, 'error')
     } finally {
-      ao1Downloading.value = false
+      params.loadingRef.value = false
     }
+  }
+
+  function downloadAo1Excel(): Promise<void> {
+    return downloadAo1File({
+      loadingRef: downloadingAo1,
+      endpointSuffix: 'advance-report-ao1.xlsx',
+      filenamePrefix: '1C_AO-1_',
+      ext: 'xlsx',
+      label: 'АО-1 (Excel)',
+    })
+  }
+
+  function downloadAo1Word(): Promise<void> {
+    return downloadAo1File({
+      loadingRef: downloadingAo1Word,
+      endpointSuffix: 'advance-report-ao1.docx',
+      filenamePrefix: 'AO-1_',
+      ext: 'docx',
+      label: 'АО-1 (Word)',
+    })
   }
 
   return {
     autoFillingAccountingCodes,
-    ao1Downloading,
+    downloadingAo1,
+    downloadingAo1Word,
     autoFillAccountingCodes,
     downloadAo1Excel,
+    downloadAo1Word,
   }
 }

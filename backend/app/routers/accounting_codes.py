@@ -1,7 +1,8 @@
-"""Роутер бухгалтерских кодов позиций (ОКПД2, КОСГУ, Счёт дебета), автоподбора и выгрузки АО-1 (.xlsx)."""
+"""Роутер бухгалтерских кодов позиций (ОКПД2, КОСГУ, Счёт дебета), автоподбора и выгрузки АО-1 (.docx / .xlsx)."""
 from __future__ import annotations
 
 from datetime import datetime
+from io import BytesIO
 import re
 from types import SimpleNamespace
 from typing import Optional
@@ -37,6 +38,7 @@ from app.services.accounting_codes_catalog import (
 )
 from app.services.advance_accounting_codes import auto_fill_purchase_accounting_codes
 from app.services.documents.advance_events_context import load_advance_event_and_contractor_maps
+from app.services.documents.advance_report_ao1_docx import build_advance_report_ao1_docx
 from app.services.documents.advance_report_ao1_xlsx import build_advance_report_ao1_xlsx
 from app.services.documents.contexts import _resolve_user_dept, _resolve_user_position
 from app.services.documents.contexts_org_people import CHIEF_ACCOUNTANT_POSITION
@@ -289,13 +291,12 @@ async def _load_ao1_metadata(db: AsyncSession, p: Purchase) -> dict:
     }
 
 
-@purchase_router.get("/{purchase_id}/advance-report-ao1.xlsx")
-async def export_advance_report_ao1_xlsx(
+async def _load_ao1_export_context(
+    db: AsyncSession,
+    current_user: User,
     purchase_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Выгрузка унифицированной формы АО-1 (ОКУД 0302001) с листом «Позиции (для 1С)»."""
+) -> tuple[Purchase, list[PurchaseReceipt], dict]:
+    """Проверяет доступ и загружает закупку, чеки и метаданные для выгрузки АО-1."""
     await ensure_purchase_visible(current_user, purchase_id, db)
 
     res = await db.execute(
@@ -324,21 +325,50 @@ async def export_advance_report_ao1_xlsx(
         ).scalars().all()
     )
     meta = await _load_ao1_metadata(db, p)
-    buf = build_advance_report_ao1_xlsx(p, receipts=receipts, **meta)
+    return p, receipts, meta
 
+
+def _ao1_content_disposition(p: Purchase, ext: str) -> dict[str, str]:
     num_label = p.purchase_number or p.id
     date_tag = datetime.now().strftime("%Y%m%d")
-    filename = f"АО-1_отчет_{num_label}_{date_tag}.xlsx"
+    filename = f"АО-1_отчет_{num_label}_{date_tag}.{ext}"
     ascii_num = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(num_label)).strip("_") or str(p.id)
-    ascii_filename = f"AO-1_{ascii_num}_{date_tag}.xlsx"
-    headers = {
+    ascii_filename = f"AO-1_{ascii_num}_{date_tag}.{ext}"
+    return {
         "Content-Disposition": (
             f'attachment; filename="{ascii_filename}"; '
             f"filename*=UTF-8''{quote(filename, safe='-_.~')}"
         ),
     }
+
+
+@purchase_router.get("/{purchase_id}/advance-report-ao1.docx")
+async def export_advance_report_ao1_docx(
+    purchase_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Выгрузка оригинального печатного бланка АО-1 (ОКУД 0302001) в формате Word (.docx)."""
+    p, receipts, meta = await _load_ao1_export_context(db, current_user, purchase_id)
+    docx_bytes = build_advance_report_ao1_docx(p, receipts=receipts, **meta)
+    return StreamingResponse(
+        BytesIO(docx_bytes),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers=_ao1_content_disposition(p, "docx"),
+    )
+
+
+@purchase_router.get("/{purchase_id}/advance-report-ao1.xlsx")
+async def export_advance_report_ao1_xlsx(
+    purchase_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Выгрузка чистого 1-листового Excel «Позиции (для 1С)» по авансовому отчёту."""
+    p, receipts, meta = await _load_ao1_export_context(db, current_user, purchase_id)
+    buf = build_advance_report_ao1_xlsx(p, receipts=receipts, **meta)
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers=headers,
+        headers=_ao1_content_disposition(p, "xlsx"),
     )

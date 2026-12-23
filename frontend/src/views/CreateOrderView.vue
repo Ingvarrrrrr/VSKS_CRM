@@ -1670,16 +1670,29 @@
             </v-menu>
             <v-btn
               v-if="isAdvanceReport && isEdit && purchaseId"
+              prepend-icon="mdi-file-word-outline"
+              variant="tonal"
+              color="blue-darken-2"
+              size="small"
+              :disabled="false"
+              :loading="downloadingAo1Word"
+              @click="downloadAo1Word"
+              title="Выгрузить авансовый отчёт по форме АО-1 (ОКУД 0504505) в Word"
+            >
+              Скачать АО-1 (Word)
+            </v-btn>
+            <v-btn
+              v-if="isAdvanceReport && isEdit && purchaseId"
               prepend-icon="mdi-file-excel-outline"
               variant="tonal"
               color="green-darken-2"
               size="small"
               :disabled="false"
-              :loading="ao1Downloading"
+              :loading="downloadingAo1"
               @click="downloadAo1Excel"
-              title="Выгрузить авансовый отчёт по форме АО-1 (ОКУД 0504505) в Excel"
+              title="Выгрузить позиции авансового отчёта для 1С (форма АО-1) в Excel"
             >
-              Скачать АО-1 (Excel)
+              Позиции для 1С (Excel)
             </v-btn>
             <v-btn
               v-if="isAdvanceReport && isEdit && purchaseId && items.length > 0"
@@ -3782,9 +3795,11 @@ const isAccountantOrAdmin = computed(() =>
 const canEditAccountingCodes = computed(() => !isPurchaseLockedForEdit.value || isAccountantOrAdmin.value)
 const {
   autoFillingAccountingCodes,
-  ao1Downloading,
+  downloadingAo1,
+  downloadingAo1Word,
   autoFillAccountingCodes,
   downloadAo1Excel,
+  downloadAo1Word,
 } = useAdvanceAccountingActions({
   purchaseId,
   purchaseNumber: computed(() => form.purchase_number),

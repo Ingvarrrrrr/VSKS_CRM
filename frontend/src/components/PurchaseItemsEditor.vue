@@ -1513,8 +1513,8 @@ const propsForItemDefaults = new Proxy(props, {
 // — see composables/items/useItemsTable.ts.
 const {
   nextUid, ensureUid, normalizeItems, localItems, emitUpdate,
-  addItem: _addItemRaw, removeItem, clearItem, confirmMatch,
-  selectedItemIdxs, allItemsSelected, toggleSelectAll, toggleItemSelect, removeSelectedItems,
+  addItem: _addItemRaw, removeItem: _removeItemRaw, clearItem, confirmMatch,
+  selectedItemIdxs, allItemsSelected, toggleSelectAll, toggleItemSelect, removeSelectedItems: _removeSelectedItemsRaw,
 } = useItemsTable({ props: propsForItemDefaults, emit })
 void ensureUid; void normalizeItems
 
@@ -1597,6 +1597,52 @@ watch(
 function emitContractItemsUpdate() {
   _selfEmitContract = true
   emit('update:contractItems', [...localContractItems.value])
+}
+
+// При удалении позиции ТЗ удаляем связанные с ней позиции договора (иначе удалённая
+// позиция остаётся в localContractItems / сумме позиций договора и экономии).
+function removeLinkedContractItems(indices: number[]) {
+  if (!localContractItems.value.length || !indices.length) return
+  const linkedSet = new Set<ContractItem>()
+  const removedPiIds = new Set<number>()
+  for (const idx of indices) {
+    const pi = localItems.value[idx] as any
+    const pid = pi?.id
+    if (pid != null) removedPiIds.add(pid)
+    const directCi = getContractItemFor(idx)
+    if (directCi) linkedSet.add(directCi)
+  }
+  const beforeLen = localContractItems.value.length
+  localContractItems.value = localContractItems.value.filter((ci: any) => {
+    if (linkedSet.has(ci)) return false
+    if (ci.source_item_id != null && removedPiIds.has(ci.source_item_id)) return false
+    if (ci.id != null) {
+      const resolvedPid = resolvedContractLinks.value.get(ci.id)
+      if (resolvedPid != null && removedPiIds.has(resolvedPid)) return false
+    }
+    return true
+  })
+  if (localContractItems.value.length !== beforeLen) {
+    emitContractItemsUpdate()
+  }
+}
+
+function removeItem(idx: number) {
+  removeLinkedContractItems([idx])
+  const nextExpanded: Record<number, boolean> = {}
+  for (const [k, v] of Object.entries(expanded.value)) {
+    const n = Number(k)
+    if (n < idx) nextExpanded[n] = v
+    else if (n > idx) nextExpanded[n - 1] = v
+  }
+  expanded.value = nextExpanded
+  _removeItemRaw(idx)
+}
+
+function removeSelectedItems() {
+  removeLinkedContractItems(selectedItemIdxs.value)
+  expanded.value = {}
+  _removeSelectedItemsRaw()
 }
 
 // Import mode: when true, results of import dialog go to localContractItems instead of localItems

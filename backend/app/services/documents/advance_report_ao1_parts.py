@@ -226,7 +226,11 @@ def populate_1c_sheet(
         ev_out = ev_name if (ev_id is not None or ev_name != NO_EVENT_LABEL) else ""
         fc_id = getattr(it, "feo_category_id", None) or getattr(p, "feo_category_id", None)
         feo_cat_obj = safe_rel(it, "feo_category")
-        feo_out = feo_names.get(fc_id, "") if fc_id else (getattr(feo_cat_obj, "name", "") if feo_cat_obj else "")
+        feo_out = (
+            (feo_names.get(fc_id) if fc_id and fc_id in feo_names else None)
+            or (getattr(feo_cat_obj, "name", "") if feo_cat_obj else "")
+            or ""
+        )
 
         qty_val = float(getattr(it, "quantity", None) or 0)
         price_val = float(getattr(it, "unit_price", None) or 0)

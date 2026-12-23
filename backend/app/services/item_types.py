@@ -19,6 +19,7 @@ app.routers.feo_planned_items ПРОДОЛЖАЕТ экспортировать 
 импортируют его оттуда (app/services/feo_import_apply.py,
 app/services/item_type_split.py), трогать не нужно.
 """
+import re as _re
 from typing import Optional
 
 from sqlalchemy import select
@@ -129,6 +130,79 @@ async def apply_item_type_to_product(
         return False
     product.item_kind = item_type
     return True
+
+
+def item_type_db_label(kind_or_type: Optional[str]) -> str:
+    """Переводит ('service'|'goods'|'услуга'|'товар') в каноническое значение колонки item_type ('услуга'|'товар')."""
+    s = (kind_or_type or "").strip().lower()
+    if s in ("service", "services", "услуга", "работа"):
+        return "работа" if s == "работа" else "услуга"
+    norm = normalize_item_type(kind_or_type)
+    if norm in ("услуга", "работа"):
+        return norm
+    return "товар"
+
+
+_EXPLICIT_SERVICE_PREFIX_RE = _re.compile(
+    r"^\s*(?:"
+    r"услуг[аи]\b|курьерск\w*\s+доставк|доставк[аеиу]?\b|пересылк[аеиу]?\b|"
+    r"транспортн\w*\s+услуг|грузоперевозк|перевозк[аеиу]\b|проезд\b|"
+    r"авиабилет|ж/?д\s*билет|билет\b|проживани[еяю]|гостиниц|отел[ья]|хостел|"
+    r"парковк[аеиу]\b|автомойк|мойк[аеиу]\b|шиномонтаж|аренд[аеу]\b|"
+    r"комисси[яию]\b|страховани[еяю]|подписк[аеиу]\b|сервисн\w*\s+сбор|"
+    r"монтаж\b|демонтаж\b|установк[аеиу]\s+(?:оборуд|программ|кондиц)|"
+    r"настройк[аеиу]\b|обслуживани[еяю]\b|ремонт\b|консультаци[яию]\b|"
+    r"утилизаци[яию]\b|организационн\w*\s+взнос|оргвзнос\b"
+    r")",
+    _re.IGNORECASE,
+)
+
+_EXPLICIT_SERVICE_WHOLE_RE = _re.compile(
+    r"(?<![а-яёa-z0-9])(?:"
+    r"услуг[аи]\s+связи|курьерск\w*\s+доставк\w*|транспортн\w*\s+услуг\w*|"
+    r"авиабилет\w*|ж/?д\s*билет\w*|шиномонтаж\w*|сервисн\w*\s+сбор\w*"
+    r")(?![а-яёa-z0-9])",
+    _re.IGNORECASE,
+)
+
+_GOODS_HEAD_NOUN_RE = _re.compile(
+    r"(?<![а-яёa-z0-9])(?:"
+    r"восстановител\w*|инструмент\w*|точилк\w*|устройств\w*|прибор\w*|аппарат\w*|"
+    r"набор\w*|комплект\w*|приспособлени\w*|станок\w*|ключ\w*|отвертк\w*|"
+    r"щетк\w*|щёток|резинк\w*|чехол\w*|кабел\w*|провод\w*|зарядк\w*|бустер\w*|"
+    r"компрессор\w*|аккумулятор\w*|подставк\w*|держател\w*|средств\w*\s+для|"
+    r"материал\w*\s+для|оборудовани\w*\s+для|жидкост\w*|масл[оа]|смазк\w*"
+    r")(?![а-яёa-z0-9])",
+    _re.IGNORECASE,
+)
+
+
+def infer_item_type_from_name(name: Optional[str], current_type: Optional[str] = None) -> str:
+    """Единая точка автоопределения типа позиции ('service' | 'goods') по названию.
+
+    Явные услуги (доставка, курьерская доставка, пересылка, проезд, билет,
+    проживание, гостиница, парковка, мойка, шиномонтаж, аренда, комиссия,
+    страхование, услуги связи, подписка и т.д.) всегда возвращают 'service',
+    даже если current_type ошибочно был 'goods'/'товар'.
+    При этом товары-инструменты (например, «Восстановитель щеток...,
+    инструмент для ремонта..., точилка...») не путаются с услугой ремонта.
+    """
+    raw = (name or "").strip().lower().replace("ё", "е")
+    cur = (current_type or "").strip().lower()
+
+    if raw:
+        has_goods_head = bool(_GOODS_HEAD_NOUN_RE.search(raw))
+        is_explicit_service = bool(_EXPLICIT_SERVICE_PREFIX_RE.search(raw)) or (
+            not has_goods_head and bool(_EXPLICIT_SERVICE_WHOLE_RE.search(raw))
+        )
+        if is_explicit_service and not has_goods_head:
+            return "service"
+        if raw in ("доставка", "доставка товара", "доставка заказа", "пересылка", "проезд", "парковка", "мойка", "шиномонтаж", "аренда", "комиссия", "страхование", "подписка"):
+            return "service"
+
+    if cur in ("service", "services") or normalize_item_type(current_type) in ("услуга", "работа"):
+        return "service"
+    return "goods"
 
 
 async def resolve_product_for_planned_item(

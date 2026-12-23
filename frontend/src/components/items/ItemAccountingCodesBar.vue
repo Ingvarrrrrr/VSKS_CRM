@@ -44,6 +44,7 @@
           :items="okpd2SelectItems"
           item-title="title"
           item-value="code"
+          :item-props="groupedItemProps"
           :no-filter="true"
           :loading="okpd2Loading"
           label="ОКПД2"
@@ -53,12 +54,20 @@
           clearable
           hide-details
           :disabled="!canEdit"
-          :menu-props="{ maxWidth: 540 }"
+          :menu-props="{ maxWidth: 560, maxHeight: 380 }"
+          @update:focused="onOkpd2Focus"
+          @update:menu="onOkpd2Menu"
           @update:search="onOkpd2Search"
           @update:model-value="(v: string | null) => onCodeChange('okpd2_code', v)"
         >
           <template #item="{ item: opt, props: itemProps }">
-            <v-list-item v-bind="itemProps" :title="undefined">
+            <template v-if="opt.raw?.isGroupHeader">
+              <v-divider v-if="!opt.raw.isFirstGroup" class="my-1" />
+              <v-list-subheader class="codes-group-header text-caption font-weight-bold text-primary">
+                {{ opt.raw.title }}
+              </v-list-subheader>
+            </template>
+            <v-list-item v-else v-bind="itemProps" :title="undefined">
               <template #title>
                 <span class="codes-wrap-text">{{ opt.raw.title }}</span>
               </template>
@@ -67,7 +76,7 @@
           <template #no-data>
             <v-list-item>
               <v-list-item-title class="text-caption text-medium-emphasis">
-                Введите минимум 2 символа для поиска ОКПД2
+                {{ okpd2Loading ? 'Поиск ОКПД2…' : 'Совпадений ОКПД2 не найдено' }}
               </v-list-item-title>
             </v-list-item>
           </template>
@@ -80,6 +89,8 @@
           :items="kosguSelectItems"
           item-title="title"
           item-value="code"
+          :item-props="groupedItemProps"
+          :no-filter="true"
           :loading="catalogLoading"
           label="КОСГУ"
           placeholder="Выберите КОСГУ..."
@@ -88,11 +99,19 @@
           clearable
           hide-details
           :disabled="!canEdit"
-          :menu-props="{ maxWidth: 520 }"
+          :menu-props="{ maxWidth: 540, maxHeight: 380 }"
+          @update:search="onKosguSearch"
+          @update:menu="(open: boolean) => { if (!open) kosguSearch = '' }"
           @update:model-value="(v: string | null) => onCodeChange('kosgu_code', v)"
         >
           <template #item="{ item: opt, props: itemProps }">
-            <v-list-item v-bind="itemProps" :title="undefined">
+            <template v-if="opt.raw?.isGroupHeader">
+              <v-divider v-if="!opt.raw.isFirstGroup" class="my-1" />
+              <v-list-subheader class="codes-group-header text-caption font-weight-bold text-primary">
+                {{ opt.raw.title }}
+              </v-list-subheader>
+            </template>
+            <v-list-item v-else v-bind="itemProps" :title="undefined">
               <template #title>
                 <span class="codes-wrap-text">{{ opt.raw.title }}</span>
               </template>
@@ -107,6 +126,8 @@
           :items="debitSelectItems"
           item-title="title"
           item-value="code"
+          :item-props="groupedItemProps"
+          :no-filter="true"
           :return-object="false"
           :loading="catalogLoading"
           label="Счёт дебета (АО-1)"
@@ -116,19 +137,27 @@
           clearable
           hide-details
           :disabled="!canEdit"
-          :menu-props="{ maxWidth: 520 }"
+          :menu-props="{ maxWidth: 540, maxHeight: 380 }"
+          @update:search="onDebitSearch"
+          @update:menu="(open: boolean) => { if (!open) debitSearch = '' }"
           @update:model-value="(v: unknown) => onCodeChange('debit_account', extractCode(v))"
         >
           <template #selection="{ item: sel }">
             <span class="text-truncate">{{ sel.raw?.title || sel.title || sel.value }}</span>
           </template>
           <template #item="{ item: opt, props: itemProps }">
-            <v-list-item v-bind="itemProps" :title="undefined">
+            <template v-if="opt.raw?.isGroupHeader">
+              <v-divider v-if="!opt.raw.isFirstGroup" class="my-1" />
+              <v-list-subheader class="codes-group-header text-caption font-weight-bold text-primary">
+                {{ opt.raw.title }}
+              </v-list-subheader>
+            </template>
+            <v-list-item v-else v-bind="itemProps" :title="undefined">
               <template #title>
                 <span class="codes-wrap-text">{{ opt.raw.title }}</span>
               </template>
               <template v-if="opt.raw.group" #subtitle>
-                <span class="text-caption">{{ opt.raw.group }}</span>
+                <span class="text-caption text-medium-emphasis">{{ opt.raw.group }}</span>
               </template>
             </v-list-item>
           </template>
@@ -143,7 +172,11 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 import { apiFetch } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { ADMIN_ROLES } from '@/constants/roles'
-import { useAccountingCodesCatalog } from '@/composables/useAccountingCodesCatalog'
+import {
+  resolveKosguGroup,
+  resolveOkpd2Group,
+  useAccountingCodesCatalog,
+} from '@/composables/useAccountingCodesCatalog'
 import type { AccountingCodesPatchResponse } from '@/components/items/types'
 
 type CodeField = 'okpd2_code' | 'kosgu_code' | 'debit_account'
@@ -182,56 +215,118 @@ const {
   okpd2Options,
   okpd2Loading,
   searchOkpd2,
+  showBaseOkpd2,
+  ensureBaseOkpd2Loaded,
   ensureOkpd2Option,
 } = useAccountingCodesCatalog()
 
 const saving = ref(false)
 const saveError = ref(false)
 const justSaved = ref(false)
+const kosguSearch = ref('')
+const debitSearch = ref('')
 let _savedTimer: ReturnType<typeof setTimeout> | null = null
 
 const hasAnyCode = computed(() =>
   !!(props.item.okpd2_code || props.item.kosgu_code || props.item.debit_account),
 )
 
-const okpd2SelectItems = computed(() => {
-  const mapped = okpd2Options.value.map(o => ({
+interface SelectEntry {
+  code: string
+  title: string
+  group?: string
+  isGroupHeader?: boolean
+  isFirstGroup?: boolean
+}
+
+function groupedItemProps(rawItem: SelectEntry) {
+  return rawItem?.isGroupHeader ? { disabled: true } : {}
+}
+
+function buildGroupedItems(rows: SelectEntry[]): SelectEntry[] {
+  const byGroup = new Map<string, SelectEntry[]>()
+  for (const row of rows) {
+    const grp = row.group || 'Прочее'
+    const bucket = byGroup.get(grp)
+    if (bucket) bucket.push(row)
+    else byGroup.set(grp, [row])
+  }
+  const out: SelectEntry[] = []
+  let first = true
+  for (const [groupName, items] of byGroup.entries()) {
+    out.push({
+      code: `__grp__${groupName}`,
+      title: groupName,
+      isGroupHeader: true,
+      isFirstGroup: first,
+    })
+    first = false
+    out.push(...items)
+  }
+  return out
+}
+
+function formatCodeTitle(code: string, name?: string | null): string {
+  return name && name !== code ? `${code} — ${name}` : code
+}
+
+function matchesSearch(entry: SelectEntry, q: string): boolean {
+  const needle = q.trim().toLowerCase()
+  if (!needle) return true
+  return (
+    entry.code.toLowerCase().includes(needle)
+    || entry.title.toLowerCase().includes(needle)
+    || (entry.group || '').toLowerCase().includes(needle)
+  )
+}
+
+const okpd2SelectItems = computed<SelectEntry[]>(() => {
+  const mapped: SelectEntry[] = okpd2Options.value.map(o => ({
     code: o.code,
-    name: o.name,
-    title: o.name && o.name !== o.code ? `${o.code} — ${o.name}` : o.code,
+    title: formatCodeTitle(o.code, o.name),
+    group: resolveOkpd2Group(o),
   }))
   const cur = (props.item.okpd2_code || '').trim()
   if (cur && !mapped.some(o => o.code === cur)) {
-    mapped.unshift({ code: cur, name: cur, title: cur })
+    mapped.unshift({
+      code: cur,
+      title: cur,
+      group: resolveOkpd2Group({ code: cur }),
+    })
   }
-  return mapped
+  return buildGroupedItems(mapped)
 })
 
-const kosguSelectItems = computed(() => {
-  const mapped = kosguOptions.value.map(k => ({
+const kosguSelectItems = computed<SelectEntry[]>(() => {
+  const all: SelectEntry[] = kosguOptions.value.map(k => ({
     code: k.code,
-    name: k.name,
-    title: k.name ? `${k.code} — ${k.name}` : k.code,
+    title: formatCodeTitle(k.code, k.name),
+    group: resolveKosguGroup(k),
   }))
   const cur = (props.item.kosgu_code || '').trim()
-  if (cur && !mapped.some(k => k.code === cur)) {
-    mapped.unshift({ code: cur, name: '', title: cur })
+  if (cur && !all.some(k => k.code === cur)) {
+    all.unshift({
+      code: cur,
+      title: cur,
+      group: resolveKosguGroup({ code: cur }),
+    })
   }
-  return mapped
+  const filtered = all.filter(item => matchesSearch(item, kosguSearch.value))
+  return buildGroupedItems(filtered)
 })
 
-const debitSelectItems = computed(() => {
-  const mapped = debitAccountOptions.value.map(d => ({
+const debitSelectItems = computed<SelectEntry[]>(() => {
+  const all: SelectEntry[] = debitAccountOptions.value.map(d => ({
     code: d.code,
-    name: d.name,
-    group: d.group,
-    title: d.name ? `${d.code} — ${d.name}` : d.code,
+    title: formatCodeTitle(d.code, d.name),
+    group: d.group || 'Прочие счета',
   }))
   const cur = (props.item.debit_account || '').trim()
-  if (cur && !mapped.some(d => d.code === cur)) {
-    mapped.unshift({ code: cur, name: '', group: undefined, title: cur })
+  if (cur && !all.some(d => d.code === cur)) {
+    all.unshift({ code: cur, title: cur, group: 'Прочие счета' })
   }
-  return mapped
+  const filtered = all.filter(item => matchesSearch(item, debitSearch.value))
+  return buildGroupedItems(filtered)
 })
 
 watch(
@@ -242,11 +337,39 @@ watch(
   { immediate: true },
 )
 
+function isSelectedTitle(q: string, code: string | null | undefined, items: SelectEntry[]): boolean {
+  const clean = (q || '').trim()
+  if (!clean) return false
+  const cur = (code || '').trim()
+  if (!cur) return false
+  if (clean === cur) return true
+  const curObj = items.find(o => !o.isGroupHeader && o.code === cur)
+  return !!(curObj && clean === curObj.title)
+}
+
+function onOkpd2Focus(focused: boolean) {
+  if (focused) void ensureBaseOkpd2Loaded(props.item.okpd2_code)
+}
+
+function onOkpd2Menu(open: boolean) {
+  if (open) showBaseOkpd2(props.item.okpd2_code)
+}
+
 function onOkpd2Search(q: string) {
   const cur = props.item.okpd2_code
-  const curObj = cur ? okpd2SelectItems.value.find(o => o.code === cur) : null
-  if (curObj && q === curObj.title) return
+  if (isSelectedTitle(q, cur, okpd2SelectItems.value)) {
+    showBaseOkpd2(cur)
+    return
+  }
   searchOkpd2(q, cur)
+}
+
+function onKosguSearch(q: string) {
+  kosguSearch.value = isSelectedTitle(q, props.item.kosgu_code, kosguSelectItems.value) ? '' : (q || '')
+}
+
+function onDebitSearch(q: string) {
+  debitSearch.value = isSelectedTitle(q, props.item.debit_account, debitSelectItems.value) ? '' : (q || '')
 }
 
 function extractCode(v: unknown): string | null {
@@ -254,10 +377,10 @@ function extractCode(v: unknown): string | null {
   if (typeof v === 'object') {
     const raw = (v as any).code ?? (v as any).value ?? ''
     const clean = String(raw).trim()
-    return clean || null
+    return !clean || clean.startsWith('__grp__') ? null : clean
   }
   const clean = String(v).trim()
-  return clean || null
+  return !clean || clean.startsWith('__grp__') ? null : clean
 }
 
 async function onCodeChange(field: CodeField, value: string | null) {
@@ -321,4 +444,11 @@ onScopeDispose(() => {
 <style scoped>
 .accounting-codes-bar { border-top-color: rgba(0, 0, 0, 0.08) !important; }
 .codes-wrap-text { white-space: normal; word-break: break-word; line-height: 1.35; font-size: 13px; }
+.codes-group-header {
+  min-height: 28px !important;
+  padding-top: 4px;
+  padding-bottom: 2px;
+  background: rgba(var(--v-theme-surface), 0.96);
+  letter-spacing: 0.01em;
+}
 </style>

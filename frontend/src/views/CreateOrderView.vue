@@ -1071,6 +1071,7 @@
             :purchase-id="purchaseId"
             :price-dash="nmckMode === 'manual'"
             :footer-total="displayNmck"
+            :local-items="items"
             :resolve-local-item="resolveTzLocalItem"
             :active-description="activeDescription"
             :show-snack="showSnack"
@@ -1673,6 +1674,7 @@
               variant="tonal"
               color="green-darken-2"
               size="small"
+              :disabled="false"
               :loading="ao1Downloading"
               @click="downloadAo1Excel"
               title="Выгрузить авансовый отчёт по форме АО-1 (ОКУД 0504505) в Excel"
@@ -5437,6 +5439,7 @@ const loadPurchase = async () => {
   await nextTick()
   savedItemsSnapshot.value = serializeItemsSnapshot(items.value)
   autosaveBaseline = serializeFormForAutosave()
+  tzRowsRef.value?.refresh()
   } finally {
     isLoadingPurchase = false
   }

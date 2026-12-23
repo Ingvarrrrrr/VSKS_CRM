@@ -1,14 +1,27 @@
 import { ref, type ComputedRef, type Ref } from 'vue'
 import { apiFetch } from '@/api'
+import { useAccountingCodesCatalog } from '@/composables/useAccountingCodesCatalog'
 import type { AutoFillAccountingCodesResponse } from '@/components/items/types'
 import type { ToastType } from '@/composables/useToast'
 
 interface AccountingItemLike {
   id?: number
+  item_type?: string | null
   okpd2_code?: string | null
   kosgu_code?: string | null
   debit_account?: string | null
   codes_locked_by_user?: boolean
+}
+
+function parseFilenameFromDisposition(disposition: string, fallback: string): string {
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i)
+  if (utf8Match) {
+    const raw = utf8Match[1].trim().replace(/^"|"$/g, '')
+    try { return decodeURIComponent(raw) } catch { return raw }
+  }
+  const plain = disposition.match(/filename="?([^";]+)"?/)
+  if (plain) return plain[1].trim()
+  return fallback
 }
 
 export function useAdvanceAccountingActions(opts: {
@@ -19,6 +32,7 @@ export function useAdvanceAccountingActions(opts: {
 }) {
   const autoFillingAccountingCodes = ref(false)
   const ao1Downloading = ref(false)
+  const { ensureOkpd2Option } = useAccountingCodesCatalog()
 
   async function autoFillAccountingCodes(): Promise<void> {
     if (!opts.purchaseId.value || autoFillingAccountingCodes.value) return
@@ -29,6 +43,7 @@ export function useAdvanceAccountingActions(opts: {
         { method: 'POST', body: { force: false } },
       )
       const byId = new Map((res?.items || []).map(it => [it.id, it]))
+      const codesToPreload = new Set<string>()
       for (const item of opts.items.value) {
         if (item.id == null) continue
         const updated = byId.get(item.id)
@@ -37,6 +52,13 @@ export function useAdvanceAccountingActions(opts: {
         item.kosgu_code = updated.kosgu_code ?? null
         item.debit_account = updated.debit_account ?? null
         item.codes_locked_by_user = !!updated.codes_locked_by_user
+        if (updated.item_type) {
+          item.item_type = updated.item_type
+        }
+        if (item.okpd2_code) codesToPreload.add(item.okpd2_code)
+      }
+      if (codesToPreload.size > 0) {
+        await Promise.all(Array.from(codesToPreload).map(code => ensureOkpd2Option(code)))
       }
       const count = res?.updated_count ?? 0
       const skipped = res?.skipped_locked ?? 0
@@ -47,8 +69,8 @@ export function useAdvanceAccountingActions(opts: {
       } else {
         opts.showSnack(`Подобрано кодов: ${count}`, count > 0 ? 'success' : 'info')
       }
-    } catch {
-      // apiFetch raises global ApiErrorDialog on HTTP error
+    } catch (err: any) {
+      opts.showSnack(err?.payload?.message || err?.detail || err?.message || 'Ошибка автоподбора кодов', 'error')
     } finally {
       autoFillingAccountingCodes.value = false
     }
@@ -58,24 +80,50 @@ export function useAdvanceAccountingActions(opts: {
     if (!opts.purchaseId.value || ao1Downloading.value) return
     ao1Downloading.value = true
     try {
-      const blob = await apiFetch<Blob>(
-        `/purchases/${opts.purchaseId.value}/advance-report-ao1.xlsx`,
-        { responseType: 'blob' },
-      )
+      const token = localStorage.getItem('auth_token')
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
+      const res = await fetch(`/api/purchases/${opts.purchaseId.value}/advance-report-ao1.xlsx`, {
+        credentials: 'include',
+        headers,
+      })
+      if (!res.ok) {
+        let msg = `Не удалось выгрузить АО-1 (HTTP ${res.status})`
+        const text = await res.text().catch(() => '')
+        if (text) {
+          try {
+            const parsed = JSON.parse(text)
+            msg = parsed?.detail?.message || parsed?.detail || parsed?.message || msg
+          } catch {
+            msg = text.slice(0, 200)
+          }
+        }
+        opts.showSnack(msg, 'error')
+        return
+      }
+      const blob = await res.blob()
+      if (!blob || blob.size === 0) {
+        opts.showSnack('Сервер вернул пустой файл АО-1', 'error')
+        return
+      }
       const num = (opts.purchaseNumber.value || String(opts.purchaseId.value))
         .replace(/[\\/:*?"<>|\r\n]+/g, '_')
         .trim()
-      const filename = `AO-1_${num || opts.purchaseId.value}.xlsx`
+      const fallbackName = `AO-1_${num || opts.purchaseId.value}.xlsx`
+      const disposition = res.headers.get('Content-Disposition') || ''
+      const rawName = parseFilenameFromDisposition(disposition, fallbackName)
+      const filename = rawName.replace(/[\\/:*?"<>|\r\n]+/g, '_').trim() || fallbackName
+
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
       a.download = filename
+      a.style.display = 'none'
       document.body.appendChild(a)
       a.click()
-      a.remove()
+      document.body.removeChild(a)
       setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } catch {
-      // apiFetch raises global ApiErrorDialog on HTTP error
+    } catch (err: any) {
+      opts.showSnack(err?.message || 'Ошибка скачивания АО-1 (Excel)', 'error')
     } finally {
       ao1Downloading.value = false
     }

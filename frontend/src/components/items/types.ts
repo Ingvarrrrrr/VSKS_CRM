@@ -59,12 +59,14 @@ export interface Okpd2Option {
   code: string
   name: string
   section?: string | null
+  group?: string | null
 }
 
 export interface KosguOption {
   code: string
   name: string
   item_type?: string
+  group?: string | null
 }
 
 export interface DebitAccountOption {
@@ -79,6 +81,7 @@ export interface AccountingCodesPatchResponse {
   kosgu_code: string | null
   debit_account: string | null
   codes_locked_by_user: boolean
+  item_type?: string | null
 }
 
 export interface AutoFillAccountingCodesResponse {

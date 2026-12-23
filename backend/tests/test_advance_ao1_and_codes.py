@@ -2,6 +2,7 @@
 """Тесты CL-52: справочники кодов, автоподбор (LLM МТС + fallback), правка бухгалтером и Excel АО-1."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from decimal import Decimal
 from io import BytesIO
@@ -22,10 +23,12 @@ from app.models.purchase_item import PurchaseItem
 from app.models.purchase_receipt import PurchaseReceipt
 from app.models.user import User
 from app.routers import accounting_codes as ac_router
+from app.routers import okpd2 as okpd2_router
 from app.schemas.purchases import PurchaseItemCreate, PurchaseItemOut
 from app.services import advance_accounting_codes as ac_service
 from app.services.documents.advance_amount import resolve_advance_items_total
 from app.services.documents.advance_report_ao1_xlsx import build_advance_report_ao1_xlsx
+from app.services.item_types import infer_item_type_from_name
 from app.services.purchase_serializers import _item_to_out
 
 
@@ -128,6 +131,7 @@ def test_accounting_codes_catalog_endpoint():
         assert required_k in kosgu_codes
         assert kosgu_codes[required_k]["name"]
         assert kosgu_codes[required_k]["item_type"] in ("goods", "service", "any")
+        assert kosgu_codes[required_k]["group"]
 
     for required_d in ("10.01", "10.03", "10.06", "10.09", "20", "26", "41.01", "44.01", "60.01", "71.01", "86", "91.02", "97"):
         assert required_d in debit_codes
@@ -422,5 +426,262 @@ def test_ao1_xlsx_two_sheets_split_receipts_and_totals_match(monkeypatch):
     resp = TestClient(app).get("/api/purchases/500/advance-report-ao1.xlsx")
     assert resp.status_code == 200
     assert "spreadsheetml.sheet" in resp.headers["content-type"]
+    cd = resp.headers.get("content-disposition", "")
+    assert 'filename="AO-1_' in cd
+    assert "filename*=UTF-8''" in cd
     wb_http = openpyxl.load_workbook(BytesIO(resp.content), data_only=True)
     assert wb_http.sheetnames == ["АО-1", "Позиции (для 1С)"]
+
+
+def test_owner_cases_no_garbage_codes_and_service_inference(monkeypatch):
+    """Кейсы владельца (CL-52 фикс):
+    1) Восстановитель щеток стеклоочистителя -> Товар, НЕ 01.11, КОСГУ 346, счёт 10.05/10.09;
+    2) Пусковое устройство + Пусковое зарядное устройство (ООО «ИНТЕРНЕТ РЕШЕНИЯ») -> единая товарная категория, НЕ 01.11, НЕ 221;
+    3) Доставка -> service/услуга, КОСГУ 222, НЕ 02.40 бревна.
+    """
+    ac_service.clear_accounting_codes_cache()
+    monkeypatch.delenv("MWS_API_KEY", raising=False)
+    monkeypatch.delenv("MTS_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("MTS_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    wipers_name = (
+        "Восстановитель щеток стеклоочистителя автомобиля, инструмент для ремонта "
+        "и восстановления резинок дворников, точилка для щеток стеклоочистителя"
+    )
+    starter_name = "Пусковое устройство для автомобиля Green Keeper 12В"
+    charger_name = "Пусковое зарядное устройство с компрессором для автомобиля"
+
+    assert infer_item_type_from_name(wipers_name, None) == "goods"
+    assert infer_item_type_from_name(starter_name, None) == "goods"
+    assert infer_item_type_from_name("Доставка", "товар") == "service"
+    assert infer_item_type_from_name("Курьерская доставка", "goods") == "service"
+
+    okpd2_rows = [
+        Okpd2Code(code="01.11.81.110", name="Бобы соевые для посева", section="A"),
+        Okpd2Code(code="02.40.10.124", name="Услуги по транспортированию бревен внутри лесосеки", section="A"),
+        Okpd2Code(code="29.31.23.120", name="Стеклоочистители, антиобледенители и антизапотеватели для транспортных средств и мотоциклов", section="C"),
+        Okpd2Code(code="29.31.22.110", name="Оборудование электрическое для пуска двигателей внутреннего сгорания", section="C"),
+        Okpd2Code(code="53.20.11.190", name="Услуги по курьерской доставке различными видами транспорта прочие", section="H"),
+    ]
+    okpd2_map = {r.code: r for r in okpd2_rows}
+
+    it_wipers = SimpleNamespace(
+        id=1, purchase_id=777, item_name=wipers_name, item_type=None,
+        contractor_name="ООО «ИНТЕРНЕТ РЕШЕНИЯ»",
+        okpd2_code=None, kosgu_code=None, debit_account=None, codes_locked_by_user=False,
+    )
+    it_starter = SimpleNamespace(
+        id=2, purchase_id=777, item_name=starter_name, item_type="товар",
+        contractor_name="ООО «ИНТЕРНЕТ РЕШЕНИЯ»",
+        okpd2_code=None, kosgu_code=None, debit_account=None, codes_locked_by_user=False,
+    )
+    it_charger = SimpleNamespace(
+        id=3, purchase_id=777, item_name=charger_name, item_type="товар",
+        contractor_name="ООО «ИНТЕРНЕТ РЕШЕНИЯ»",
+        okpd2_code=None, kosgu_code=None, debit_account=None, codes_locked_by_user=False,
+    )
+    it_delivery = SimpleNamespace(
+        id=4, purchase_id=777, item_name="Доставка", item_type="товар",
+        contractor_name="ООО «ИНТЕРНЕТ РЕШЕНИЯ»",
+        okpd2_code=None, kosgu_code=None, debit_account=None, codes_locked_by_user=False,
+    )
+    purchase = SimpleNamespace(
+        id=777, purchase_method="advance", status="work_in_progress",
+        reimbursement_user_id=1,
+        items=[it_wipers, it_starter, it_charger, it_delivery],
+    )
+
+    class _FakeDb:
+        def __init__(self):
+            self.commit = AsyncMock()
+
+        async def execute(self, stmt):
+            sql = str(stmt).lower()
+            if "from purchases" in sql:
+                return _FakeResult([purchase])
+            if "from okpd2_codes" in sql:
+                params = stmt.compile().params
+                if "okpd2_codes.code =" in sql:
+                    for val in params.values():
+                        if isinstance(val, str) and val in okpd2_map:
+                            return _FakeResult([okpd2_map[val]])
+                    return _FakeResult([])
+                # Имитируем фильтрацию ~code.like('01.%') и т.п. в SQLite/Postgres
+                rows = list(okpd2_rows)
+                if "not like" in sql:
+                    rows = [r for r in rows if not r.code.startswith(("01.", "02.", "03."))]
+                return _FakeResult(rows)
+            return _FakeResult([])
+
+    user = _make_user(role="admin")
+    app = _build_app(_FakeDb(), lambda: user)
+    resp = TestClient(app).post("/api/purchases/777/auto-fill-accounting-codes", json={"force": False})
+    assert resp.status_code == 200
+    by_id = {row["id"]: row for row in resp.json()["items"]}
+
+    # 1. Восстановитель щеток — Товар, НЕ 01.11, КОСГУ 346, счёт 10.05/10.09
+    assert by_id[1]["okpd2_code"] != "01.11.81.110"
+    assert by_id[1]["okpd2_code"] == "29.31.23.120"
+    assert by_id[1]["kosgu_code"] == "346"
+    assert by_id[1]["debit_account"] in ("10.05", "10.09")
+
+    # 2. Оба пусковых устройства — одинаковая товарная категория, НЕ 01.11, НЕ 221
+    assert by_id[2]["okpd2_code"] == "29.31.22.110"
+    assert by_id[3]["okpd2_code"] == "29.31.22.110"
+    assert by_id[2]["kosgu_code"] == by_id[3]["kosgu_code"] == "346"
+    assert by_id[2]["kosgu_code"] != "221"
+    assert by_id[2]["debit_account"] == by_id[3]["debit_account"] in ("10.05", "10.09")
+
+    # 3. Доставка — стала услугой, КОСГУ 222, НЕ 02.40 бревна
+    assert by_id[4]["item_type"] == "услуга"
+    assert it_delivery.item_type == "услуга"
+    assert by_id[4]["kosgu_code"] == "222"
+    assert by_id[4]["okpd2_code"] == "53.20.11.190"
+    assert not str(by_id[4]["okpd2_code"]).startswith("02.40")
+
+    # 4. Даже если LLM ошибётся и вернёт 221 для товара или 01.11.81.110 — жёсткая консистентность отсечёт мусор
+    ac_service.clear_accounting_codes_cache()
+    monkeypatch.setenv("MWS_API_KEY", "fake-key")
+
+    async def _bad_llm(self, url, **kwargs):
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"okpd2_code": "01.11.81.110", "kosgu_code": "221", "debit_account": "10.09"}'}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _bad_llm)
+    resp_guarded = TestClient(app).post("/api/purchases/777/auto-fill-accounting-codes", json={"force": True})
+    assert resp_guarded.status_code == 200
+    by_id_g = {row["id"]: row for row in resp_guarded.json()["items"]}
+    assert by_id_g[2]["kosgu_code"] == "346"
+    assert by_id_g[2]["okpd2_code"] != "01.11.81.110"
+
+    # 5. Если в таблице только с/х мусор (01.11 / 02.40) и нет подходящего кода -> okpd2_code=None
+    ac_service.clear_accounting_codes_cache()
+    monkeypatch.delenv("MWS_API_KEY", raising=False)
+    garbage_only = [
+        Okpd2Code(code="01.11.81.110", name="Бобы соевые для посева", section="A"),
+        Okpd2Code(code="02.40.10.124", name="Услуги по транспортированию бревен", section="A"),
+    ]
+
+    class _GarbageOnlyDb:
+        async def execute(self, stmt):
+            sql = str(stmt).lower()
+            if "okpd2_codes.code =" in sql:
+                return _FakeResult([])
+            if "not like" in sql:
+                return _FakeResult([])
+            return _FakeResult(garbage_only)
+
+    codes_none, _ = asyncio.run(
+        ac_service.resolve_accounting_codes_for_item(_GarbageOnlyDb(), "Специфический прибор XYZ", "товар")
+    )
+    assert codes_none["okpd2_code"] is None
+    assert codes_none["kosgu_code"] == "346"
+
+
+def test_okpd2_sections_and_dynamic_search():
+    """GET /api/okpd2 при q='' отдаёт классы/разделы с group, при q='пусковое' ищет динамически."""
+    all_rows = [
+        Okpd2Code(code="01", name="Продукция и услуги сельского хозяйства и охоты", section="A"),
+        Okpd2Code(code="29", name="Средства автотранспортные, прицепы и полуприцепы", section="C"),
+        Okpd2Code(code="53", name="Услуги почтовой связи и услуги курьерские", section="H"),
+        Okpd2Code(code="01.11.81.110", name="Бобы соевые для посева", section="A"),
+        Okpd2Code(code="29.31.22.110", name="Оборудование электрическое для пуска двигателей внутреннего сгорания", section="C"),
+        Okpd2Code(code="29.31.20.000", name="Устройства пусковые и генераторы для автотранспортных средств", section="C"),
+    ]
+
+    class _Okpd2FakeDb:
+        async def execute(self, stmt):
+            sql = str(stmt).lower()
+            if "length(okpd2_codes.code) = 2" in sql or "char_length(okpd2_codes.code) = 2" in sql:
+                return _FakeResult([r for r in all_rows if len(r.code) == 2])
+            if "not like" in sql:
+                return _FakeResult([r for r in all_rows if not r.code.startswith(("01.", "02.", "03."))])
+            return _FakeResult(all_rows)
+
+    user = _make_user(role="employee")
+    app = FastAPI()
+    app.include_router(okpd2_router.router)
+    app.dependency_overrides[get_db] = lambda: _Okpd2FakeDb()
+    app.dependency_overrides[get_current_user] = lambda: user
+    client = TestClient(app)
+
+    resp_empty = client.get("/api/okpd2?q=")
+    assert resp_empty.status_code == 200
+    sections = resp_empty.json()
+    assert len(sections) == 3
+    assert {r["code"] for r in sections} == {"01", "29", "53"}
+    by_code = {r["code"]: r for r in sections}
+    assert by_code["29"]["group"].startswith("Раздел C")
+    assert by_code["53"]["group"].startswith("Раздел H")
+
+    resp_search = client.get("/api/okpd2?q=пусковое")
+    assert resp_search.status_code == 200
+    hits = resp_search.json()
+    assert len(hits) >= 1
+    assert hits[0]["code"] == "29.31.20.000"
+    assert hits[0]["group"].startswith("Раздел C")
+
+
+def test_ao1_xlsx_endpoint_without_metadata_mock_and_null_fields(monkeypatch):
+    """GET /api/purchases/{id}/advance-report-ao1.xlsx с реальным _load_ao1_metadata и None-полями."""
+    r1 = SimpleNamespace(
+        id=910, purchase_id=600, fiscal_document_number=None,
+        receipt_datetime=None, total_sum=Decimal("1500.00"),
+        seller_name=None, seller_inn=None,
+    )
+    r2 = SimpleNamespace(
+        id=911, purchase_id=600, fiscal_document_number=202601,
+        receipt_datetime=datetime(2026, 12, 20, 10, 15), total_sum=Decimal("500.00"),
+        seller_name="ООО «ИНТЕРНЕТ РЕШЕНИЯ»", seller_inn="7704217370",
+    )
+    it1 = SimpleNamespace(
+        id=1, purchase_id=600, receipt_id=910, contractor_id=None, contractor=None, contractor_inn=None,
+        feo_category_id=None, feo_category=None, event_id=None, event=None, product=None,
+        item_name="Пусковое устройство", item_type="товар", unit=None,
+        quantity=Decimal("1"), unit_price=Decimal("1500.00"), total_price=Decimal("1500.00"),
+        okpd2_code=None, kosgu_code=None, debit_account=None,
+    )
+    it2 = SimpleNamespace(
+        id=2, purchase_id=600, receipt_id=911, contractor_id=None, contractor=None, contractor_inn=None,
+        feo_category_id=None, feo_category=None, event_id=None, event=None, product=None,
+        item_name="Доставка", item_type="услуга", unit="усл.",
+        quantity=Decimal("1"), unit_price=Decimal("500.00"), total_price=Decimal("500.00"),
+        okpd2_code="53.20.11.190", kosgu_code="222", debit_account="26",
+    )
+    purchase = SimpleNamespace(
+        id=600, purchase_method="advance", purchase_number=None, registry_number="РЕЕ-2026-00600",
+        subsidy_id=None, feo_category_id=None, event_id=None, event=None,
+        subject=None, item_name=None, advance_amount=None,
+        contract_date=None, procurement_planned_date=None,
+        reimbursement_user_id=None, assigned_user_id=None,
+        items=[it1, it2],
+    )
+
+    class _FakeDb:
+        async def execute(self, stmt):
+            sql = str(stmt).lower()
+            if "from purchases" in sql:
+                return _FakeResult([purchase])
+            if "from purchase_receipts" in sql:
+                return _FakeResult([r1, r2])
+            return _FakeResult([])
+
+    monkeypatch.setattr(ac_router, "ensure_purchase_visible", AsyncMock(return_value=purchase))
+    user = _make_user(role="superadmin")
+    app = _build_app(_FakeDb(), lambda: user)
+    resp = TestClient(app).get("/api/purchases/600/advance-report-ao1.xlsx")
+    assert resp.status_code == 200
+    assert "spreadsheetml.sheet" in resp.headers["content-type"]
+    cd = resp.headers.get("content-disposition", "")
+    assert 'filename="AO-1_600_' in cd
+    assert "filename*=UTF-8''" in cd
+    wb = openpyxl.load_workbook(BytesIO(resp.content), data_only=True)
+    assert wb.sheetnames == ["АО-1", "Позиции (для 1С)"]
+    ws2_rows = list(wb["Позиции (для 1С)"].iter_rows(values_only=True))
+    assert ws2_rows[1][1] == "#910"
+    assert ws2_rows[2][6] == "Услуга"
+    assert float(ws2_rows[3][10]) == pytest.approx(2000.0)

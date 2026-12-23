@@ -24,6 +24,7 @@ from app.models.purchase_receipt import PurchaseReceipt
 from app.services import acceptance_docs as _acc_docs
 from app.services.item_amounts import line_total
 from app.services.item_contractor import set_item_contractor
+from app.services.item_types import infer_item_type_from_name, item_type_db_label
 from app.services.receipt_identity import (
     find_duplicate_receipt, find_soft_duplicate_receipt,
     receipt_fiscal_key, release_stale_ignored_fiscal_triple,
@@ -235,10 +236,12 @@ async def _create_receipt_with_items(
 
         # Phase 21.06+: for advance/receipt items, do not catalog match on load
         matched_id = None
+        _inferred_item_type = item_type_db_label(infer_item_type_from_name(raw_name, None))
         _new_receipt_item = PurchaseItem(
             purchase_id=purchase_id,
             product_id=matched_id,
             item_name=raw_name,
+            item_type=_inferred_item_type,
             quantity=qty,
             unit='Штука',
             unit_price=price,

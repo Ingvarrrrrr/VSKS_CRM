@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+import re
+from types import SimpleNamespace
 from typing import Optional
 from urllib.parse import quote
 
@@ -161,30 +163,48 @@ async def auto_fill_accounting_codes_endpoint(
 
 async def _load_ao1_metadata(db: AsyncSession, p: Purchase) -> dict:
     """Собирает реквизиты организации, подотчётного лица, главбуха и справочников для АО-1."""
-    subsidy = await db.get(Subsidy, p.subsidy_id) if p.subsidy_id else None
-    org_id = getattr(subsidy, "org_id", None) if subsidy else None
-    customer_org = await db.get(Organization, org_id) if org_id else None
+    org_id = (
+        (await db.execute(select(Subsidy.org_id).where(Subsidy.id == p.subsidy_id))).scalar_one_or_none()
+        if getattr(p, "subsidy_id", None)
+        else None
+    )
+    org_row = None
+    if org_id:
+        org_row = (
+            await db.execute(
+                select(
+                    Organization.id,
+                    Organization.contractor_id,
+                    Organization.director_position,
+                    Organization.director_last_name,
+                    Organization.director_first_name,
+                    Organization.director_middle_name,
+                    Organization.doc_name_exceptions,
+                ).where(Organization.id == org_id)
+            )
+        ).one_or_none()
     customer_ctr = (
-        await db.get(Contractor, customer_org.contractor_id)
-        if customer_org and customer_org.contractor_id
+        (await db.execute(select(Contractor).where(Contractor.id == org_row.contractor_id))).scalar_one_or_none()
+        if org_row and org_row.contractor_id
         else None
     )
 
     org_name = ""
     if customer_ctr and (customer_ctr.full_name or customer_ctr.name):
         org_name = (customer_ctr.full_name or customer_ctr.name or "").strip()
-    elif customer_org:
-        org_name = resolve_org_display_name(customer_org, customer_ctr) or ""
+    elif org_row:
+        org_stub = SimpleNamespace(doc_name_exceptions=org_row.doc_name_exceptions)
+        org_name = resolve_org_display_name(org_stub, customer_ctr) or ""
     org_okpo = (getattr(customer_ctr, "okpo", None) or "").strip() if customer_ctr else ""
 
     director_pos = ""
     director_fio = ""
-    if customer_org:
-        director_pos = (customer_org.director_position or "").strip()
+    if org_row:
+        director_pos = (org_row.director_position or "").strip()
         director_fio = compose_fio(
-            customer_org.director_last_name,
-            customer_org.director_first_name,
-            customer_org.director_middle_name,
+            org_row.director_last_name,
+            org_row.director_first_name,
+            org_row.director_middle_name,
         ) or ""
     if not director_fio and customer_ctr:
         director_pos = director_pos or (customer_ctr.signatory_position or "").strip()
@@ -192,9 +212,22 @@ async def _load_ao1_metadata(db: AsyncSession, p: Purchase) -> dict:
 
     chief_accountant_fio = ""
     if org_id:
-        uo_rows = (
-            await db.execute(select(UserOrganization).where(UserOrganization.org_id == org_id).order_by(UserOrganization.user_id))
-        ).scalars().all()
+        uo_raw = (
+            await db.execute(
+                select(
+                    UserOrganization.id,
+                    UserOrganization.user_id,
+                    UserOrganization.org_id,
+                    UserOrganization.position,
+                )
+                .where(UserOrganization.org_id == org_id)
+                .order_by(UserOrganization.user_id, UserOrganization.id)
+            )
+        ).all()
+        uo_rows = [
+            SimpleNamespace(id=r.id, user_id=r.user_id, org_id=r.org_id, position=r.position)
+            for r in uo_raw
+        ]
         user_ids = sorted({r.user_id for r in uo_rows})
         if user_ids:
             users_map = {
@@ -211,7 +244,11 @@ async def _load_ao1_metadata(db: AsyncSession, p: Purchase) -> dict:
                     break
 
     acc_user_id = getattr(p, "reimbursement_user_id", None) or getattr(p, "assigned_user_id", None)
-    acc_user = await db.get(User, acc_user_id) if acc_user_id else None
+    acc_user = (
+        (await db.execute(select(User).where(User.id == acc_user_id))).scalar_one_or_none()
+        if acc_user_id
+        else None
+    )
     accountable_fio = (acc_user.full_name or acc_user.username or "") if acc_user else ""
     accountable_position = await _resolve_user_position(acc_user, db, org_id) if acc_user else ""
     dept_name = await _resolve_user_dept(acc_user, db, org_id) if acc_user else ""
@@ -263,6 +300,7 @@ async def export_advance_report_ao1_xlsx(
 
     res = await db.execute(
         select(Purchase)
+        .execution_options(populate_existing=True)
         .options(
             selectinload(Purchase.items).selectinload(PurchaseItem.product),
             selectinload(Purchase.items).selectinload(PurchaseItem.contractor),
@@ -289,9 +327,15 @@ async def export_advance_report_ao1_xlsx(
     buf = build_advance_report_ao1_xlsx(p, receipts=receipts, **meta)
 
     num_label = p.purchase_number or p.id
-    filename = f"АО-1_отчет_{num_label}_{datetime.now().strftime('%Y%m%d')}.xlsx"
+    date_tag = datetime.now().strftime("%Y%m%d")
+    filename = f"АО-1_отчет_{num_label}_{date_tag}.xlsx"
+    ascii_num = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(num_label)).strip("_") or str(p.id)
+    ascii_filename = f"AO-1_{ascii_num}_{date_tag}.xlsx"
     headers = {
-        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='-_.~')}",
+        "Content-Disposition": (
+            f'attachment; filename="{ascii_filename}"; '
+            f"filename*=UTF-8''{quote(filename, safe='-_.~')}"
+        ),
     }
     return StreamingResponse(
         buf,

@@ -66,10 +66,10 @@
         <tr v-if="tz.loading.value">
           <td :colspan="colCount" class="text-center py-4 text-medium-emphasis">Загрузка…</td>
         </tr>
-        <tr v-else-if="!tz.rows.value.length">
+        <tr v-else-if="!displayRows.length">
           <td :colspan="colCount" class="text-center py-4 text-medium-emphasis">Нет позиций</td>
         </tr>
-        <tr v-for="(row, i) in tz.rows.value" :key="row.item_id ?? i" style="vertical-align:middle">
+        <tr v-for="(row, i) in displayRows" :key="row.item_id ?? `local-${i}`" style="vertical-align:middle">
           <td class="text-center text-medium-emphasis">{{ i + 1 }}</td>
           <td v-if="showPhoto" class="text-center py-2">
             <v-avatar v-if="photoFor(row)" size="56" rounded="sm" style="overflow:hidden">
@@ -104,7 +104,7 @@
           <td v-if="showPrices" class="text-right font-weight-medium">{{ priceDash ? '—' : formatMoney(row.total_price) }}</td>
         </tr>
       </tbody>
-      <tfoot v-if="showPrices && tz.rows.value.length">
+      <tfoot v-if="showPrices && displayRows.length">
         <tr class="tz-table-footer">
           <td :colspan="colCount - 1" class="text-right font-weight-bold pa-3" style="font-size:13px">Итого НМЦД:</td>
           <td class="text-right font-weight-bold pa-3 text-primary" style="font-size:13px">
@@ -174,6 +174,7 @@ const props = withDefaults(defineProps<{
    * CreateOrderView передаёт displayNmck (единственный источник НМЦД, Правило №6). */
   footerTotal?: number | null
   resolveLocalItem?: (row: TzRow) => any
+  localItems?: any[]
   activeDescription?: (item: any) => string | undefined
   // Владелец, 26.10.2026 (вид ТЗ заявки — единый лист-таблица, не два
   // параллельных): WishTzSection.vue показывает собственную таблицу строк
@@ -216,9 +217,95 @@ const localErrorShow = computed({
 })
 
 const colCount = computed(() => 4 + (props.showPhoto ? 1 : 0) + (props.showPrices ? 2 : 0))
+
+// Синхронизируем серверные строки ТЗ с реактивным локальным списком позиций:
+// если пользователь удалил позицию (или отредактировал её до нажатия «Сохранить»),
+// она сразу исчезает из предпросмотра ТЗ.
+const displayRows = computed<TzRow[]>(() => {
+  const local = props.localItems
+  if (!local) return tz.rows.value
+
+  const localById = new Map<number, any>()
+  for (const it of local) {
+    if (it?.id != null) localById.set(it.id, it)
+  }
+
+  const synced: TzRow[] = []
+  for (const row of tz.rows.value) {
+    const srcIds = (row.source_item_ids || []).filter((id): id is number => id != null)
+    if (srcIds.length > 0) {
+      const aliveIds = srcIds.filter(id => localById.has(id))
+      if (aliveIds.length === 0) continue
+      if (aliveIds.length === 1) {
+        const it = localById.get(aliveIds[0])
+        if (it && srcIds.length === 1) {
+          synced.push({
+            ...row,
+            item_name: (it.item_name || row.item_name || '').trim(),
+            unit: it.unit ?? row.unit,
+            quantity: it.quantity ?? null,
+            unit_price: it.unit_price ?? null,
+            total_price: it.total_price ?? null,
+          })
+          continue
+        }
+        if (it) {
+          synced.push({
+            ...row,
+            item_id: aliveIds[0],
+            source_item_ids: aliveIds,
+            item_name: (it.item_name || row.item_name || '').trim(),
+            unit: it.unit ?? row.unit,
+            quantity: it.quantity ?? null,
+            unit_price: it.unit_price ?? null,
+            total_price: it.total_price ?? null,
+            price_averaged: false,
+          })
+          continue
+        }
+      }
+      if (aliveIds.length < srcIds.length) {
+        const aliveItems = aliveIds.map(id => localById.get(id)).filter(Boolean)
+        const qtySum = aliveItems.reduce((s, it) => s + Number(it.quantity || 0), 0)
+        const totalSum = aliveItems.reduce((s, it) => s + Number(it.total_price || 0), 0)
+        synced.push({
+          ...row,
+          source_item_ids: aliveIds,
+          quantity: qtySum,
+          total_price: totalSum,
+          unit_price: qtySum > 0 ? Math.round((totalSum / qtySum) * 100) / 100 : row.unit_price,
+        })
+        continue
+      }
+      synced.push(row)
+    } else if (row.item_id != null && !localById.has(row.item_id)) {
+      continue
+    } else {
+      synced.push(row)
+    }
+  }
+
+  for (const it of local) {
+    if (it?.id == null && (it?.item_name || '').trim()) {
+      synced.push({
+        item_id: null,
+        item_name: String(it.item_name).trim(),
+        unit: it.unit || '',
+        quantity: it.quantity ?? null,
+        unit_price: it.unit_price ?? null,
+        total_price: it.total_price ?? null,
+        price_averaged: false,
+        feo_category_ids: it.feo_category_id ? [it.feo_category_id] : [],
+        source_item_ids: [],
+      })
+    }
+  }
+  return synced
+})
+
 const footerTotalValue = computed(() => {
   if (props.footerTotal !== undefined && props.footerTotal !== null) return props.footerTotal
-  return tz.rows.value.reduce((s, r) => s + (r.total_price || 0), 0)
+  return displayRows.value.reduce((s, r) => s + (r.total_price || 0), 0)
 })
 
 function photoFor(row: TzRow): string | undefined {

@@ -15,6 +15,7 @@ from app.models.purchase_receipt import PurchaseReceipt
 from app.services import acceptance_docs as _acc_docs
 from app.services.item_contractor import set_item_contractor
 from app.services.item_amounts import line_total
+from app.services.item_types import infer_item_type_from_name, item_type_db_label
 from app.services.receipts_creation import _create_or_enrich_contractor_from_receipt
 from app.services.receipts_parsing import (
     _extract_items,
@@ -183,9 +184,11 @@ async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, forc
                 except Exception:
                     total = _Dec('0')
                 raw_name = (str(ri.get('name') or f"Позиция {idx}"))[:5000]
+                _inferred_item_type = item_type_db_label(infer_item_type_from_name(raw_name, None))
                 _auto_item = _PI(
                     purchase_id=purchase_id,
                     item_name=raw_name,
+                    item_type=_inferred_item_type,
                     quantity=qty,
                     unit='Штука',
                     unit_price=price,

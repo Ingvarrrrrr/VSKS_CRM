@@ -446,7 +446,15 @@ onScopeDispose(() => {
   border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 .v-theme--dark .accounting-codes-bar {
-  border-top-color: rgba(255, 255, 255, 0.10);
+  border-top-color: rgba(255, 255, 255, 0.12);
+}
+.accounting-codes-bar :deep(.v-field) { border-radius: 4px !important; }
+.accounting-codes-bar :deep(.v-field__outline__start) { border-radius: 4px 0 0 4px !important; }
+.accounting-codes-bar :deep(.v-field__outline__end) { border-radius: 0 4px 4px 0 !important; }
+.v-theme--dark .accounting-codes-bar :deep(.v-field) { background: #0f131a; }
+.v-theme--dark .accounting-codes-bar :deep(.v-field:not(.v-field--focused):not(.v-field--error) .v-field__outline) {
+  color: rgba(255, 255, 255, 0.12);
+  --v-field-border-opacity: 1;
 }
 .accounting-codes-title {
   color: rgba(var(--v-theme-on-surface), 0.72);

@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -29,6 +30,31 @@ FONT_BOLD = Font(name="Times New Roman", size=9, bold=True)
 FONT_TITLE = Font(name="Times New Roman", size=12, bold=True)
 FONT_SHEET2_HDR = Font(name="Arial", size=10, bold=True)
 FONT_SHEET2 = Font(name="Arial", size=10)
+
+
+_LEGAL_FORM_ABBREVS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bпубличное\s+акционерное\s+общество\b", re.IGNORECASE), "ПАО"),
+    (re.compile(r"\bнепубличное\s+акционерное\s+общество\b", re.IGNORECASE), "НАО"),
+    (re.compile(r"\bзакрытое\s+акционерное\s+общество\b", re.IGNORECASE), "ЗАО"),
+    (re.compile(r"\bоткрытое\s+акционерное\s+общество\b", re.IGNORECASE), "ОАО"),
+    (re.compile(r"\bакционерное\s+общество\b", re.IGNORECASE), "АО"),
+    (re.compile(r"\bобщество\s+с\s+ограниченной\s+ответственностью\b", re.IGNORECASE), "ООО"),
+    (re.compile(r"\bиндивидуальный\s+предприниматель\b", re.IGNORECASE), "ИП"),
+    (re.compile(r"\bфедеральное\s+государственное\s+бюджетное\s+учреждение\b", re.IGNORECASE), "ФГБУ"),
+    (re.compile(r"\bфедеральное\s+государственное\s+автономное\s+учреждение\b", re.IGNORECASE), "ФГАУ"),
+    (re.compile(r"\bгосударственное\s+бюджетное\s+учреждение\b", re.IGNORECASE), "ГБУ"),
+    (re.compile(r"\bавтономная\s+некоммерческая\s+организация\b", re.IGNORECASE), "АНО"),
+)
+
+
+def abbreviate_org_name(name: Optional[str]) -> str:
+    """Сокращает длинные организационно-правовые формы (ООО, АО, ПАО, ИП, ФГБУ, АНО)."""
+    s = " ".join((name or "").strip().split())
+    if not s:
+        return ""
+    for pat, repl in _LEGAL_FORM_ABBREVS:
+        s = pat.sub(repl, s)
+    return s
 
 
 def safe_rel(obj: Any, attr: str) -> Any:
@@ -131,45 +157,18 @@ def build_reverse_rows(
                 seller = (getattr(receipt, "seller_name", None) or "").strip()
             if not seller:
                 seller = resolve_item_contractor_full_name(grp_items[0], contractor_names=contractor_names)
+            short_seller = abbreviate_org_name(seller)
 
-            names_preview = "; ".join(
-                (getattr(it, "item_name", None) or "").strip()
-                for it in grp_items[:3]
-                if (getattr(it, "item_name", None) or "").strip()
-            )
-            if len(grp_items) > 3:
-                names_preview += f" (+{len(grp_items) - 3})"
-
-            ev_labels = []
-            for it in grp_items:
-                ev_id, ev_name = resolve_item_event(it, purchase, event_names=event_names)
-                if (ev_id is not None or ev_name != NO_EVENT_LABEL) and ev_name not in ev_labels:
-                    ev_labels.append(ev_name)
-            kosgu_list = sorted({(getattr(it, "kosgu_code", None) or "").strip() for it in grp_items if (getattr(it, "kosgu_code", None) or "").strip()})
-            okpd2_list = sorted({(getattr(it, "okpd2_code", None) or "").strip() for it in grp_items if (getattr(it, "okpd2_code", None) or "").strip()})
-
-            desc_parts = []
             if receipt is None:
-                desc_parts.append("Без чека / прочие расходы")
+                desc = "Без чека (прочие расходы)"
             else:
-                desc_parts.append(f"Кассовый чек ({seller})" if seller else "Кассовый чек")
-            if names_preview:
-                desc_parts.append(names_preview)
-            if ev_labels:
-                desc_parts.append(f"Мероприятие: {', '.join(ev_labels)}")
-            codes_meta = []
-            if kosgu_list:
-                codes_meta.append(f"КОСГУ {', '.join(kosgu_list)}")
-            if okpd2_list:
-                codes_meta.append(f"ОКПД2 {', '.join(okpd2_list)}")
-            if codes_meta:
-                desc_parts.append("[" + "; ".join(codes_meta) + "]")
+                desc = f"Кассовый чек, {short_seller}" if short_seller else "Кассовый чек"
 
             rows.append({
                 "num": len(rows) + 1,
                 "doc_date": doc_date,
                 "doc_num": doc_num,
-                "description": " — ".join(desc_parts),
+                "description": desc,
                 "amount_report": grp_sum,
                 "amount_accepted": grp_sum,
                 "debit_account": d_acc,

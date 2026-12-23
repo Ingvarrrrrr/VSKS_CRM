@@ -1,5 +1,5 @@
 <template>
-  <div class="stage-common-panel pa-3 mb-2 rounded">
+  <div class="stage-common-panel pa-3 mb-2">
     <!-- Шапка панели: 1 ровная строка -->
     <div class="stage-common-header mb-3">
       <div class="stage-common-header__left">
@@ -164,7 +164,7 @@
             </v-list-item>
           </template>
         </v-autocomplete>
-        <div v-else class="event-empty-box d-flex align-center ga-2 flex-wrap px-3 rounded">
+        <div v-else class="event-empty-box d-flex align-center ga-2 flex-wrap px-3">
           <span class="stage-common-muted text-caption">Контрагент:</span>
           <v-chip v-if="item.contractor_id && contractorNameById(item.contractor_id)" size="small" color="info" variant="tonal"
             prepend-icon="mdi-store" style="white-space:normal;height:auto;padding:4px 8px">
@@ -175,20 +175,28 @@
       </div>
 
       <div>
-        <div v-if="!(events && events.length)" class="event-empty-box d-flex align-center ga-2 px-3 rounded">
-          <v-icon size="16" color="info">mdi-calendar-blank-outline</v-icon>
-          <span class="stage-common-muted text-caption">Для текущей субсидии разделение на мероприятия не предусмотрено</span>
+        <div v-if="!(events && events.length)" class="event-empty-box d-flex align-center ga-2 px-3">
+          <v-icon size="16" color="info" class="flex-shrink-0">mdi-calendar-blank-outline</v-icon>
+          <span class="stage-common-muted text-caption text-truncate">Для текущей субсидии разделение на мероприятия не предусмотрено</span>
         </div>
         <div
           v-else-if="!eventPerItem"
-          class="event-inherited-box d-flex align-center justify-space-between ga-2 px-3 rounded"
+          class="event-inherited-box d-flex align-center justify-space-between ga-2"
         >
-          <div class="text-caption">
-            <span class="stage-common-muted">Мероприятие: </span>
-            <span class="font-weight-medium">
-              {{ defaultEventName ? `как в шапке (${defaultEventName})` : 'как в шапке (не выбрано)' }}
-            </span>
-          </div>
+          <v-tooltip
+            :text="defaultEventName ? `Мероприятие: как в шапке (${defaultEventName})` : 'Мероприятие: как в шапке (не выбрано)'"
+            location="top"
+            max-width="420"
+          >
+            <template #activator="{ props: tip }">
+              <div v-bind="tip" class="event-inherited-text text-caption">
+                <span class="stage-common-muted">Мероприятие: </span>
+                <span class="font-weight-medium">
+                  {{ defaultEventName ? `как в шапке (${defaultEventName})` : 'как в шапке (не выбрано)' }}
+                </span>
+              </div>
+            </template>
+          </v-tooltip>
           <v-btn
             v-if="!readonly"
             size="x-small"
@@ -196,6 +204,7 @@
             color="primary"
             density="compact"
             prepend-icon="mdi-pencil-outline"
+            class="event-inherited-btn flex-shrink-0"
             @click="emit('enable-event-per-item')"
           >
             Выбрать своё
@@ -387,8 +396,13 @@ const categoryExcessLabel = computed(() => {
 </script>
 
 <style scoped>
-.stage-common-panel { background: rgb(var(--v-theme-surface)); color: rgba(var(--v-theme-on-surface), 0.87); border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; }
-.v-theme--dark .stage-common-panel { background: #161a22; color: #e5e7eb; border-color: rgba(255, 255, 255, 0.10); }
+.stage-common-panel { background: rgb(var(--v-theme-surface)); color: rgba(var(--v-theme-on-surface), 0.87); border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 4px; }
+.v-theme--dark .stage-common-panel { background: #141820; color: #e5e7eb; border-color: rgba(255, 255, 255, 0.12); }
+.stage-common-panel :deep(.v-field) { border-radius: 4px !important; }
+.stage-common-panel :deep(.v-field__outline__start) { border-radius: 4px 0 0 4px !important; }
+.stage-common-panel :deep(.v-field__outline__end) { border-radius: 0 4px 4px 0 !important; }
+.v-theme--dark .stage-common-panel :deep(.v-field) { background: #0f131a; }
+.v-theme--dark .stage-common-panel :deep(.v-field:not(.v-field--focused):not(.v-field--error) .v-field__outline) { color: rgba(255, 255, 255, 0.12); --v-field-border-opacity: 1; }
 .stage-common-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .stage-common-header__left, .stage-common-header__right { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
 .stage-common-title { font-size: 12px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; color: rgba(var(--v-theme-on-surface), 0.87); }
@@ -405,9 +419,12 @@ const categoryExcessLabel = computed(() => {
 @media (max-width: 959.98px) {
   .stage-common-grid-row1, .stage-common-grid-row2 { grid-template-columns: 1fr; }
 }
-.event-empty-box, .event-inherited-box { min-height: 40px; background: rgba(var(--v-theme-on-surface), 0.03); border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); color: rgba(var(--v-theme-on-surface), 0.87); }
-.v-theme--dark .event-empty-box, .v-theme--dark .event-inherited-box { background: rgba(255, 255, 255, 0.03); border-color: rgba(255, 255, 255, 0.10); color: #e5e7eb; }
+.event-empty-box, .event-inherited-box { min-height: 40px; height: 40px; padding: 0 10px 0 12px; border-radius: 4px; background: rgba(var(--v-theme-on-surface), 0.03); border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); color: rgba(var(--v-theme-on-surface), 0.87); }
+.v-theme--dark .event-empty-box, .v-theme--dark .event-inherited-box { background: #0f131a; border-color: rgba(255, 255, 255, 0.12); color: #e5e7eb; }
+.event-inherited-text { min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.event-inherited-btn { flex-shrink: 0; border-radius: 3px !important; }
 .tz-compact-textarea :deep(.v-field__input) { min-height: 40px !important; padding-top: 8px !important; padding-bottom: 8px !important; line-height: 1.4; }
+.tz-compact-textarea :deep(textarea) { overflow: hidden !important; resize: none !important; }
 .full-wrap-autocomplete :deep(.v-field__input) { flex-wrap: wrap; height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
 .full-wrap-autocomplete.has-selection :deep(.v-field:not(.v-field--focused) input) { flex: 0 0 2px; width: 2px; min-width: 2px; opacity: 0; padding: 0; }
 .full-wrap-autocomplete :deep(.v-autocomplete__selection) { max-width: 100%; margin: 2px 0; }

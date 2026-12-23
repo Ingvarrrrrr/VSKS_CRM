@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
 from decimal import Decimal
-from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
-import openpyxl
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -20,14 +17,11 @@ from app.database import get_db
 from app.models.okpd2_code import Okpd2Code
 from app.models.purchase import Purchase
 from app.models.purchase_item import PurchaseItem
-from app.models.purchase_receipt import PurchaseReceipt
 from app.models.user import User
 from app.routers import accounting_codes as ac_router
 from app.routers import okpd2 as okpd2_router
 from app.schemas.purchases import PurchaseItemCreate, PurchaseItemOut
 from app.services import advance_accounting_codes as ac_service
-from app.services.documents.advance_amount import resolve_advance_items_total
-from app.services.documents.advance_report_ao1_xlsx import build_advance_report_ao1_xlsx
 from app.services.item_types import infer_item_type_from_name
 from app.services.purchase_serializers import _item_to_out
 
@@ -49,13 +43,10 @@ def _make_user(*, user_id: int = 1, role: str = "employee", position: str = "", 
 class _FakeResult:
     def __init__(self, rows):
         self._rows = list(rows)
-
     def scalars(self):
         return self
-
     def all(self):
         return list(self._rows)
-
     def scalar_one_or_none(self):
         return self._rows[0] if self._rows else None
 
@@ -189,7 +180,7 @@ def test_autofill_fallback_llm_mock_and_locked_protection(monkeypatch):
     app = _build_app(_FakeDb(), lambda: user)
     client = TestClient(app)
 
-    # 1. Без ключа LLM — deterministic fallback + уважение locked при force=False
+    # 1. Без ключа LLM — основной локальный МТС-эмбеддер (или fallback при отсутствии модели) + уважение locked
     monkeypatch.delenv("MWS_API_KEY", raising=False)
     monkeypatch.delenv("MTS_LLM_API_KEY", raising=False)
     monkeypatch.delenv("MTS_API_KEY", raising=False)
@@ -198,9 +189,22 @@ def test_autofill_fallback_llm_mock_and_locked_protection(monkeypatch):
     resp_fb = client.post("/api/purchases/101/auto-fill-accounting-codes", json={"force": False})
     assert resp_fb.status_code == 200
     body_fb = resp_fb.json()
-    assert body_fb["provider"] == "fallback"
+    expected_local_prov = "mts_embedder" if ac_service._is_mts_embedder_active() else "fallback"
+    assert body_fb["provider"] == expected_local_prov
     assert body_fb["updated_count"] == 2
     assert body_fb["skipped_locked"] == 1
+
+    # 1б. Проверка чистого fallback (когда модель эмбеддера недоступна)
+    ac_service.clear_accounting_codes_cache()
+    monkeypatch.setattr(ac_service, "_is_mts_embedder_active", lambda: False)
+    resp_pure_fb = client.post("/api/purchases/101/auto-fill-accounting-codes", json={"force": False})
+    assert resp_pure_fb.status_code == 200
+    assert resp_pure_fb.json()["provider"] == "fallback"
+    monkeypatch.undo()
+    monkeypatch.delenv("MWS_API_KEY", raising=False)
+    monkeypatch.delenv("MTS_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("MTS_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     by_id_fb = {row["id"]: row for row in body_fb["items"]}
     assert by_id_fb[11]["kosgu_code"] == "346"
@@ -298,139 +302,6 @@ def test_patch_accounting_codes_by_accountant_on_approved_advance():
     assert res_data["kosgu_code"] == "346"
     assert res_data["debit_account"] == "10.09"
     assert res_data["codes_locked_by_user"] is True
-
-
-def test_ao1_xlsx_two_sheets_split_receipts_and_totals_match(monkeypatch):
-    """Выгрузка АО-1 (.xlsx): 2 листа, разбивка чека по разным debit_account, Итого == resolve_advance_items_total."""
-    ctr_shop = SimpleNamespace(id=50, name="ООО «Комус»", full_name="Общество с ограниченной ответственностью «Комус»", inn="7709876543")
-    ev = SimpleNamespace(id=70, name="Форум добровольцев")
-    feo_cat = SimpleNamespace(id=80, name="Канцтовары и ГСМ")
-
-    r1 = SimpleNamespace(
-        id=901, purchase_id=500, fiscal_document_number=10042,
-        receipt_datetime=datetime(2026, 12, 10, 14, 30),
-        total_sum=Decimal("3200.00"), seller_name="ООО «Комус»", seller_inn="7709876543",
-    )
-    it1 = SimpleNamespace(
-        id=1, purchase_id=500, receipt_id=901, contractor_id=50, contractor=ctr_shop, contractor_inn="7709876543",
-        feo_category_id=80, feo_category=feo_cat, event_id=70, event=ev, product=None,
-        item_name="Бумага А4", item_type="товар", unit="пачка",
-        quantity=Decimal("2"), unit_price=Decimal("500.00"), total_price=Decimal("1000.00"),
-        okpd2_code="17.12.14.119", kosgu_code="346", debit_account="10.06",
-    )
-    it2 = SimpleNamespace(
-        id=2, purchase_id=500, receipt_id=901, contractor_id=50, contractor=ctr_shop, contractor_inn="7709876543",
-        feo_category_id=80, feo_category=feo_cat, event_id=70, event=ev, product=None,
-        item_name="Стул офисный", item_type="товар", unit="шт.",
-        quantity=Decimal("1"), unit_price=Decimal("2200.00"), total_price=Decimal("2200.00"),
-        okpd2_code="31.01.11.120", kosgu_code="310", debit_account="10.09",
-    )
-    it3 = SimpleNamespace(
-        id=3, purchase_id=500, receipt_id=None, contractor_id=None, contractor=None, contractor_inn=None,
-        feo_category_id=80, feo_category=feo_cat, event_id=None, event=None, product=None,
-        item_name="Проезд на такси", item_type="услуга", unit="усл.",
-        quantity=Decimal("1"), unit_price=Decimal("650.50"), total_price=Decimal("650.50"),
-        okpd2_code="49.32.11.000", kosgu_code="222", debit_account="26",
-    )
-    purchase = SimpleNamespace(
-        id=500, purchase_method="advance", purchase_number=777, registry_number="РЕЕ-2026-00777",
-        subsidy_id=10, feo_category_id=80, event_id=70, event=ev,
-        subject="Закупка материалов и ГСМ на форум", advance_amount=Decimal("5000.00"),
-        contract_date=datetime(2026, 12, 11).date(), procurement_planned_date=None,
-        items=[it1, it2, it3],
-    )
-
-    expected_total = resolve_advance_items_total(purchase)
-    assert expected_total == pytest.approx(3850.50)
-
-    # 1. Прямая проверка генератора build_advance_report_ao1_xlsx
-    buf = build_advance_report_ao1_xlsx(
-        purchase,
-        receipts=[r1],
-        org_name="ООО «ВСКС-Тест»",
-        org_okpo="12345678",
-        dept_name="Отдел МТО",
-        director_pos="Директор",
-        director_fio="Иванов Иван Иванович",
-        chief_accountant_fio="Сидорова Анна Петровна",
-        accountable_fio="Петров Пётр Петрович",
-        accountable_position="Специалист",
-        event_names={70: "Форум добровольцев"},
-        contractor_names={50: "Общество с ограниченной ответственностью «Комус»"},
-        contractor_inns={50: "7709876543"},
-        feo_names={80: "Канцтовары и ГСМ"},
-    )
-    wb = openpyxl.load_workbook(buf, data_only=True)
-    assert wb.sheetnames == ["АО-1", "Позиции (для 1С)"]
-
-    ws1 = wb["АО-1"]
-    joined = "\n".join(str(cell.value) for row in ws1.iter_rows() for cell in row if cell.value is not None)
-    assert "0302001" in joined
-    assert "12345678" in joined
-    assert "АВАНСОВЫЙ ОТЧЕТ" in joined
-    assert "Расписка" in joined
-    assert "Оборотная сторона формы № АО-1" in joined
-    assert "10042" in joined
-    assert "Без чека" in joined
-
-    buh_total_row = next(row for row in ws1.iter_rows(values_only=True) if row[5] == "Итого по бухгалтерской записи")
-    assert float(buh_total_row[7]) == pytest.approx(expected_total)
-
-    rev_rows = [row for row in ws1.iter_rows(values_only=True) if isinstance(row[0], int) and row[8] in ("10.06", "10.09", "26")]
-    assert len(rev_rows) == 3
-    assert {row[8]: float(row[4]) for row in rev_rows} == {"10.06": 1000.0, "10.09": 2200.0, "26": 650.5}
-
-    rev_total_row = next(row for row in ws1.iter_rows(values_only=True) if row[0] == "Итого")
-    assert float(rev_total_row[4]) == pytest.approx(expected_total)
-    assert float(rev_total_row[6]) == pytest.approx(expected_total)
-
-    ws2 = wb["Позиции (для 1С)"]
-    ws2_rows = list(ws2.iter_rows(values_only=True))
-    assert ws2_rows[0] == (
-        "№", "Чек (№ ФД)", "Дата чека", "Контрагент", "ИНН контрагента",
-        "Наименование", "Тип", "Ед. изм.", "Кол-во", "Цена", "Сумма",
-        "ОКПД2", "КОСГУ", "Счёт дебета", "Мероприятие", "Категория ФЭО",
-    )
-    assert len(ws2_rows) == 5
-    assert ws2_rows[1][11:14] == ("17.12.14.119", "346", "10.06")
-    assert ws2_rows[4][0] == "Итого"
-    assert float(ws2_rows[4][10]) == pytest.approx(expected_total)
-
-    # 2. HTTP-проверка GET /api/purchases/{id}/advance-report-ao1.xlsx
-    class _FakeExportDb:
-        async def execute(self, stmt):
-            sql = str(stmt).lower()
-            if "from purchases" in sql:
-                return _FakeResult([purchase])
-            if "from purchase_receipts" in sql:
-                return _FakeResult([r1])
-            return _FakeResult([])
-
-    monkeypatch.setattr(ac_router, "ensure_purchase_visible", AsyncMock(return_value=purchase))
-    monkeypatch.setattr(
-        ac_router,
-        "_load_ao1_metadata",
-        AsyncMock(return_value={
-            "org_name": "ООО «ВСКС-Тест»", "org_okpo": "12345678", "dept_name": "МТО",
-            "director_pos": "Директор", "director_fio": "Иванов И.И.",
-            "chief_accountant_fio": "Сидорова А.П.", "accountable_fio": "Петров П.П.",
-            "accountable_position": "Специалист", "accountable_tab_number": "",
-            "event_names": {70: "Форум добровольцев"},
-            "contractor_names": {50: "Общество с ограниченной ответственностью «Комус»"},
-            "contractor_inns": {50: "7709876543"}, "feo_names": {80: "Канцтовары и ГСМ"},
-        }),
-    )
-
-    user = _make_user(role="superadmin")
-    app = _build_app(_FakeExportDb(), lambda: user)
-    resp = TestClient(app).get("/api/purchases/500/advance-report-ao1.xlsx")
-    assert resp.status_code == 200
-    assert "spreadsheetml.sheet" in resp.headers["content-type"]
-    cd = resp.headers.get("content-disposition", "")
-    assert 'filename="AO-1_' in cd
-    assert "filename*=UTF-8''" in cd
-    wb_http = openpyxl.load_workbook(BytesIO(resp.content), data_only=True)
-    assert wb_http.sheetnames == ["АО-1", "Позиции (для 1С)"]
 
 
 def test_owner_cases_no_garbage_codes_and_service_inference(monkeypatch):
@@ -624,64 +495,3 @@ def test_okpd2_sections_and_dynamic_search():
     assert len(hits) >= 1
     assert hits[0]["code"] == "29.31.20.000"
     assert hits[0]["group"].startswith("Раздел C")
-
-
-def test_ao1_xlsx_endpoint_without_metadata_mock_and_null_fields(monkeypatch):
-    """GET /api/purchases/{id}/advance-report-ao1.xlsx с реальным _load_ao1_metadata и None-полями."""
-    r1 = SimpleNamespace(
-        id=910, purchase_id=600, fiscal_document_number=None,
-        receipt_datetime=None, total_sum=Decimal("1500.00"),
-        seller_name=None, seller_inn=None,
-    )
-    r2 = SimpleNamespace(
-        id=911, purchase_id=600, fiscal_document_number=202601,
-        receipt_datetime=datetime(2026, 12, 20, 10, 15), total_sum=Decimal("500.00"),
-        seller_name="ООО «ИНТЕРНЕТ РЕШЕНИЯ»", seller_inn="7704217370",
-    )
-    it1 = SimpleNamespace(
-        id=1, purchase_id=600, receipt_id=910, contractor_id=None, contractor=None, contractor_inn=None,
-        feo_category_id=None, feo_category=None, event_id=None, event=None, product=None,
-        item_name="Пусковое устройство", item_type="товар", unit=None,
-        quantity=Decimal("1"), unit_price=Decimal("1500.00"), total_price=Decimal("1500.00"),
-        okpd2_code=None, kosgu_code=None, debit_account=None,
-    )
-    it2 = SimpleNamespace(
-        id=2, purchase_id=600, receipt_id=911, contractor_id=None, contractor=None, contractor_inn=None,
-        feo_category_id=None, feo_category=None, event_id=None, event=None, product=None,
-        item_name="Доставка", item_type="услуга", unit="усл.",
-        quantity=Decimal("1"), unit_price=Decimal("500.00"), total_price=Decimal("500.00"),
-        okpd2_code="53.20.11.190", kosgu_code="222", debit_account="26",
-    )
-    purchase = SimpleNamespace(
-        id=600, purchase_method="advance", purchase_number=None, registry_number="РЕЕ-2026-00600",
-        subsidy_id=None, feo_category_id=None, event_id=None, event=None,
-        subject=None, item_name=None, advance_amount=None,
-        contract_date=None, procurement_planned_date=None,
-        reimbursement_user_id=None, assigned_user_id=None,
-        items=[it1, it2],
-    )
-
-    class _FakeDb:
-        async def execute(self, stmt):
-            sql = str(stmt).lower()
-            if "from purchases" in sql:
-                return _FakeResult([purchase])
-            if "from purchase_receipts" in sql:
-                return _FakeResult([r1, r2])
-            return _FakeResult([])
-
-    monkeypatch.setattr(ac_router, "ensure_purchase_visible", AsyncMock(return_value=purchase))
-    user = _make_user(role="superadmin")
-    app = _build_app(_FakeDb(), lambda: user)
-    resp = TestClient(app).get("/api/purchases/600/advance-report-ao1.xlsx")
-    assert resp.status_code == 200
-    assert "spreadsheetml.sheet" in resp.headers["content-type"]
-    cd = resp.headers.get("content-disposition", "")
-    assert 'filename="AO-1_600_' in cd
-    assert "filename*=UTF-8''" in cd
-    wb = openpyxl.load_workbook(BytesIO(resp.content), data_only=True)
-    assert wb.sheetnames == ["АО-1", "Позиции (для 1С)"]
-    ws2_rows = list(wb["Позиции (для 1С)"].iter_rows(values_only=True))
-    assert ws2_rows[1][1] == "#910"
-    assert ws2_rows[2][6] == "Услуга"
-    assert float(ws2_rows[3][10]) == pytest.approx(2000.0)

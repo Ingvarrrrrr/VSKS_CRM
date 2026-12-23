@@ -26,9 +26,14 @@ from app.services.accounting_codes_catalog import (
     normalize_kosgu_code,
 )
 from app.services.advance_accounting_rules import (
+    AGRO_FOREST_PREFIXES,
+    OKPD2_GENERIC_WORDS,
+    has_agro_context,
     heuristic_codes,
     is_kosgu_compatible_with_kind,
+    is_okpd2_sane_for_item,
     norm_ru,
+    rank_okpd2_pool,
     stem_ru,
     tokenize_ru,
 )
@@ -37,23 +42,25 @@ from app.services.item_types import (
     item_type_db_label,
     normalize_item_type,
 )
+from app.services import semantic_embedder as _semantic_embedder
 
 logger = logging.getLogger(__name__)
 
 _CODES_CACHE: dict[tuple[str, str, str], dict[str, Any]] = {}
 _MAX_CACHE_SIZE = 4096
 
-_AGRO_FOREST_PREFIXES = ("01.", "02.", "03.")
-_AGRO_TOKENS = frozenset({
-    "зерн", "пшениц", "ячмен", "кукуруз", "боб", "соев", "семен", "растен",
-    "овощ", "фрукт", "скот", "молок", "мяс", "рыб", "бревн", "древесин",
-    "лес", "саженц", "посев", "корм", "удобрен", "сельскохоз",
-})
-
 
 def clear_accounting_codes_cache() -> None:
     """Сбрасывает in-memory кэш автоподбора кодов (удобно в тестах)."""
     _CODES_CACHE.clear()
+
+
+def _is_mts_embedder_active() -> bool:
+    try:
+        _semantic_embedder._ensure_backend_loaded()
+        return _semantic_embedder._BACKEND_STATE.get("mode") in ("transformers", "sentence_transformers")
+    except Exception:
+        return False
 
 
 def _norm_item_kind(raw_type: Optional[str]) -> str:
@@ -64,21 +71,6 @@ def _norm_item_kind(raw_type: Optional[str]) -> str:
         return "goods"
     norm = normalize_item_type(raw_type)
     return "service" if norm in ("услуга", "работа") else "goods"
-
-
-def _has_agro_context(item_name: str) -> bool:
-    low = norm_ru(item_name)
-    return any(tok in low for tok in _AGRO_TOKENS)
-
-
-def _is_okpd2_sane_for_item(code: str, name: str, item_name: str, item_kind: str) -> bool:
-    """Отсекает явный мусор: с/х бобы/бревна для не-с/х позиций и услуги для товаров."""
-    if code.startswith(_AGRO_FOREST_PREFIXES) and not _has_agro_context(item_name):
-        return False
-    low_name = norm_ru(name)
-    if item_kind == "goods" and low_name.startswith(("услуги ", "работы ")):
-        return False
-    return True
 
 
 def _get_llm_config() -> tuple[Optional[str], str, str]:
@@ -112,11 +104,12 @@ async def _find_okpd2_candidates(
     prefix_hints: Sequence[str] = (),
     llm_okpd2_hint: Optional[str] = None,
     limit: int = 15,
-) -> list[tuple[Okpd2Code, float]]:
-    """Ищет и ранжирует кандидатов из `okpd2_codes` по значимым корням и префиксам."""
-    name_tokens = tokenize_ru(item_name, min_len=4)
-    head_stems = [stem_ru(t) for t in name_tokens[:3]]
-    all_name_stems = [stem_ru(t) for t in name_tokens]
+) -> tuple[list[tuple[Okpd2Code, float]], bool]:
+    """Собирает пул кандидатов `okpd2_codes` и ранжирует через локальный МТС-эмбеддер (или fallback)."""
+    raw_tokens = tokenize_ru(item_name, min_len=4)
+    specific_tokens = [t for t in raw_tokens if t not in OKPD2_GENERIC_WORDS] or raw_tokens
+    head_stems = [stem_ru(t) for t in specific_tokens[:3]]
+    all_name_stems = [stem_ru(t) for t in specific_tokens]
     rule_stems = [stem_ru(t) for t in search_terms if len(t) >= 4]
 
     search_stems: list[str] = []
@@ -127,89 +120,57 @@ async def _find_okpd2_candidates(
     all_prefixes: list[str] = [p for p in prefix_hints if p]
     if llm_okpd2_hint:
         parts = [p for p in llm_okpd2_hint.split(".") if p.isdigit()]
-        if len(parts) >= 2:
-            hp = f"{parts[0]}.{parts[1]}"
-            if hp not in all_prefixes:
-                all_prefixes.append(hp)
-        elif parts and parts[0] not in all_prefixes:
-            all_prefixes.append(parts[0])
+        hp = f"{parts[0]}.{parts[1]}" if len(parts) >= 2 else (parts[0] if parts else "")
+        if hp and hp not in all_prefixes:
+            all_prefixes.append(hp)
 
-    has_agro = _has_agro_context(item_name)
+    has_agro = has_agro_context(item_name)
     candidates_map: dict[str, Okpd2Code] = {}
     try:
-        if all_prefixes:
-            pref_clauses = [Okpd2Code.code.like(f"{p}%") for p in all_prefixes[:6]]
-            stmt_pref = select(Okpd2Code).where(or_(*pref_clauses)).order_by(Okpd2Code.code).limit(80)
+        for pref in all_prefixes[:5]:
+            stmt_pref = select(Okpd2Code).where(Okpd2Code.code.like(f"{pref}%")).order_by(Okpd2Code.code).limit(30)
             for row in (await db.execute(stmt_pref)).scalars().all():
                 candidates_map[row.code] = row
 
         if len(search_stems) >= 2:
             and_clauses = [func.lower(Okpd2Code.name).like(f"%{st}%") for st in search_stems[:2]]
             if not has_agro:
-                and_clauses.extend([
-                    ~Okpd2Code.code.like("01.%"),
-                    ~Okpd2Code.code.like("02.%"),
-                    ~Okpd2Code.code.like("03.%"),
-                ])
-            stmt_and = select(Okpd2Code).where(and_(*and_clauses)).limit(40)
-            for row in (await db.execute(stmt_and)).scalars().all():
+                and_clauses.extend([~Okpd2Code.code.like(f"{p}%") for p in AGRO_FOREST_PREFIXES])
+            for row in (await db.execute(select(Okpd2Code).where(and_(*and_clauses)).limit(50))).scalars().all():
                 candidates_map[row.code] = row
 
         if search_stems:
             or_clauses = [func.lower(Okpd2Code.name).like(f"%{st}%") for st in search_stems[:6]]
             stmt_or = select(Okpd2Code).where(or_(*or_clauses))
             if not has_agro:
-                stmt_or = stmt_or.where(
-                    ~Okpd2Code.code.like("01.%"),
-                    ~Okpd2Code.code.like("02.%"),
-                    ~Okpd2Code.code.like("03.%"),
-                )
-            for row in (await db.execute(stmt_or.limit(80))).scalars().all():
+                stmt_or = stmt_or.where(*[~Okpd2Code.code.like(f"{p}%") for p in AGRO_FOREST_PREFIXES])
+            for row in (await db.execute(stmt_or.limit(100))).scalars().all():
                 candidates_map[row.code] = row
     except Exception as exc:
         logger.warning("okpd2 candidate lookup failed: %s", exc)
-        return []
+        return [], False
 
-    if not candidates_map:
-        return []
-
-    name_stem_set = set(all_name_stems)
-    head_stem_set = set(head_stems)
-    rule_stem_set = set(rule_stems)
-
-    scored: list[tuple[Okpd2Code, float]] = []
+    sane_pool: list[Okpd2Code] = []
     for row in candidates_map.values():
-        if not has_agro and row.code.startswith(_AGRO_FOREST_PREFIXES):
-            continue
-        row_tokens = tokenize_ru(row.name, min_len=4, keep_stopwords=False)
-        row_stems = {stem_ru(t) for t in row_tokens}
-        row_low = norm_ru(row.name)
-
-        if item_kind == "goods" and row_low.startswith(("услуги ", "работы ")):
+        if not is_okpd2_sane_for_item(row.code, row.name, item_name, item_kind):
             continue
         if item_kind == "service" and getattr(row, "section", None) in ("A", "B") and not has_agro:
             continue
+        sane_pool.append(row)
 
-        head_hits = sum(1 for st in head_stem_set if st in row_stems or st in row_low)
-        name_hits = sum(1 for st in name_stem_set if st in row_stems or st in row_low)
-        rule_hits = sum(1 for st in rule_stem_set if st in row_stems or st in row_low)
-
-        pref_bonus = 0.0
-        for idx, pref in enumerate(prefix_hints):
-            if row.code.startswith(pref):
-                pref_bonus = max(pref_bonus, 6.0 - idx * 0.6)
-        if llm_okpd2_hint and row.code.startswith(llm_okpd2_hint.split(".")[0]):
-            pref_bonus = max(pref_bonus, 2.0)
-
-        score = head_hits * 4.0 + name_hits * 2.5 + rule_hits * 2.0 + pref_bonus
-        if score <= 0:
-            continue
-        # При равной релевантности чуть предпочитаем 4-уровневый / 2-3-сегментный код (напр. 29.31.23.120 или 53.20.11)
-        depth_bonus = min(len(row.code), 12) * 0.05
-        scored.append((row, score + depth_bonus))
-
-    scored.sort(key=lambda pair: (-pair[1], pair[0].code))
-    return scored[:limit]
+    return rank_okpd2_pool(
+        sane_pool,
+        item_name,
+        item_kind,
+        head_stems,
+        all_name_stems,
+        rule_stems,
+        prefix_hints,
+        llm_okpd2_hint,
+        embedder_mod=_semantic_embedder,
+        embedder_active=_is_mts_embedder_active(),
+        limit=limit,
+    )
 
 
 async def _okpd2_exists(db: AsyncSession, code: str) -> Optional[Okpd2Code]:
@@ -317,8 +278,10 @@ async def resolve_accounting_codes_for_item(
     """Подбирает и валидирует (okpd2_code, kosgu_code, debit_account, item_kind) + provider."""
     norm_name = norm_ru(item_name)
     item_kind = infer_item_type_from_name(item_name, item_type)
-    api_key_present = "llm" if _get_llm_config()[0] else "fb"
-    cache_key = (norm_name, item_kind, api_key_present)
+    has_llm_key = bool(_get_llm_config()[0])
+    has_embedder = _is_mts_embedder_active()
+    mode_tag = "llm" if has_llm_key else ("emb" if has_embedder else "fb")
+    cache_key = (norm_name, item_kind, mode_tag)
 
     cached = _CODES_CACHE.get(cache_key)
     if cached is not None:
@@ -327,8 +290,9 @@ async def resolve_accounting_codes_for_item(
     fb_kosgu, fb_debit, okpd2_prefixes, okpd2_terms = heuristic_codes(item_name, item_kind)
     has_okpd2_table = await _has_any_okpd2_rows(db)
     ranked_candidates: list[tuple[Okpd2Code, float]] = []
+    used_embedder = False
     if has_okpd2_table:
-        ranked_candidates = await _find_okpd2_candidates(
+        ranked_candidates, used_embedder = await _find_okpd2_candidates(
             db, item_name, item_kind,
             search_terms=okpd2_terms,
             prefix_hints=okpd2_prefixes,
@@ -340,7 +304,12 @@ async def resolve_accounting_codes_for_item(
         item_kind,
         okpd2_candidates=[row for row, _ in ranked_candidates],
     )
-    provider = "mts_llm" if llm_raw is not None else "fallback"
+    if llm_raw is not None:
+        provider = "mts_llm"
+    elif used_embedder or has_embedder:
+        provider = "mts_embedder"
+    else:
+        provider = "fallback"
 
     raw_okpd2 = (llm_raw or {}).get("okpd2_code")
     raw_kosgu = (llm_raw or {}).get("kosgu_code")
@@ -358,21 +327,21 @@ async def resolve_accounting_codes_for_item(
     if has_okpd2_table:
         if raw_okpd2:
             existing_row = await _okpd2_exists(db, raw_okpd2)
-            if existing_row and _is_okpd2_sane_for_item(existing_row.code, existing_row.name, item_name, item_kind):
+            if existing_row and is_okpd2_sane_for_item(existing_row.code, existing_row.name, item_name, item_kind):
                 okpd2_code = existing_row.code
         if not okpd2_code:
             if raw_okpd2 and (not ranked_candidates):
-                ranked_candidates = await _find_okpd2_candidates(
+                ranked_candidates, used_embedder = await _find_okpd2_candidates(
                     db, item_name, item_kind,
                     search_terms=okpd2_terms,
                     prefix_hints=okpd2_prefixes,
                     llm_okpd2_hint=raw_okpd2,
                     limit=15,
                 )
-            # Минимальный порог релевантности: >= 2.5 (совпадение хотя бы 1 значимого слова/корня или префикса)
-            if ranked_candidates and ranked_candidates[0][1] >= 2.5:
+            min_threshold = 0.45 if used_embedder else 2.5
+            if ranked_candidates and ranked_candidates[0][1] >= min_threshold:
                 okpd2_code = ranked_candidates[0][0].code
-    elif raw_okpd2 and _is_okpd2_sane_for_item(raw_okpd2, "", item_name, item_kind):
+    elif raw_okpd2 and is_okpd2_sane_for_item(raw_okpd2, "", item_name, item_kind):
         okpd2_code = raw_okpd2[:32]
 
     result = {
@@ -427,7 +396,12 @@ async def auto_fill_purchase_accounting_codes(
             it.codes_locked_by_user = False
         updated_count += 1
 
-    provider_out = "mts_llm" if "mts_llm" in providers_used else "fallback"
+    if "mts_llm" in providers_used:
+        provider_out = "mts_llm"
+    elif "mts_embedder" in providers_used:
+        provider_out = "mts_embedder"
+    else:
+        provider_out = "fallback"
     return {
         "updated_count": updated_count,
         "skipped_locked": skipped_locked,

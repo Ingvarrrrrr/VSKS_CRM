@@ -165,9 +165,9 @@
             </td>
             <td>
               <div class="d-flex ga-1 flex-wrap align-center">
-                <v-chip size="x-small" color="info" variant="tonal">ТЗ: {{ stageTotals(idx).tz > 0 ? stageTotals(idx).tz.toLocaleString('ru-RU') + ' ₽' : '—' }}</v-chip>
-                <v-chip size="x-small" color="success" variant="tonal">Дог: {{ stageTotals(idx).dog > 0 ? stageTotals(idx).dog.toLocaleString('ru-RU') + ' ₽' : '—' }}</v-chip>
-                <v-chip size="x-small" color="purple" variant="tonal">Пост: {{ stageTotals(idx).delivery > 0 ? stageTotals(idx).delivery.toLocaleString('ru-RU') + ' ₽' : '—' }}</v-chip>
+                <span class="summary-stage-chip summary-stage-chip--tz">ТЗ: {{ stageTotals(idx).tz > 0 ? stageTotals(idx).tz.toLocaleString('ru-RU') + ' ₽' : '—' }}</span>
+                <span class="summary-stage-chip summary-stage-chip--contract">Дог: {{ stageTotals(idx).dog > 0 ? stageTotals(idx).dog.toLocaleString('ru-RU') + ' ₽' : '—' }}</span>
+                <span class="summary-stage-chip summary-stage-chip--delivery">Пост: {{ stageTotals(idx).delivery > 0 ? stageTotals(idx).delivery.toLocaleString('ru-RU') + ' ₽' : '—' }}</span>
               </div>
             </td>
             <td style="text-align:center">
@@ -409,7 +409,7 @@
                       <v-btn-toggle
                         v-if="(vatMode || 'uniform') === 'per_item'"
                         :model-value="vatOnTopToTriState(item.vat_on_top)"
-                        density="compact" rounded="lg" mandatory class="vat-tri-toggle mt-1"
+                        density="compact" mandatory class="vat-tri-toggle mt-1"
                         :disabled="tzDisabled"
                         @update:model-value="(v: string) => emit('vat-on-top-change', idx, triStateToVatOnTop(v as any))"
                       >
@@ -445,7 +445,7 @@
                       <v-textarea
                         :model-value="getContractItemFor(idx)?.name ?? (isAdvance ? (items[idx] as any)?.item_name ?? '' : '')"
                         density="compact" variant="outlined" hide-details placeholder="Наименование по договору"
-                        rows="1" :max-rows="4" auto-grow class="stage-name-textarea flex-grow-1"
+                        rows="1" auto-grow class="stage-name-textarea flex-grow-1"
                         :disabled="readonly"
                         @update:model-value="(v: string) => emit('update-contract-field', idx, 'name', v)"
                       />
@@ -496,7 +496,7 @@
                       <v-btn-toggle
                         v-if="(vatMode || 'uniform') === 'per_item'"
                         :model-value="vatOnTopToTriState(getContractItemFor(idx)?.vat_on_top)"
-                        density="compact" rounded="lg" mandatory class="vat-tri-toggle mt-1"
+                        density="compact" mandatory class="vat-tri-toggle mt-1"
                         :disabled="readonly"
                         @update:model-value="(v: string) => emit('update-contract-field', idx, 'vat_on_top', triStateToVatOnTop(v as any))"
                       >
@@ -533,7 +533,7 @@
                         <v-textarea
                           :model-value="(items[idx] as any)?.accepted_name ?? ''"
                           density="compact" variant="outlined" hide-details placeholder="Наименование по приёмке"
-                          rows="1" :max-rows="4" auto-grow class="stage-name-textarea flex-grow-1"
+                          rows="1" auto-grow class="stage-name-textarea flex-grow-1"
                           :disabled="readonly"
                           @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_name', v)"
                         />
@@ -634,7 +634,7 @@
               <!-- Блок 3: Полоса рыночной цены под стадиями -->
               <div
                 v-if="item.product_id || (item.item_name || '').trim() || item._price_meta"
-                class="market-bar px-3 py-2 mt-2 rounded"
+                class="market-bar mt-2"
               >
                 <div class="market-bar__left">
                   <PriceFreshnessStamp :price-meta="item._price_meta" />
@@ -1076,7 +1076,7 @@ const emit = defineEmits<{
 /* ISSUE-4: full-name display field (replaces clipping readonly v-textarea) */
 .feo-name-display {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 6px 10px;
   min-width: 220px;
   cursor: pointer;
@@ -1089,8 +1089,8 @@ const emit = defineEmits<{
   color: rgba(var(--v-theme-on-surface), 0.87);
 }
 .v-theme--dark .feo-name-display {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.12);
+  background: #0f131a;
   color: #e5e7eb;
 }
 .feo-name-display.is-empty {
@@ -1107,7 +1107,8 @@ const emit = defineEmits<{
   background: rgba(var(--v-theme-on-surface), 0.04);
 }
 .v-theme--dark .feo-name-display.is-static {
-  background: rgba(255, 255, 255, 0.04);
+  background: #0f131a;
+  border-color: rgba(255, 255, 255, 0.12);
   color: #cbd5e1;
 }
 
@@ -1121,9 +1122,28 @@ const emit = defineEmits<{
   padding-bottom: 4px !important;
   min-height: 32px !important;
 }
-.summary-num-input :deep(.v-field) {
+.summary-num-input :deep(.v-field),
+.nested-stages-table :deep(.v-field) {
   --v-field-padding-start: 8px;
   --v-field-padding-end: 8px;
+  border-radius: 4px !important;
+}
+.summary-num-input :deep(.v-field__outline__start),
+.nested-stages-table :deep(.v-field__outline__start) {
+  border-radius: 4px 0 0 4px !important;
+}
+.summary-num-input :deep(.v-field__outline__end),
+.nested-stages-table :deep(.v-field__outline__end) {
+  border-radius: 0 4px 4px 0 !important;
+}
+.v-theme--dark .summary-num-input :deep(.v-field),
+.v-theme--dark .nested-stages-table :deep(.v-field) {
+  background: #0f131a;
+}
+.v-theme--dark .summary-num-input :deep(.v-field:not(.v-field--focused):not(.v-field--error) .v-field__outline),
+.v-theme--dark .nested-stages-table :deep(.v-field:not(.v-field--focused):not(.v-field--error) .v-field__outline) {
+  color: rgba(255, 255, 255, 0.12);
+  --v-field-border-opacity: 1;
 }
 
 .stage-row-wrapper td {
@@ -1136,12 +1156,12 @@ const emit = defineEmits<{
 .nested-stages-table {
   background: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 8px;
+  border-radius: 4px;
   overflow: hidden;
 }
 .v-theme--dark .nested-stages-table {
-  background: #161a22 !important;
-  border-color: rgba(255, 255, 255, 0.10);
+  background: #141820 !important;
+  border-color: rgba(255, 255, 255, 0.12);
 }
 .nested-stages-table :deep(table) {
   table-layout: fixed;
@@ -1197,7 +1217,11 @@ const emit = defineEmits<{
   min-height: 32px !important;
   padding-top: 5px !important;
   padding-bottom: 5px !important;
-  line-height: 1.3;
+  line-height: 1.35;
+}
+.stage-name-textarea :deep(textarea) {
+  overflow: hidden !important;
+  resize: none !important;
 }
 
 .nested-stages-table :deep(.v-text-field input),
@@ -1208,10 +1232,6 @@ const emit = defineEmits<{
   padding-top: 4px !important;
   padding-bottom: 4px !important;
   min-height: 32px !important;
-}
-.nested-stages-table :deep(.v-field) {
-  --v-field-padding-start: 8px;
-  --v-field-padding-end: 8px;
 }
 .unit-select :deep(.v-select__selection) {
   max-width: 100%;
@@ -1230,79 +1250,95 @@ const emit = defineEmits<{
   text-overflow: unset;
 }
 
-/* Четкие контрастные бейджи стадий */
+/* Четкие контрастные бейджи стадий (сводная строка + таблица) */
+.summary-stage-chip,
 .stage-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 2px 10px;
-  border-radius: 999px;
+  padding: 2px 8px;
+  border-radius: 3px;
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   border: 1px solid transparent;
+  line-height: 1.35;
 }
+.stage-badge {
+  padding: 2px 10px;
+}
+.summary-stage-chip--tz,
 .stage-badge--tz {
-  border-color: rgba(37, 99, 235, 0.45);
-  background: rgba(37, 99, 235, 0.08);
-  color: #1d4ed8;
+  border-color: #0284c7;
+  background: rgba(56, 189, 248, 0.10);
+  color: #0369a1;
 }
+.summary-stage-chip--contract,
 .stage-badge--contract {
-  border-color: rgba(22, 163, 74, 0.45);
-  background: rgba(22, 163, 74, 0.08);
-  color: #15803d;
+  border-color: rgba(202, 138, 4, 0.70);
+  background: rgba(234, 179, 8, 0.10);
+  color: #a16207;
 }
+.summary-stage-chip--delivery,
 .stage-badge--delivery {
-  border-color: rgba(147, 51, 234, 0.45);
-  background: rgba(147, 51, 234, 0.08);
+  border-color: rgba(168, 85, 247, 0.65);
+  background: rgba(168, 85, 247, 0.10);
   color: #7e22ce;
 }
+.v-theme--dark .summary-stage-chip--tz,
 .v-theme--dark .stage-badge--tz {
-  border-color: rgba(96, 165, 250, 0.55);
-  background: rgba(59, 130, 246, 0.14);
-  color: #93c5fd;
+  border-color: rgba(56, 189, 248, 0.75);
+  background: rgba(56, 189, 248, 0.12);
+  color: #60a5fa;
 }
+.v-theme--dark .summary-stage-chip--contract,
 .v-theme--dark .stage-badge--contract {
-  border-color: rgba(74, 222, 128, 0.55);
-  background: rgba(34, 197, 94, 0.14);
-  color: #86efac;
+  border-color: rgba(234, 179, 8, 0.75);
+  background: rgba(234, 179, 8, 0.12);
+  color: #eab308;
 }
+.v-theme--dark .summary-stage-chip--delivery,
 .v-theme--dark .stage-badge--delivery {
-  border-color: rgba(192, 132, 252, 0.55);
+  border-color: rgba(192, 132, 252, 0.75);
   background: rgba(168, 85, 247, 0.14);
-  color: #d8b4fe;
+  color: #c084fc;
 }
 
-/* Переключатель режима НДС с четким синим акцентом */
+/* Переключатель режима НДС с четким голубым акцентом */
 .vat-tri-toggle {
   height: 24px !important;
+  border-radius: 3px !important;
+  overflow: hidden;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 .v-theme--dark .vat-tri-toggle {
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.12);
 }
 .vat-tri-toggle :deep(.v-btn) {
   font-size: 10px;
   padding: 0 7px;
   min-width: 0;
   height: 22px !important;
+  border-radius: 3px !important;
   background: rgba(var(--v-theme-on-surface), 0.04);
   color: rgba(var(--v-theme-on-surface), 0.72);
   text-transform: uppercase;
   letter-spacing: 0.02em;
 }
 .v-theme--dark .vat-tri-toggle :deep(.v-btn) {
-  background: rgba(255, 255, 255, 0.05);
+  background: #0f131a;
   color: #94a3b8;
 }
 .vat-tri-toggle :deep(.v-btn.v-btn--active) {
-  background: #2563eb !important;
+  background: #0284c7 !important;
   color: #ffffff !important;
   font-weight: 600;
+  border-radius: 3px !important;
 }
 .v-theme--dark .vat-tri-toggle :deep(.v-btn.v-btn--active) {
-  background: #3b82f6 !important;
-  color: #ffffff !important;
+  background: #38bdf8 !important;
+  color: #0b1120 !important;
+  font-weight: 700;
 }
 
 .stage-readonly-cell {
@@ -1319,13 +1355,17 @@ const emit = defineEmits<{
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 16px;
+  padding: 8px 14px;
+  min-height: 40px;
+  overflow: visible;
+  border-radius: 4px;
   background: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   color: rgba(var(--v-theme-on-surface), 0.87);
 }
 .v-theme--dark .market-bar {
-  background: #161a22;
-  border-color: rgba(255, 255, 255, 0.10);
+  background: #141820;
+  border-color: rgba(255, 255, 255, 0.12);
   color: #e5e7eb;
 }
 .market-bar__left,
@@ -1334,12 +1374,19 @@ const emit = defineEmits<{
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
+  overflow: visible;
 }
 .market-bar__left > *,
 .market-bar__right > * {
   margin-top: 0 !important;
 }
 .market-bar__right :deep(.v-btn) {
+  height: auto !important;
+  min-height: 28px !important;
+  padding: 4px 10px !important;
+  line-height: 1.3 !important;
+  border-radius: 3px !important;
+  overflow: visible !important;
   background: rgba(217, 119, 6, 0.12) !important;
   color: #b45309 !important;
   border: 1px solid rgba(217, 119, 6, 0.30) !important;
@@ -1351,22 +1398,22 @@ const emit = defineEmits<{
 }
 
 .stage-tz-row td {
-  background: rgba(37, 99, 235, 0.03);
+  background: rgba(56, 189, 248, 0.03);
 }
 .stage-contract-row td {
-  background: rgba(22, 163, 74, 0.03);
+  background: rgba(234, 179, 8, 0.03);
 }
 .stage-delivery-row td {
-  background: rgba(147, 51, 234, 0.03);
+  background: rgba(168, 85, 247, 0.03);
 }
 .v-theme--dark .stage-tz-row td {
-  background: rgba(59, 130, 246, 0.04);
+  background: rgba(56, 189, 248, 0.04);
 }
 .v-theme--dark .stage-contract-row td {
-  background: rgba(34, 197, 94, 0.04);
+  background: rgba(234, 179, 8, 0.04);
 }
 .v-theme--dark .stage-delivery-row td {
-  background: rgba(168, 85, 247, 0.04);
+  background: rgba(192, 132, 252, 0.04);
 }
 .stage-delivery-empty td {
   opacity: 0.65;

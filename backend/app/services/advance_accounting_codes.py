@@ -14,7 +14,7 @@ import re
 from typing import Any, Optional, Sequence
 
 import httpx
-from sqlalchemy import and_, or_, select, func
+from sqlalchemy import and_, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.okpd2_code import Okpd2Code
@@ -30,6 +30,7 @@ from app.services.advance_accounting_rules import (
     OKPD2_GENERIC_WORDS,
     has_agro_context,
     heuristic_codes,
+    is_generic_okpd2_token,
     is_kosgu_compatible_with_kind,
     is_okpd2_sane_for_item,
     norm_ru,
@@ -107,13 +108,15 @@ async def _find_okpd2_candidates(
 ) -> tuple[list[tuple[Okpd2Code, float]], bool]:
     """Собирает пул кандидатов `okpd2_codes` и ранжирует через локальный МТС-эмбеддер (или fallback)."""
     raw_tokens = tokenize_ru(item_name, min_len=4)
-    specific_tokens = [t for t in raw_tokens if t not in OKPD2_GENERIC_WORDS] or raw_tokens
+    specific_tokens = [t for t in raw_tokens if not is_generic_okpd2_token(t)]
     head_stems = [stem_ru(t) for t in specific_tokens[:3]]
     all_name_stems = [stem_ru(t) for t in specific_tokens]
-    rule_stems = [stem_ru(t) for t in search_terms if len(t) >= 4]
+    rule_stems = [stem_ru(t) for t in search_terms if len(t) >= 4 and not is_generic_okpd2_token(t)]
 
+    # Собираем уникальные основы по ВСЕМ значимым словам фразы (и терминам правил),
+    # чтобы ни одно слово в длинном названии не потерялось при отборе пула.
     search_stems: list[str] = []
-    for st in head_stems + rule_stems + all_name_stems:
+    for st in all_name_stems + rule_stems:
         if len(st) >= 4 and st not in search_stems:
             search_stems.append(st)
 
@@ -132,19 +135,20 @@ async def _find_okpd2_candidates(
             for row in (await db.execute(stmt_pref)).scalars().all():
                 candidates_map[row.code] = row
 
-        if len(search_stems) >= 2:
-            and_clauses = [func.lower(Okpd2Code.name).like(f"%{st}%") for st in search_stems[:2]]
+        if len(all_name_stems) >= 2:
+            and_clauses = [func.lower(Okpd2Code.name).like(f"%{st}%") for st in all_name_stems[:2]]
             if not has_agro:
                 and_clauses.extend([~Okpd2Code.code.like(f"{p}%") for p in AGRO_FOREST_PREFIXES])
             for row in (await db.execute(select(Okpd2Code).where(and_(*and_clauses)).limit(50))).scalars().all():
                 candidates_map[row.code] = row
 
-        if search_stems:
-            or_clauses = [func.lower(Okpd2Code.name).like(f"%{st}%") for st in search_stems[:6]]
-            stmt_or = select(Okpd2Code).where(or_(*or_clauses))
+        # Запрашиваем кандидатов ОТДЕЛЬНО по каждому значимому слову фразы,
+        # чтобы первое широкое слово не вытеснило остальные слова общим LIMIT.
+        for st in search_stems[:12]:
+            stmt_word = select(Okpd2Code).where(func.lower(Okpd2Code.name).like(f"%{st}%"))
             if not has_agro:
-                stmt_or = stmt_or.where(*[~Okpd2Code.code.like(f"{p}%") for p in AGRO_FOREST_PREFIXES])
-            for row in (await db.execute(stmt_or.limit(100))).scalars().all():
+                stmt_word = stmt_word.where(*[~Okpd2Code.code.like(f"{p}%") for p in AGRO_FOREST_PREFIXES])
+            for row in (await db.execute(stmt_word.limit(25))).scalars().all():
                 candidates_map[row.code] = row
     except Exception as exc:
         logger.warning("okpd2 candidate lookup failed: %s", exc)
@@ -338,7 +342,8 @@ async def resolve_accounting_codes_for_item(
                     llm_okpd2_hint=raw_okpd2,
                     limit=15,
                 )
-            min_threshold = 0.45 if used_embedder else 2.5
+            has_rule = bool(okpd2_prefixes or raw_okpd2)
+            min_threshold = (0.45 if has_rule else 0.55) if used_embedder else 2.5
             if ranked_candidates and ranked_candidates[0][1] >= min_threshold:
                 okpd2_code = ranked_candidates[0][0].code
     elif raw_okpd2 and is_okpd2_sane_for_item(raw_okpd2, "", item_name, item_kind):

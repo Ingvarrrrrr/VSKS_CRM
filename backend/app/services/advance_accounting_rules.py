@@ -28,7 +28,14 @@ OKPD2_GENERIC_WORDS: frozenset[str] = frozenset({
     "аппарат", "аппараты", "изделие", "изделия", "средство", "средства",
     "оборудование", "система", "системы", "портативное", "портативный",
     "универсальный", "универсальная", "многофункциональный",
+    "обработк", "обработка", "обработки", "обработке", "обработку", "обработкой",
+    "выдач", "выдача", "выдачи", "выдаче", "выдачу",
+    "пункт", "пункта", "пункте", "пункты", "пунктов",
+    "заказ", "заказа", "заказе", "заказу", "заказов", "заказы",
+    "аванс", "аванса", "накладн", "накладная", "накладной", "накладную", "накладных",
 })
+
+_OKPD2_GENERIC_PREFIXES: tuple[str, ...] = ("обработк", "выдач", "пункт", "заказ", "накладн")
 
 # Правила детерминированного подбора (порядок: специфичные -> общие).
 # Поля: (kind: "goods"|"service", triggers, kosgu, debit_account, okpd2_prefixes, okpd2_terms)
@@ -65,6 +72,11 @@ _HEURISTIC_RULES: list[tuple[str, tuple[str, ...], str, str, tuple[str, ...], tu
     ),
     (
         "goods",
+        ("насос",),
+        "346", "10.09", ("28.13.1", "28.13"), ("насосы", "жидкостей"),
+    ),
+    (
+        "goods",
         ("краск", "кист", "гвозд", "шуруп", "саморез", "цемент", "доск", "провод", "кабел", "розетк", "выключат", "герметик", "труб", "фитинг", "строительн"),
         "344", "10.08", ("20.30", "25.94", "27.32", "27.33", "23.51"), ("краски", "строительн", "материалы"),
     ),
@@ -87,6 +99,16 @@ _HEURISTIC_RULES: list[tuple[str, tuple[str, ...], str, str, tuple[str, ...], tu
         "goods",
         ("бумаг", "ручк", "карандаш", "маркер", "папк", "файл", "скреп", "тетрад", "блокнот", "конверт", "картридж", "тонер", "мыло", "порошок", "моющ", "батарей", "лампоч", "скотч", "клей", "канц", "щетк"),
         "346", "10.06", ("17.12", "17.23", "22.29", "20.41", "27.20", "27.40"), ("бумага", "канцелярск", "принадлежност"),
+    ),
+    (
+        "service",
+        ("обработка заказ", "обработке заказ", "обработки заказ", "обработк заказ", "пункт выдач", "пункте выдач", "пункта выдач", "выдача заказ", "выдачи заказ", "выдаче заказ"),
+        "226", "26", ("53.20", "52.29"), ("курьерск", "рассортировк", "экспедирован", "почтов", "доставке"),
+    ),
+    (
+        "service",
+        ("аванс по накладн", "по накладн", "накладной №", "накладная №"),
+        "222", "26", ("53.20", "52.29"), ("курьерск", "экспедирован", "почтов", "доставке"),
     ),
     (
         "service",
@@ -168,6 +190,18 @@ def _matches_trigger(lowered_text: str, trigger: str) -> bool:
     return bool(re.search(rf"(?<![а-яa-z0-9]){re.escape(t)}", lowered_text))
 
 
+def is_generic_okpd2_token(token: str) -> bool:
+    """Проверяет, является ли токен слишком общим для SQL LIKE-поиска ОКПД2."""
+    t = (token or "").strip().lower().replace("ё", "е")
+    if not t:
+        return True
+    return (
+        t in OKPD2_GENERIC_WORDS
+        or stem_ru(t) in OKPD2_GENERIC_WORDS
+        or t.startswith(_OKPD2_GENERIC_PREFIXES)
+    )
+
+
 def heuristic_codes(
     item_name: str, item_kind: str,
 ) -> tuple[str, str, tuple[str, ...], tuple[str, ...]]:
@@ -176,12 +210,15 @@ def heuristic_codes(
     for rule_kind, triggers, kosgu, debit, prefixes, terms in _HEURISTIC_RULES:
         if rule_kind != item_kind:
             continue
+        if "насос" in triggers and _matches_trigger(lowered, "труб"):
+            continue
         if any(_matches_trigger(lowered, trig) for trig in triggers):
             return kosgu, debit, prefixes, terms
 
+    specific = [t for t in tokenize_ru(lowered) if not is_generic_okpd2_token(t)][:3]
     if item_kind == "service":
-        return "226", "26", (), tuple(tokenize_ru(lowered)[:3])
-    return "346", "10.06", (), tuple(tokenize_ru(lowered)[:3])
+        return "226", "26", (), tuple(specific)
+    return "346", "10.06", (), tuple(specific)
 
 
 def is_kosgu_compatible_with_kind(kosgu_code: Optional[str], item_kind: str) -> bool:
@@ -231,6 +268,8 @@ def is_okpd2_sane_for_item(code: str, name: str, item_name: str, item_kind: str)
         return False
     if item_kind == "goods" and low_name.startswith(("услуги ", "работы ")):
         return False
+    if "насос" in q_low and "труб" not in q_low and low_name.startswith("трубы "):
+        return False
     return True
 
 
@@ -277,7 +316,7 @@ def rank_okpd2_pool(
         return lex_raw, pref_bonus, penalty
 
     sane_pool.sort(key=lambda r: (-_lex_stats(r)[0], -len(r.code), r.code))
-    top_pool = sane_pool[:100]
+    top_pool = sane_pool[:150]
 
     if embedder_active and embedder_mod is not None:
         vecs = embedder_mod.embed_texts([item_name] + [r.name for r in top_pool])
@@ -297,7 +336,7 @@ def rank_okpd2_pool(
             if use_center:
                 sem_norm = min(1.0, max(0.0, embedder_mod._cosine(q_cen, c_cens[idx_r])) / 0.50)
             else:
-                sem_norm = max(0.0, min(1.0, (cos_raw - 0.84) / 0.16))
+                sem_norm = max(0.0, min(1.0, (cos_raw - 0.92) / 0.08))
             _, pref_bonus, penalty = _lex_stats(row)
             row_low = norm_ru(row.name)
             matched_q = sum(1 for st in name_stem_set if st in row_low)

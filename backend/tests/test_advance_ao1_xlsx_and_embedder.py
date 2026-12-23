@@ -153,8 +153,62 @@ def test_ao1_docx_original_blank_and_xlsx_1c_only(monkeypatch):
     assert len(t3.rows) == 32  # 24 родных пустых строки R07..R30 + шапка + Итого
 
     full_txt = _collect_docx_text(doc)
-    assert long_org_name in full_txt
-    assert "12345678" in full_txt
+    expected_compact_org = "ВОМО «ВСЕРОССИЙСКИЙ СТУДЕНЧЕСКИЙ КОРПУС СПАСАТЕЛЕЙ» (ВСКС)"
+    assert expected_compact_org in t0.rows[2].cells[0].text
+    org_runs = [r for r in t0.rows[2].cells[0].paragraphs[0].runs if expected_compact_org in r.text]
+    assert org_runs and org_runs[0].font.size.pt <= 7.5
+    assert t0.rows[2].cells[11].text.strip() == "12345678"
+
+    # Блок Номер / Дата / УТВЕРЖДАЮ на лицевой стороне без сдвига merged-ячеек
+    assert t0.rows[6].cells[4].text.strip() == "Номер"
+    assert t0.rows[6].cells[5].text.strip() == "Дата"
+    assert t0.rows[7].cells[4].text.strip() == "777"
+    assert t0.rows[7].cells[5].text.strip() == "11.12.2026"
+    assert "Отчет в сумме" in t0.rows[5].cells[4].text
+    assert "три тысячи восемьсот пятьдесят рублей 50 копеек" in t0.rows[5].cells[4].text
+    assert "3 850" in t0.rows[6].cells[8].text and "руб." in t0.rows[6].cells[8].text and "50" in t0.rows[6].cells[8].text
+    assert "Руководитель" in t0.rows[7].cells[8].paragraphs[0].text
+    assert "Директор" in t0.rows[7].cells[8].paragraphs[0].text
+    assert "должность" in t0.rows[7].cells[8].paragraphs[1].text
+    assert "Иванов И.И." in t0.rows[8].cells[8].text
+    assert "«11» декабря 2026 г." in t0.rows[10].cells[0].text
+
+    # Подчёркивания значений в строках шапки
+    assert any(r.underline and "Отдел МТО" in r.text for r in t0.rows[12].cells[0].paragraphs[0].runs)
+    assert any(r.underline and "Петров Пётр Петрович" in r.text for r in t0.rows[13].cells[0].paragraphs[0].runs)
+    assert t0.rows[13].cells[13].text.strip() == "0042"
+    assert any(r.underline and "Специалист" in r.text for r in t0.rows[15].cells[0].paragraphs[0].runs)
+    assert any(r.underline and "Закупка материалов и ГСМ на форум" in r.text for r in t0.rows[15].cells[0].paragraphs[0].runs)
+
+    # Левая таблица: подписи сохранены, суммы строго в столбце 3
+    assert "1а." in t0.rows[21].cells[0].text
+    assert "2." in t0.rows[22].cells[0].text
+    assert "Итого получено" in t0.rows[24].cells[0].text
+    assert "Израсходовано" in t0.rows[25].cells[0].text
+    assert t0.rows[20].cells[3].text.strip() == "5 000,00"
+    assert t0.rows[24].cells[3].text.strip() == "5 000,00"
+    assert t0.rows[25].cells[3].text.strip() == "3 850,50"
+    assert t0.rows[26].cells[3].text.strip() == "1 149,50"
+    assert t0.rows[27].cells[3].text.strip() == "0,00"
+
+    # Правая таблица «Бухгалтерская запись»: шапка цела, дебет в 7/9, кредит в 10/12
+    assert "дебет" in t0.rows[18].cells[7].text
+    assert "кредит" in t0.rows[18].cells[10].text
+    assert "счет" in t0.rows[19].cells[7].text
+    assert "счет" in t0.rows[19].cells[10].text
+    assert t0.rows[20].cells[7].text.strip() == "10.06"
+    assert t0.rows[20].cells[9].text.strip() == "1 000,00"
+    assert t0.rows[20].cells[10].text.strip() == "71"
+    assert t0.rows[20].cells[12].text.strip() == "1 000,00"
+    assert t0.rows[21].cells[7].text.strip() == "10.09"
+    assert t0.rows[21].cells[9].text.strip() == "2 200,00"
+    assert t0.rows[21].cells[10].text.strip() == "71"
+    assert t0.rows[21].cells[12].text.strip() == "2 200,00"
+    assert t0.rows[22].cells[7].text.strip() == "26"
+    assert t0.rows[22].cells[9].text.strip() == "650,50"
+    assert t0.rows[22].cells[10].text.strip() == "71"
+    assert t0.rows[22].cells[12].text.strip() == "650,50"
+
     assert "3 850,50" in full_txt
     assert "3 850 руб. 50 коп." in full_txt
     assert "10042" in full_txt
@@ -162,10 +216,6 @@ def test_ao1_docx_original_blank_and_xlsx_1c_only(monkeypatch):
     assert "Без чека (прочие расходы)" in full_txt
     assert "[КОСГУ" not in full_txt
     assert "Мероприятие:" not in full_txt
-    assert "71" in t0.cell(20, 10).text
-    assert t0.cell(20, 7).text.strip() == "10.06"
-    assert t0.cell(21, 7).text.strip() == "10.09"
-    assert t0.cell(22, 7).text.strip() == "26"
     assert t3.rows[-1].cells[5].text.strip() == "3 850,50"
     assert t3.rows[-1].cells[7].text.strip() == "3 850,50"
 
@@ -353,6 +403,18 @@ def test_real_okpd2_tsv_owner_items_no_accelerators_or_garbage(monkeypatch):
     c_delivery, _ = asyncio.run(
         ac_service.resolve_accounting_codes_for_item(db, "Доставка", "товар")
     )
+    c_pickup, _ = asyncio.run(
+        ac_service.resolve_accounting_codes_for_item(db, "Обработка заказа в пункте выдачи", "товар")
+    )
+    c_cdek, _ = asyncio.run(
+        ac_service.resolve_accounting_codes_for_item(db, "Аванс по накладной №10321594794", "товар")
+    )
+    c_pump, _ = asyncio.run(
+        ac_service.resolve_accounting_codes_for_item(db, "Циркуляционный насос 20 Вт, 13.5 л/мин, 5 м", "товар")
+    )
+    c_unknown, _ = asyncio.run(
+        ac_service.resolve_accounting_codes_for_item(db, "Уникальный неведомый прибор абвгд", "товар")
+    )
 
     assert prov1 in ("mts_embedder", "fallback")
     assert c_starter["okpd2_code"] and not c_starter["okpd2_code"].startswith(("27.90.11", "01.", "02."))
@@ -363,3 +425,19 @@ def test_real_okpd2_tsv_owner_items_no_accelerators_or_garbage(monkeypatch):
     assert c_wipers["kosgu_code"] == "346"
     assert c_delivery["okpd2_code"] == "53.20.11.190"
     assert c_delivery["kosgu_code"] == "222"
+
+    assert c_pickup["okpd2_code"] and c_pickup["okpd2_code"].startswith(("53.20", "52.29"))
+    assert not c_pickup["okpd2_code"].startswith("96.09")
+    assert c_pickup["kosgu_code"] in ("222", "226")
+    assert c_pickup["debit_account"] == "26"
+
+    assert c_cdek["okpd2_code"] and c_cdek["okpd2_code"].startswith(("53.20", "52.29"))
+    assert c_cdek["kosgu_code"] in ("222", "226")
+    assert c_cdek["debit_account"] == "26"
+
+    assert c_pump["okpd2_code"] and c_pump["okpd2_code"].startswith("28.13")
+    assert not c_pump["okpd2_code"].startswith("24.20")
+    assert c_pump["kosgu_code"] == "346"
+    assert c_pump["debit_account"] in ("10.05", "10.09")
+
+    assert c_unknown["okpd2_code"] is None

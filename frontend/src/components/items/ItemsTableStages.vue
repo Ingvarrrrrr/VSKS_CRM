@@ -413,17 +413,17 @@
                           :items="vatRateOptions"
                           item-title="title" item-value="value"
                           density="compact" variant="outlined" hide-details
-                          class="vat-rate-select" style="min-width:136px;flex:1 1 136px" :disabled="readonly"
+                          class="vat-rate-select" style="min-width:118px;max-width:140px;flex:0 1 128px" :disabled="readonly"
                           placeholder="НДС %"
                           @update:model-value="emit('vat-rate-change', idx, $event)"
                         />
-                        <span class="text-caption text-no-wrap text-medium-emphasis mono-num">{{ fmtRub(vatAmount(item)) }}</span>
+                        <span class="text-caption text-no-wrap flex-shrink-0 text-medium-emphasis mono-num">{{ fmtRub(vatAmount(item)) }}</span>
                       </div>
                       <v-btn-toggle
                         v-if="(vatMode || 'uniform') === 'per_item'"
                         :model-value="vatOnTopToTriState(item.vat_on_top)"
                         density="compact" mandatory class="vat-tri-toggle mt-1"
-                        :disabled="tzDisabled"
+                        :disabled="readonly"
                         @update:model-value="(v: string) => emit('vat-on-top-change', idx, triStateToVatOnTop(v as any))"
                       >
                         <v-btn value="default" size="x-small">как у закупки</v-btn>
@@ -504,11 +504,11 @@
                           :items="vatRateOptions"
                           item-title="title" item-value="value"
                           density="compact" variant="outlined" hide-details
-                          class="vat-rate-select" style="min-width:136px;flex:1 1 136px" :disabled="readonly"
+                          class="vat-rate-select" style="min-width:118px;max-width:140px;flex:0 1 128px" :disabled="readonly"
                           placeholder="НДС %"
                           @update:model-value="(v: any) => emit('contract-vat-change', idx, v)"
                         />
-                        <span class="text-caption text-no-wrap text-medium-emphasis mono-num">{{ fmtRub(vatAmountForStage(idx, 'contract')) }}</span>
+                        <span class="text-caption text-no-wrap flex-shrink-0 text-medium-emphasis mono-num">{{ fmtRub(vatAmountForStage(idx, 'contract')) }}</span>
                       </div>
                       <v-btn-toggle
                         v-if="(vatMode || 'uniform') === 'per_item'"

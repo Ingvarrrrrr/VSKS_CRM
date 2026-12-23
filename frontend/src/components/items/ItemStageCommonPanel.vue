@@ -124,12 +124,39 @@
       </v-col>
 
       <v-col cols="12" md="5">
+        <div v-if="!(events && events.length)" class="d-flex align-center ga-2 py-2 text-medium-emphasis">
+          <v-icon size="16" color="info">mdi-calendar-blank-outline</v-icon>
+          <span class="text-caption">Для текущей субсидии разделение на мероприятия не предусмотрено</span>
+        </div>
+        <div
+          v-else-if="!eventPerItem"
+          class="d-flex align-center justify-space-between ga-2 px-3 py-2 rounded border bg-grey-lighten-5"
+        >
+          <div class="text-caption">
+            <span class="text-medium-emphasis">Мероприятие: </span>
+            <span class="font-weight-medium">
+              {{ defaultEventName ? `как в шапке (${defaultEventName})` : 'как в шапке (не выбрано)' }}
+            </span>
+          </div>
+          <v-btn
+            v-if="!readonly"
+            size="x-small"
+            variant="text"
+            color="primary"
+            density="compact"
+            prepend-icon="mdi-pencil-outline"
+            @click="emit('enable-event-per-item')"
+          >
+            Выбрать своё
+          </v-btn>
+        </div>
         <v-autocomplete
+          v-else
           :model-value="item.event_id ?? null" :items="events || []" item-title="name" item-value="id"
           variant="outlined" density="compact" clearable hide-details label="Мероприятие"
           :placeholder="defaultEventName ? `По умолчанию: ${defaultEventName}` : 'Не выбрано'"
           :class="['full-wrap-autocomplete', { 'has-selection': item.event_id != null }]"
-          :disabled="readonly || !(events && events.length)" no-data-text="У субсидии нет мероприятий"
+          :disabled="readonly" no-data-text="У субсидии нет мероприятий"
           @update:model-value="(v: number | null) => emit('item-event-change', v ?? null)"
         >
           <template #selection="{ item: sel }">
@@ -201,6 +228,7 @@ const props = defineProps<{
   contractorNameById: (cid: number | null | undefined) => string
   events?: EventOption[]
   defaultEventId?: number | null
+  eventPerItem?: boolean
   allowedItemTypes: string[]
   itemForm?: ItemFormCode | null
   rowItemFormChoices?: ItemFormCode[] | null
@@ -237,6 +265,7 @@ const emit = defineEmits<{
   'item-contractor-select': [val: Contractor | null]
   'open-contractor-quick-create': []
   'item-event-change': [val: number | null]
+  'enable-event-per-item': []
   'item-type-change': [val: string]
   'item-feo-change': [val: number | null]
   'item-planned-change': [val: FeoPlanSelection | null]

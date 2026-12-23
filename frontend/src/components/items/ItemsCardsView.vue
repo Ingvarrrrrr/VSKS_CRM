@@ -375,6 +375,7 @@
             <!-- Мероприятие (если у субсидии есть мероприятия) -->
             <v-col v-if="events && events.length" cols="12" sm="6">
               <v-autocomplete
+                v-if="eventPerItem"
                 :model-value="item.event_id ?? null"
                 :items="events"
                 item-title="name" item-value="id"
@@ -389,6 +390,28 @@
                   <span class="full-wrap-selection">{{ sel.raw?.name || sel.title }}</span>
                 </template>
               </v-autocomplete>
+              <div
+                v-else
+                class="d-flex align-center justify-space-between ga-2 px-3 py-2 rounded border bg-grey-lighten-5"
+              >
+                <div class="text-caption">
+                  <span class="text-medium-emphasis">Мероприятие: </span>
+                  <span class="font-weight-medium">
+                    {{ defaultEventName ? `как в шапке (${defaultEventName})` : 'как в шапке (не выбрано)' }}
+                  </span>
+                </div>
+                <v-btn
+                  v-if="!readonly"
+                  size="x-small"
+                  variant="text"
+                  color="primary"
+                  density="compact"
+                  prepend-icon="mdi-pencil-outline"
+                  @click="emit('enable-event-per-item')"
+                >
+                  Выбрать своё
+                </v-btn>
+              </div>
             </v-col>
 
             <!-- Контрагент (advance_report mode only) -->
@@ -564,6 +587,7 @@ const props = defineProps<{
   showNeededDate?: boolean
   events?: EventOption[]
   defaultEventId?: number | null
+  eventPerItem?: boolean
   contractors: Contractor[]
   contractorLookupLoading: Record<number, boolean>
   selectedItemIdxs: number[]
@@ -694,6 +718,7 @@ const emit = defineEmits<{
   'item-pick-unallocated': [idx: number, parentId: number | null]
   'item-type-change': [idx: number, val: string]
   'item-event-change': [idx: number, val: number | null]
+  'enable-event-per-item': []
   'items-changed': []
   'planned-item-created': []
   'planned-item-deleted': []

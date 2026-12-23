@@ -665,8 +665,11 @@
             <!-- Владелец (2026-09-13): не прятать поле, если мероприятие уже выбрано,
                  даже пока filteredEvents ещё не догрузился (иначе поле молча исчезает
                  при открытии закупки на долю секунды/навсегда при гонке загрузки). -->
-            <v-col v-if="(form.subsidy_id && (filteredEvents.length || form.event_id)) || formMode === 'service_note_delivery'" cols="12" md="4">
-              <div class="d-flex align-center gap-2">
+            <v-col v-if="(form.subsidy_id && (filteredEvents.length || form.event_id != null)) || formMode === 'service_note_delivery'" cols="12" md="4">
+              <template v-if="eventPerItem && (filteredEvents.length || form.event_id != null)">
+                <div class="text-body-2 py-2">Разные мероприятия — указаны в каждой позиции</div>
+              </template>
+              <div v-else class="d-flex align-center gap-2">
                 <v-select
                   v-model="form.event_id"
                   :items="filteredEvents"
@@ -685,6 +688,16 @@
                   </template>
                 </v-tooltip>
               </div>
+              <v-switch
+                v-if="form.subsidy_id && (filteredEvents.length || form.event_id != null || eventPerItem)"
+                v-model="eventPerItem"
+                label="Разные мероприятия для каждой позиции"
+                density="compact"
+                color="primary"
+                hide-details
+                class="mt-1"
+                @update:model-value="onEventPerItemChange"
+              />
               <div v-if="isEdit && purchaseCorrections?.event_corrected" class="mt-1">
                 <v-chip
                   size="x-small"
@@ -698,11 +711,11 @@
                 </v-chip>
               </div>
             </v-col>
-            <!-- Мероприятие не привязано, а у субсидии их вообще нет — значок вместо поля -->
-            <v-col v-else-if="!isNew && form.subsidy_id && !form.event_id" cols="12" md="4">
-              <div class="d-flex align-center gap-2" style="height: 40px;">
-                <v-icon icon="mdi-calendar-alert" color="warning" />
-                <span class="text-body-2 text-medium-emphasis">Мероприятие не привязано</span>
+            <!-- У субсидии нет мероприятий — спокойный инфо-текст без тревоги -->
+            <v-col v-else-if="form.subsidy_id && !filteredEvents.length && form.event_id == null" cols="12" md="4">
+              <div class="d-flex align-center gap-2 text-medium-emphasis" style="min-height: 40px;">
+                <v-icon icon="mdi-calendar-blank-outline" size="small" color="info" />
+                <span class="text-body-2">Для текущей субсидии разделение на мероприятия не предусмотрено</span>
               </div>
             </v-col>
             <!-- delivery_date перенесена в блок «Сроки и даты» ниже -->
@@ -942,6 +955,7 @@
             :contractors="contractors"
             :events="filteredEvents"
             :default-event-id="form.event_id"
+            :event-per-item="eventPerItem"
             :feo-per-item="form.feo_per_item"
             :level2-id="itemsFeoLevel2"
             :subsidy-id="form.subsidy_id"
@@ -963,6 +977,7 @@
             @update:contract-vat-on-top="(v: boolean) => { form.contract_vat_on_top = v }"
             @items-changed="syncContractPriceIfSingle"
             @reload-requested="loadPurchase"
+            @enable-event-per-item="onEnableEventPerItem"
             @product-created="onProductCreatedFromEditor"
             @planned-item-created="reloadPurchasePlanned"
             @planned-item-deleted="reloadPurchasePlanned"
@@ -3255,13 +3270,71 @@ const filteredEvents = computed(() => {
   return extra.length ? [...base, ...extra] : base
 })
 
+const eventPerItem = ref(false)
+
+async function syncItemEventsToBackend(targets: Array<{ item: any; prev: number | null; next: number | null }>) {
+  if (!isEdit.value || !purchaseId.value) return
+  const toPatch = targets.filter(t => t.item?.id && t.prev !== t.next)
+  if (!toPatch.length) return
+  await Promise.all(
+    toPatch.map(t =>
+      apiFetch(`/purchases/${purchaseId.value}/items/${t.item.id}`, {
+        method: 'PATCH',
+        body: { event_id: t.next },
+        suppressErrorDialog: true,
+      }).catch(() => null),
+    ),
+  )
+}
+
 function onHeaderEventChange(newEventId: number | null) {
-  if (formMode.value !== 'advance_report') return
+  if (eventPerItem.value) return
+  const nextId = newEventId ?? null
+  const changed: Array<{ item: any; prev: number | null; next: number | null }> = []
   for (const it of items.value) {
-    if (it.event_id == null) {
-      it.event_id = newEventId ?? null
-    }
+    const prev = it.event_id ?? null
+    it.event_id = nextId
+    changed.push({ item: it, prev, next: nextId })
   }
+  void syncItemEventsToBackend(changed)
+}
+
+function onEventPerItemChange(val: boolean | null) {
+  if (val) {
+    eventPerItem.value = true
+    const headerEvId = form.event_id ?? null
+    if (headerEvId != null) {
+      const changed: Array<{ item: any; prev: number | null; next: number | null }> = []
+      for (const it of items.value) {
+        if (it.event_id == null) {
+          const prev = it.event_id ?? null
+          it.event_id = headerEvId
+          changed.push({ item: it, prev, next: headerEvId })
+        }
+      }
+      void syncItemEventsToBackend(changed)
+    }
+    return
+  }
+  const distinctItemEvents = [
+    ...new Set(items.value.map(i => i.event_id).filter((id): id is number => id != null)),
+  ]
+  if (form.event_id == null && distinctItemEvents.length === 1) {
+    form.event_id = distinctItemEvents[0]
+  }
+  const targetEventId = form.event_id ?? null
+  const changed: Array<{ item: any; prev: number | null; next: number | null }> = []
+  for (const it of items.value) {
+    const prev = it.event_id ?? null
+    it.event_id = targetEventId
+    changed.push({ item: it, prev, next: targetEventId })
+  }
+  eventPerItem.value = false
+  void syncItemEventsToBackend(changed)
+}
+
+function onEnableEventPerItem() {
+  onEventPerItemChange(true)
 }
 const currentSubsidyOrgId = computed(() =>
   subsidies.value.find(s => s.id === form.subsidy_id)?.org_id ?? null
@@ -4542,6 +4615,20 @@ const onSubsidyChange = async () => {
       form.event_id = null
     }
   }
+  if (allEvents.value.length) {
+    for (const it of items.value) {
+      if (it.event_id != null) {
+        const itemEv = allEvents.value.find(e => e.id === it.event_id)
+        if (itemEv && itemEv.subsidy_id !== form.subsidy_id) {
+          it.event_id = null
+        }
+      }
+    }
+    const remainingEvs = new Set(items.value.map(i => i.event_id).filter((id): id is number => id != null))
+    if (remainingEvs.size === 0 || (remainingEvs.size === 1 && remainingEvs.has(form.event_id as number))) {
+      eventPerItem.value = false
+    }
+  }
   feoSaveAttempted.value = false
   feoSkipLast.value = false
   fetchRemaining()
@@ -5099,6 +5186,14 @@ const loadPurchase = async () => {
     })
     // Режим читаем из БД; фолбэк — только для записей, созданных до появления колонки.
     form.feo_per_item = data.feo_per_item ?? data.items.some((i: any) => i.feo_category_id != null)
+    const loadedItemEventIds = (data.items || [])
+      .map((i: any) => i.event_id ?? null)
+      .filter((id: number | null): id is number => id != null)
+    const distinctLoadedEvents = new Set(loadedItemEventIds)
+    const itemEventDiffersFromHeader = loadedItemEventIds.some(
+      (id: number) => id !== (data.event_id ?? null),
+    )
+    eventPerItem.value = distinctLoadedEvents.size > 1 || itemEventDiffersFromHeader
     // Владелец (26.09, закупка PEE-2026-00957): шапочная feo_category_id пришла null,
     // хотя ВСЕ позиции на деле привязаны к одной и той же категории (типично для
     // закупок из заявки/плана — см. app/services/plan_to_wish.py, где feo_category_id
@@ -5739,7 +5834,7 @@ const doSave = async (adminOverride: boolean): Promise<boolean> => {
           : (rest.feo_planned_item_id ?? null)
         return {
           ...rest,
-          event_id: rest.event_id ?? null,
+          event_id: eventPerItem.value ? (rest.event_id ?? null) : (form.event_id ?? null),
           unit_price: numOrNull(rest.unit_price),
           quantity: numOrNull(rest.quantity),
           feo_planned_item_id: keepPlannedItemId,

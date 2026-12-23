@@ -261,6 +261,7 @@
                 :contractor-name-by-id="contractorNameById"
                 :events="events"
                 :default-event-id="defaultEventId"
+                :event-per-item="eventPerItem"
                 :allowed-item-types="allowedItemTypes"
                 :item-form="itemForm"
                 :row-item-form-choices="rowItemFormChoices"
@@ -294,6 +295,7 @@
                 @item-contractor-select="(v) => emit('item-contractor-select', idx, v)"
                 @open-contractor-quick-create="emit('open-contractor-quick-create', idx)"
                 @item-event-change="(v) => emit('item-event-change', idx, v)"
+                @enable-event-per-item="emit('enable-event-per-item')"
                 @item-type-change="(v) => emit('item-type-change', idx, v)"
                 @item-feo-change="(v) => emit('item-feo-change', idx, v)"
                 @item-planned-change="(v) => emit('item-planned-change', idx, v)"
@@ -757,6 +759,7 @@ const props = defineProps<{
   contractors: Contractor[]
   events?: EventOption[]
   defaultEventId?: number | null
+  eventPerItem?: boolean
   contractorLookupLoading: Record<number, boolean>
   selectedItemIdxs: number[]
   allItemsSelected: boolean
@@ -1046,6 +1049,7 @@ const emit = defineEmits<{
   'item-pick-unallocated': [idx: number, parentId: number | null]
   'item-type-change': [idx: number, val: string]
   'item-event-change': [idx: number, val: number | null]
+  'enable-event-per-item': []
   'items-changed': []
   'planned-item-created': []
   'planned-item-deleted': []

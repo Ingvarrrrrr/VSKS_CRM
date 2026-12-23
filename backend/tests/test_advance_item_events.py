@@ -414,3 +414,111 @@ def test_advance_context_fallback_to_purchase_event_and_db_batch_enrichment():
     assert blanked["advance_items_by_events_text"] == ""
     assert blanked["items"][0]["event_name"] == ""
     assert blanked["items"][0]["contractor_full_name"] == ""
+
+
+def test_service_note_advance_docx_renders_event_groups_types_and_full_contractors():
+    """Реальный шаблон service_note_advance.docx выводит группы по мероприятиям, [Товар]/[Услуга] и полное имя контрагента."""
+    import os
+    from io import BytesIO
+    import docx
+    from docxtpl import DocxTemplate
+    from app.services.documents.docx_normalization import _normalize_docx_bytes
+    from app.services.documents.docx_post import _strip_word_comments, strip_template_legend
+
+    tpl_path = os.path.normpath(
+        os.path.join(os.path.dirname(__file__), "..", "templates", "service_note_advance.docx")
+    )
+    with open(tpl_path, "rb") as f:
+        norm_tpl, _ = _normalize_docx_bytes(f.read())
+
+    p_with_events = SimpleNamespace(
+        id=99,
+        purchase_method="advance",
+        event_id=None,
+        event=None,
+        items=[
+            SimpleNamespace(
+                id=1, item_name="Бумага офисная", item_type="товар",
+                quantity=Decimal("5"), unit="уп.", unit_price=Decimal("400.00"), total_price=Decimal("2000.00"),
+                event_id=10, event=SimpleNamespace(id=10, name="Всероссийский форум «Территория»"),
+                contractor_id=1, contractor=SimpleNamespace(id=1, name="ООО «Комус»", full_name="Общество с ограниченной ответственностью «Комус»"),
+                contractor_name=None, product=None,
+            ),
+            SimpleNamespace(
+                id=2, item_name="Трансфер участников", item_type="услуга",
+                quantity=Decimal("2"), unit="рейс", unit_price=Decimal("1250.00"), total_price=Decimal("2500.00"),
+                event_id=None, event=None,
+                contractor_id=None, contractor=None,
+                contractor_name="Индивидуальный предприниматель Сидоров С.С.", product=None,
+            ),
+        ],
+    )
+    adv_ctx = build_advance_events_context(p_with_events)
+    ctx = {
+        "customer_short_name": "АНО «ВСКС»",
+        "customer_signatory_name_genitive": "Козееву Е.В.",
+        "initiator_role": "Руководитель",
+        "initiator_name": "Иванов И.И.",
+        "doc_kind": "advance",
+        "today": "23.12.2026",
+        "subject": "Расходы на форум",
+        "contract_price_num": "4 500,00",
+        "contract_price_words": "четыре тысячи пятьсот рублей 00 копеек",
+        "responsible_person": "Петров П.П.",
+        "service_deadline_date": "31.12.2026",
+        "feo_path": "Мероприятия",
+        "subsidy_name": "ФАДМ 2026",
+        "contractors_list": "ООО «Комус», Индивидуальный предприниматель Сидоров С.С.",
+        "receipts_table": "",
+        "receipts_list": "",
+        "items": [],
+        **adv_ctx,
+    }
+    tpl = DocxTemplate(BytesIO(norm_tpl))
+    from app.services.documents.blank_placeholders import render_docx
+    render_docx(tpl, ctx)
+    buf = BytesIO()
+    tpl.save(buf)
+    raw = strip_template_legend(_strip_word_comments(buf.getvalue()))
+    doc = docx.Document(BytesIO(raw))
+    full_text = "\n".join(p.text for p in doc.paragraphs if p.text.strip())
+
+    assert "Мероприятие: Всероссийский форум «Территория»" in full_text
+    assert "[Товар] Бумага офисная" in full_text
+    assert "Общество с ограниченной ответственностью «Комус»" in full_text
+    assert "Итого по мероприятию «Всероссийский форум «Территория»»: 2 000,00 руб." in full_text
+    assert "Без мероприятия" in full_text
+    assert "[Услуга] Трансфер участников" in full_text
+    assert "Индивидуальный предприниматель Сидоров С.С." in full_text
+    assert "Итого (Без мероприятия): 2 500,00 руб." in full_text
+
+    # Без мероприятий: аккуратный список с типом и контрагентом, без заголовка «Мероприятие:»/«Без мероприятия»
+    p_no_events = SimpleNamespace(
+        id=100,
+        purchase_method="advance",
+        event_id=None,
+        event=None,
+        items=[
+            SimpleNamespace(
+                id=3, item_name="Ноутбук", item_type="товар",
+                quantity=Decimal("1"), unit="шт.", unit_price=Decimal("50000.00"), total_price=Decimal("50000.00"),
+                event_id=None, event=None,
+                contractor_id=1, contractor=SimpleNamespace(id=1, name="ООО «Озон»", full_name="Общество с ограниченной ответственностью «Интернет Решения»"),
+                contractor_name=None, product=None,
+            ),
+        ],
+    )
+    adv_no_ev = build_advance_events_context(p_no_events)
+    ctx_no_ev = {**ctx, **adv_no_ev}
+    tpl2 = DocxTemplate(BytesIO(norm_tpl))
+    render_docx(tpl2, ctx_no_ev)
+    buf2 = BytesIO()
+    tpl2.save(buf2)
+    raw2 = strip_template_legend(_strip_word_comments(buf2.getvalue()))
+    doc2 = docx.Document(BytesIO(raw2))
+    text_no_ev = "\n".join(p.text for p in doc2.paragraphs if p.text.strip())
+
+    assert "[Товар] Ноутбук" in text_no_ev
+    assert "Общество с ограниченной ответственностью «Интернет Решения»" in text_no_ev
+    assert "Мероприятие:" not in text_no_ev
+    assert "Без мероприятия" not in text_no_ev

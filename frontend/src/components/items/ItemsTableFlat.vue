@@ -277,6 +277,7 @@
           </td>
           <td v-if="events && events.length" style="min-width:220px">
             <v-autocomplete
+              v-if="eventPerItem"
               :model-value="item.event_id ?? null"
               :items="events"
               item-title="name" item-value="id"
@@ -290,6 +291,21 @@
                 <span class="full-wrap-selection">{{ sel.raw?.name || sel.title }}</span>
               </template>
             </v-autocomplete>
+            <div v-else class="d-flex align-center justify-space-between ga-1 my-1">
+              <span class="text-caption text-medium-emphasis" style="white-space:normal;line-height:1.3">
+                {{ defaultEventName ? `как в шапке (${defaultEventName})` : 'как в шапке (не выбрано)' }}
+              </span>
+              <v-btn
+                v-if="!readonly"
+                size="x-small"
+                variant="text"
+                color="primary"
+                density="compact"
+                @click="emit('enable-event-per-item')"
+              >
+                Выбрать своё
+              </v-btn>
+            </div>
           </td>
           <td v-if="showContractorColumn" :style="{ ...resizeStyle('contractor'), minWidth: '280px' }">
             <v-autocomplete
@@ -652,6 +668,7 @@ const props = defineProps<{
   showNeededDate?: boolean
   events?: EventOption[]
   defaultEventId?: number | null
+  eventPerItem?: boolean
   contractors: Contractor[]
   contractorLookupLoading: Record<number, boolean>
   selectedItemIdxs: number[]
@@ -806,6 +823,7 @@ const emit = defineEmits<{
   'item-pick-unallocated': [idx: number, parentId: number | null]
   'item-type-change': [idx: number, val: string]
   'item-event-change': [idx: number, val: number | null]
+  'enable-event-per-item': []
   'items-changed': []
   'planned-item-created': []
   'planned-item-deleted': []

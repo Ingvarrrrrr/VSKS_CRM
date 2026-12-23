@@ -333,6 +333,7 @@
           :subsidy-name="props.subsidyName"
           :events="props.events"
           :default-event-id="props.defaultEventId"
+          :event-per-item="props.eventPerItem"
           :show-vat-columns-in-expand-row="showVatColumnsInExpandRow"
           :show-contractor-column="showContractorColumn"
           :vat-mode="props.vatMode || 'uniform'"
@@ -391,6 +392,7 @@
           @item-pick-unallocated="pickUnallocatedForItem"
           @item-type-change="onItemTypeChange"
           @item-event-change="onItemEventChange"
+          @enable-event-per-item="emit('enable-event-per-item')"
           @update-contract-field="updateContractField"
           @contract-vat-change="onContractVatRateChange"
           @update-accepted-field="updateAcceptedField"
@@ -450,6 +452,7 @@
           :subsidy-name="props.subsidyName"
           :events="props.events"
           :default-event-id="props.defaultEventId"
+          :event-per-item="props.eventPerItem"
           :unit-options="UNIT_OPTIONS"
           :vat-rate-options="VAT_RATE_OPTIONS"
           :is-over-budget="isOverBudget"
@@ -486,6 +489,7 @@
           @item-pick-unallocated="pickUnallocatedForItem"
           @item-type-change="onItemTypeChange"
           @item-event-change="onItemEventChange"
+          @enable-event-per-item="emit('enable-event-per-item')"
           @items-changed="emitUpdate"
           @planned-item-created="emit('planned-item-created')"
           @planned-item-deleted="emit('planned-item-deleted')"
@@ -536,6 +540,7 @@
           :subsidy-name="props.subsidyName"
           :events="props.events"
           :default-event-id="props.defaultEventId"
+          :event-per-item="props.eventPerItem"
           :unit-options="UNIT_OPTIONS"
           :vat-rate-options="VAT_RATE_OPTIONS"
           :resize-style="resizeStyle"
@@ -574,6 +579,7 @@
           @item-pick-unallocated="pickUnallocatedForItem"
           @item-type-change="onItemTypeChange"
           @item-event-change="onItemEventChange"
+          @enable-event-per-item="emit('enable-event-per-item')"
           @items-changed="emitUpdate"
           @planned-item-created="emit('planned-item-created')"
           @planned-item-deleted="emit('planned-item-deleted')"
@@ -1176,6 +1182,7 @@ const props = withDefaults(defineProps<{
   contractors?: Contractor[]                 // Phase 26-JJ: shared contractors state from parent
   events?: EventOption[]
   defaultEventId?: number | null
+  eventPerItem?: boolean
   // F-PIF1/F-PIF2: per-item FEO selector props
   feoPerItem?: boolean
   level2Id?: number | null
@@ -1279,6 +1286,7 @@ const props = withDefaults(defineProps<{
   formMode: 'default',
   events: () => [],
   defaultEventId: null,
+  eventPerItem: false,
   feoPerItem: false,
   level2Id: null,
   subsidyId: null,
@@ -1422,6 +1430,7 @@ const emit = defineEmits<{
    *  владелец, сессия 2026-08-19: «где эта корзиночка?») — родитель перезагружает
    *  props.plannedItems тем же обработчиком, что и на 'planned-item-created'. */
   'planned-item-deleted': []
+  'enable-event-per-item': []
 }>()
 
 // ── Local state ──────────────────────────────────────────────────────────────

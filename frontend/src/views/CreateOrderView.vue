@@ -2689,7 +2689,7 @@ const form = reactive({
   acceptance_doc_number: '',
   acceptance_doc_date: '',
   acceptance_doc_amount: null as number | null,
-  acceptance_docs: [] as { name: string; number: string; date: string; amount: number | null; file_id?: number | null }[],
+  acceptance_docs: [] as { name: string; number: string; date: string; amount: number | null; file_id?: number | null; type?: string | null; receipt_id?: number | null; source?: string | null }[],
   payment_doc_number: '',
   payment_doc_date: '',
   payment_amount: null as number | null,
@@ -3166,7 +3166,7 @@ const selectedSubsidyName = computed((): string | null =>
   subsidies.value.find(s => s.id === form.subsidy_id)?.name ?? null
 )
 const contractors = ref<Contractor[]>([])
-const acceptanceDocs = ref<{ name: string; number: string; date: string; amount: number | null; file_id?: number | null }[]>([])
+const acceptanceDocs = ref<{ name: string; number: string; date: string; amount: number | null; file_id?: number | null; type?: string | null; receipt_id?: number | null; source?: string | null }[]>([])
 function addAcceptanceDoc() {
   acceptanceDocs.value.push({ name: '', number: '', date: '', amount: null })
 }
@@ -5148,8 +5148,14 @@ const loadPurchase = async () => {
 
   // Load acceptance docs
   acceptanceDocs.value = (data.acceptance_docs || []).map((d: any) => ({
-    name: d.name || d.type || '', number: d.number || '', date: d.date || '', amount: d.amount ? Number(d.amount) : null,
+    name: d.name || d.type || '',
+    number: d.number || '',
+    date: d.date || '',
+    amount: d.amount != null && d.amount !== '' ? Number(d.amount) : null,
     file_id: d.file_id || null,
+    ...(d.type ? { type: d.type } : {}),
+    ...(d.receipt_id != null ? { receipt_id: d.receipt_id } : {}),
+    ...(d.source ? { source: d.source } : {}),
   }))
   // Migrate legacy single fields if no acceptance_docs
   if (!acceptanceDocs.value.length && data.acceptance_doc_name) {

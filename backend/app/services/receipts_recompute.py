@@ -284,36 +284,22 @@ async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, forc
     # Phase 27.1.11 / Phase 27.1.12: helper — dedup не только по receipt_id,
     # но и по (type/name='Чек'+number+amount), включая legacy format без type
     def _is_existing_doc_for_receipt(rcpt, existing_list):
-        fd_num = rcpt.fiscal_document_number
-        amt = float(rcpt.total_sum) if rcpt.total_sum is not None else 0
-        for d in existing_list:
-            # Exact match по receipt_id
-            if d.get("receipt_id") == rcpt.id:
-                return d
-            # Phase 27.1.12: учесть legacy format где type отсутствует но name="Чек"
-            is_check_doc = (
-                d.get("type") == "Чек"
-                or (d.get("type") is None and d.get("name") == "Чек")
-            )
-            # Fallback: совпадение по (type/name)="Чек"+number+amount (legacy без receipt_id)
-            if (
-                is_check_doc
-                and str(d.get("number") or "") == str(fd_num or "")
-                and fd_num
-            ):
-                try:
-                    if abs(float(d.get("amount") or 0) - float(amt or 0)) < 0.01:
-                        return d
-                except (TypeError, ValueError):
-                    return d
-        return None
+        return _acc_docs.find_receipt_doc(
+            existing_list, rcpt.id, rcpt.fiscal_document_number, rcpt.total_sum,
+        )
 
     for r in receipts:
         existing_doc = _is_existing_doc_for_receipt(r, existing_docs)
         if existing_doc is not None:
-            # Запись уже есть — обновить receipt_id если нужно
+            # Запись уже есть — обновить receipt_id / type / source если нужно
             if not existing_doc.get("receipt_id"):
                 existing_doc["receipt_id"] = r.id
+                docs_changed = True
+            if not existing_doc.get("type"):
+                existing_doc["type"] = "Чек"
+                docs_changed = True
+            if not existing_doc.get("source"):
+                existing_doc["source"] = "receipt"
                 docs_changed = True
             # Проверим file_id
             if not existing_doc.get("file_id"):

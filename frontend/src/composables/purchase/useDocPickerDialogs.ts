@@ -27,7 +27,7 @@ type AcceptanceDocType = 'service_note_payment' | 'service_note_advance'
 export function useDocPickerDialogs(
   form: Record<string, any>,
   purchaseId: ComputedRef<number | null>,
-  acceptanceDocs: Ref<{ name: string; number: string; date: string; amount: number | null; file_id?: number | null }[]>,
+  acceptanceDocs: Ref<{ name: string; number: string; date: string; amount: number | null; file_id?: number | null; type?: string | null; receipt_id?: number | null; source?: string | null }[]>,
   orgUsersList: Ref<OrgUserLike[]>,
   loadOrgUsers: () => Promise<void>,
   currentUserId: number,
@@ -100,6 +100,9 @@ export function useDocPickerDialogs(
             date: d.date || '',
             amount: d.amount != null && d.amount !== '' ? Number(d.amount) : null,
             file_id: d.file_id || null,
+            ...(d.type ? { type: d.type } : {}),
+            ...(d.receipt_id != null ? { receipt_id: d.receipt_id } : {}),
+            ...(d.source ? { source: d.source } : {}),
           }))
         } else {
           const hasNonEmpty = acceptanceDocs.value.some(

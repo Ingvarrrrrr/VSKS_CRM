@@ -120,7 +120,7 @@ defineProps<{
   isEdit: boolean
   purchaseId: number | null
   formMode: string
-  acceptanceDocs: Array<{ name: string; number: string; date: string; amount: number | null; file_id?: number | null }>
+  acceptanceDocs: Array<{ name: string; number: string; date: string; amount: number | null; file_id?: number | null; type?: string | null; receipt_id?: number | null; source?: string | null }>
   acceptanceDocTypes: string[]
   builtinAcceptanceDocTypes: string[]
   addAcceptanceDoc: () => void

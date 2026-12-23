@@ -64,40 +64,93 @@ def _dec(v: Any) -> Optional[Decimal]:
         return None
 
 
+_DEDUP_MERGE_FIELDS = ("receipt_id", "file_id", "type", "source", "name", "date")
+
+
+def _doc_kind(d: dict) -> str:
+    """Нормализованный вид документа: type (от чеков) или name (из UI/легаси)."""
+    return str(d.get("type") or d.get("name") or "").strip().lower()
+
+
 def _doc_key(d: dict) -> tuple:
-    """Ключ дедупа — ЗЕРКАЛО app.startup.backfills._phase26_ooo_acceptance_docs_dedup
-    (type, number, round(amount, 2)). Не переиспользуется напрямую оттуда, чтобы
-    не тянуть startup-модуль как зависимость сервисного слоя — но обязана
-    остаться идентичной (см. её докстринг про «Документ 1/Документ 2» дубли)."""
+    """Ключ дедупа — (normalized_kind, number, round(amount, 2)).
+    Нормализует вид через (type or name).strip().lower(), чтобы записи
+    {'name': 'Чек', ...} (после UI) и {'type': 'Чек', ...} (после recompute)
+    всегда давали один ключ."""
     return (
-        d.get("type") or "",
-        str(d.get("number") or ""),
+        _doc_kind(d),
+        str(d.get("number") or "").strip(),
         round(float(d.get("amount") or 0), 2),
     )
 
 
+def _merge_doc_fields(target: dict, source: dict) -> None:
+    """Переносит недостающие служебные поля с дубля на оставленную запись."""
+    for field in _DEDUP_MERGE_FIELDS:
+        if not target.get(field) and source.get(field):
+            target[field] = source.get(field)
+
+
+def find_receipt_doc(docs: list, receipt_id: Any, fd_num: Any, amount: Any) -> Optional[dict]:
+    """Найти в acceptance_docs запись, соответствующую чеку:
+    сначала по exact receipt_id, затем fallback для legacy/UI-записи без
+    receipt_id по виду 'Чек' (type или name), номеру ФД и сумме."""
+    for d in docs or []:
+        if isinstance(d, dict) and d.get("receipt_id") == receipt_id:
+            return d
+    fd_str = str(fd_num or "").strip()
+    if not fd_str:
+        return None
+    amt_val = float(amount or 0)
+    for d in docs or []:
+        if not isinstance(d, dict) or d.get("receipt_id"):
+            continue
+        if _doc_kind(d) == "чек" and str(d.get("number") or "").strip() == fd_str:
+            try:
+                if abs(float(d.get("amount") or 0) - amt_val) < 0.01:
+                    return d
+            except (TypeError, ValueError):
+                return d
+    return None
+
+
 def dedup(docs: list) -> list:
-    """Убрать дубли по (type, number, amount) — дубль считается только при
-    непустом number (пустой number = легаси-запись без идентификатора, не
-    дедуплицируется вслепую). При обнаружении дубля с file_id, отсутствующим
-    у уже сохранённой (kept) записи — file_id переносится на неё, чтобы не
-    потерять привязку файла. Порядок сохранённых записей не меняется."""
-    seen: set = set()
+    """Убрать дубли по receipt_id (даже при пустом number) и по (kind, number,
+    amount) при непустом number. При схлопывании дубля переносит недостающие
+    служебные поля (receipt_id, file_id, type, source, name, date) на kept."""
+    seen_keys: dict[tuple, dict] = {}
+    seen_receipt_ids: dict[Any, dict] = {}
     kept: list = []
     for d in docs:
         if not isinstance(d, dict):
             kept.append(d)
             continue
         key = _doc_key(d)
-        if key in seen and key[1] != "":
-            if d.get("file_id"):
-                for k in kept:
-                    if isinstance(k, dict) and _doc_key(k) == key and not k.get("file_id"):
-                        k["file_id"] = d.get("file_id")
-                        break
+        rid = d.get("receipt_id")
+        has_rid = rid is not None and rid != ""
+
+        target: Optional[dict] = None
+        if has_rid and rid in seen_receipt_ids:
+            target = seen_receipt_ids[rid]
+        elif key[1] != "" and key in seen_keys:
+            candidate = seen_keys[key]
+            c_rid = candidate.get("receipt_id")
+            if not (has_rid and c_rid is not None and c_rid != "" and c_rid != rid):
+                target = candidate
+
+        if target is not None:
+            _merge_doc_fields(target, d)
+            merged_rid = target.get("receipt_id")
+            if merged_rid is not None and merged_rid != "":
+                seen_receipt_ids.setdefault(merged_rid, target)
             continue
-        seen.add(key)
-        kept.append(d)
+
+        entry = dict(d)
+        if key[1] != "":
+            seen_keys.setdefault(key, entry)
+        if has_rid:
+            seen_receipt_ids[rid] = entry
+        kept.append(entry)
     return kept
 
 

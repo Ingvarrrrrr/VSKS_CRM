@@ -193,7 +193,7 @@ import { useDisplay } from 'vuetify'
 import { ACCEPTANCE_DOC_META_KEY, type AcceptanceDocDisplayMeta } from '@/composables/purchase/useDocPickerDialogs'
 import { formatReceiptDate, formatReceiptSum, hasReceiptMeta, type ReceiptFileMeta } from '@/utils/formatReceiptFile'
 
-type AcceptanceDocRow = { name: string; number: string; date: string; amount: number | null; file_id?: number | null }
+type AcceptanceDocRow = { name: string; number: string; date: string; amount: number | null; file_id?: number | null; type?: string | null; receipt_id?: number | null; source?: string | null }
 
 const docPickerOpen = defineModel<boolean>('docPickerOpen', { default: false })
 const acceptanceOpen = defineModel<boolean>('acceptanceOpen', { default: false })

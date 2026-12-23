@@ -377,46 +377,39 @@ async def _create_receipt_with_items(
         }
         existing_docs = list(p.acceptance_docs or [])
 
-        def _is_same_receipt_doc(d, rcpt_id, fd_num, amt):
-            if d.get("receipt_id") == rcpt_id:
-                return True
-            # Phase 27.1.12: учесть legacy format где type отсутствует но name="Чек"
-            is_check_doc = (
-                d.get("type") == "Чек"
-                or (d.get("type") is None and d.get("name") == "Чек")
-            )
-            # Fallback: совпадение по (type/name)="Чек"+number+amount (legacy без receipt_id)
-            if (
-                is_check_doc
-                and str(d.get("number") or "") == str(fd_num or "")
-                and fd_num
-            ):
-                try:
-                    return abs(float(d.get("amount") or 0) - float(amt or 0)) < 0.01
-                except (TypeError, ValueError):
-                    return True  # number совпал — считаем дубликатом
-            return False
-
         rcpt_id = receipt.id
         fd_num = receipt.fiscal_document_number
         amt = float(receipt.total_sum) if receipt.total_sum is not None else 0
 
-        if not any(_is_same_receipt_doc(d, rcpt_id, fd_num, amt) for d in existing_docs):
+        matched_doc = _acc_docs.find_receipt_doc(existing_docs, rcpt_id, fd_num, amt)
+        if matched_doc is None:
             # ПРАВИЛО №6: единственный писатель acceptance_docs —
             # app.services.acceptance_docs (add_doc делает append + dedup + flag_modified).
             _acc_docs.add_doc(p, new_doc)
             changed = True
         else:
-            # Обновить file_id в уже существующей записи, если он был NULL
+            # Обновить служебные поля в уже существующей записи, если они отсутствуют
+            docs_changed = False
             updated_docs = []
             for d in existing_docs:
-                if d.get("receipt_id") == receipt.id and d.get("file_id") is None and pf_id is not None:
+                if d is matched_doc:
                     d = dict(d)
-                    d["file_id"] = pf_id
-                    changed = True
+                    if not d.get("receipt_id"):
+                        d["receipt_id"] = receipt.id
+                        docs_changed = True
+                    if not d.get("type"):
+                        d["type"] = "Чек"
+                        docs_changed = True
+                    if not d.get("source"):
+                        d["source"] = "receipt"
+                        docs_changed = True
+                    if d.get("file_id") is None and pf_id is not None:
+                        d["file_id"] = pf_id
+                        docs_changed = True
                 updated_docs.append(d)
-            if updated_docs != existing_docs:
+            if docs_changed:
                 _acc_docs.replace_docs(p, updated_docs)
+                changed = True
 
         from app.services.purchase_money_writer import recalc_purchase_money
         await recalc_purchase_money(db, p, force_plan=True)

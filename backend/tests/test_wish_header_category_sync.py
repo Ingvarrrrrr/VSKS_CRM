@@ -83,22 +83,28 @@ async def test_patch_execution_header_category_change_moves_items_and_plan(
     item_with_manual_plan = WishItem(
         wish_id=w.id, item_name="Запчасть из плана",
         quantity=1, unit_price=5000, total_price=5000,
-        feo_category_id=cat_a.id, feo_planned_item_id=fpi_manual.id,
+        feo_category_id=cat_a.id, feo_planned_item_id=fpi_manual.id, from_plan=True,
+    )
+    item_manual_chosen = WishItem(
+        wish_id=w.id, item_name="Выбранная вручную из плана",
+        quantity=1, unit_price=2000, total_price=2000,
+        feo_category_id=cat_a.id, feo_planned_item_id=fpi_manual.id, from_plan=False,
     )
     item_with_auto_plan = WishItem(
         wish_id=w.id, item_name="Запчасть для трактора",
         quantity=1, unit_price=4000, total_price=4000,
-        feo_category_id=cat_a.id, feo_planned_item_id=fpi_auto.id,
+        feo_category_id=cat_a.id, feo_planned_item_id=fpi_auto.id, from_plan=False,
     )
     item_without_plan = WishItem(
         wish_id=w.id, item_name="Канцтовары",
         quantity=1, unit_price=1000, total_price=1000,
         feo_category_id=cat_a.id,
     )
-    db_session.add_all([item_with_manual_plan, item_with_auto_plan, item_without_plan])
+    db_session.add_all([item_with_manual_plan, item_manual_chosen, item_with_auto_plan, item_without_plan])
     await db_session.commit()
     await db_session.refresh(w)
     await db_session.refresh(item_with_manual_plan)
+    await db_session.refresh(item_manual_chosen)
     await db_session.refresh(item_with_auto_plan)
     await db_session.refresh(item_without_plan)
 
@@ -118,16 +124,20 @@ async def test_patch_execution_header_category_change_moves_items_and_plan(
 
     await db_session.refresh(w)
     await db_session.refresh(item_with_manual_plan)
+    await db_session.refresh(item_manual_chosen)
     await db_session.refresh(item_with_auto_plan)
     await db_session.refresh(item_without_plan)
     await db_session.refresh(fpi_manual)
     await db_session.refresh(fpi_auto)
 
     assert w.feo_category_id == cat_b.id
-    assert item_with_manual_plan.feo_category_id == cat_a.id, "позиция из предсуществующего плана не переезжает за шапкой"
+    assert item_with_manual_plan.feo_category_id == cat_a.id, "позиция из плана (from_plan=True) не переезжает за шапкой"
     assert fpi_manual.feo_category_id == cat_a.id
     assert fpi_manual.is_active is True
     assert item_with_manual_plan.feo_planned_item_id == fpi_manual.id
+
+    assert item_manual_chosen.feo_category_id == cat_b.id, "позиция с from_plan=False переезжает за шапкой"
+    assert item_manual_chosen.feo_planned_item_id is None, "предсуществующая плановая позиция отвязывается"
 
     assert item_with_auto_plan.feo_category_id == cat_b.id, "позиция с авто-планом переезжает за шапкой"
     assert fpi_auto.is_active is False, "старая авто-плановая позиция отменена"

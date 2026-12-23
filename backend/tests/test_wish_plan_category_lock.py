@@ -91,7 +91,7 @@ async def test_header_category_locked_when_all_items_on_plan(client, db_session,
     await db_session.flush()
     wi = WishItem(
         wish_id=w.id, item_name="Перчатки", quantity=1, unit_price=1000, total_price=1000,
-        feo_category_id=cat_a.id, feo_planned_item_id=fpi.id,
+        feo_category_id=cat_a.id, feo_planned_item_id=fpi.id, from_plan=True,
     )
     db_session.add(wi)
     await db_session.commit()
@@ -132,7 +132,7 @@ async def test_mixed_wish_header_change_keeps_plan_item_category(client, db_sess
     await db_session.flush()
     item_plan = WishItem(
         wish_id=w.id, item_name="Перчатки", quantity=1, unit_price=1000, total_price=1000,
-        feo_category_id=cat_a.id, feo_planned_item_id=fpi.id,
+        feo_category_id=cat_a.id, feo_planned_item_id=fpi.id, from_plan=True,
     )
     item_manual = WishItem(
         wish_id=w.id, item_name="Канцтовары", quantity=1, unit_price=500, total_price=500,
@@ -186,7 +186,7 @@ async def test_patch_execution_item_category_change_rejected_for_plan_item(
     await db_session.flush()
     item = WishItem(
         wish_id=w.id, item_name="Перчатки", quantity=1, unit_price=1000, total_price=1000,
-        feo_category_id=cat_plan.id, feo_planned_item_id=fpi.id,
+        feo_category_id=cat_plan.id, feo_planned_item_id=fpi.id, from_plan=True,
     )
     db_session.add(item)
     await db_session.commit()
@@ -236,7 +236,7 @@ async def test_put_wish_non_draft_item_category_change_rejected_for_plan_item(
     await db_session.flush()
     item = WishItem(
         wish_id=w.id, item_name="Перчатки", quantity=1, unit_price=1000, total_price=1000,
-        feo_category_id=cat_plan.id, feo_planned_item_id=fpi.id,
+        feo_category_id=cat_plan.id, feo_planned_item_id=fpi.id, from_plan=True,
     )
     db_session.add(item)
     await db_session.commit()

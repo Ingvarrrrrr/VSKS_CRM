@@ -15,6 +15,7 @@ import { apiFetch } from '@/api'
 import type { FeoNode } from '@/composables/useFeoLeaves'
 import type { FeoPlanPosition, FeoPlanSelection } from '@/composables/useFeoPlannedResiduals'
 import type { ToastType } from '@/composables/useToast'
+import { isItemFeoCategoryLocked, isWishItemCategoryLockedByPlan, shouldKeepPlannedItemOnCategoryChange } from '@/utils/feoItemLock'
 
 // EditorItem is structurally identical to the parent's; kept loose here (same
 // convention as ItemsTableFlat.vue) since the parent owns the real shape.
@@ -57,6 +58,7 @@ export interface UseItemsBulkFeoDeps {
     feoPerItem?: boolean
     defaultFeoCategoryId?: number | null
     itemShape: 'purchase' | 'wish'
+    isWishStage?: boolean
     // Корректировка утверждённой субсидии через проверку (02.10.2026, backend
     // app/routers/feo_planned_items.py::create_planned_item) — контекст
     // заявки/закупки, из формы которой жмут «Создать в плане закупок»
@@ -103,24 +105,35 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
     const rows = selectedItemIdxs.value.map(idx => localItems.value[idx]).filter((r): r is EditorItem => !!r)
     const first = rows.find(r => (r.item_name || '').trim())
     const amount = rows.reduce((sum, r) => sum + (Number(r.total_price) || 0), 0)
-    return {
-      name: first?.item_name ?? null,
-      quantity: first?.quantity ?? null,
-      unit: first?.unit ?? null,
-      amount,
-    }
+    return { name: first?.item_name ?? null, quantity: first?.quantity ?? null, unit: first?.unit ?? null, amount }
   })
 
-  function openBulkFeoDialog() {
+  function _setBulkFeoDialog(open: boolean) {
     bulkFeoId.value = null
     bulkPlannedSelection.value = null
-    bulkFeoDialog.value = true
+    bulkFeoDialog.value = open
+  }
+  const openBulkFeoDialog = () => _setBulkFeoDialog(true)
+  const closeBulkFeoDialog = () => _setBulkFeoDialog(false)
+
+  function _canBulkEditItemFeo(item: EditorItem): boolean {
+    return !!item && !isItemFeoCategoryLocked(item) && !isWishItemCategoryLockedByPlan(item, !!props.isWishStage)
   }
 
-  function closeBulkFeoDialog() {
-    bulkFeoDialog.value = false
-    bulkFeoId.value = null
-    bulkPlannedSelection.value = null
+  function _clearStalePlannedOnCategoryChange(item: EditorItem, targetCategoryId: number | null) {
+    if (item.feo_planned_item_id == null || shouldKeepPlannedItemOnCategoryChange(item)) return
+    const plannedCategoryId = effectivePlannedItems.value
+      .find(p => p.kind === 'planned_item' && p.id === item.feo_planned_item_id)?.category_id
+    if (plannedCategoryId !== targetCategoryId) {
+      item.feo_planned_item_id = null
+      item.over_plan = false
+    }
+  }
+
+  function _finishBulkFeoApply() {
+    closeBulkFeoDialog()
+    selectedItemIdxs.value = []
+    emitUpdate()
   }
 
   function applyBulkFeo() {
@@ -133,39 +146,37 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
     const planned = bulkPlannedSelection.value
     for (const idx of selectedItemIdxs.value) {
       const item = localItems.value[idx]
-      if (item) {
-        item.feo_node_id = bulkFeoId.value
-        item.feo_category_id = isLeaf ? bulkFeoId.value : null
-        // F-PLAN: массовое назначение плановой позиции — только когда выбрана явно в диалоге.
-        if (planned) {
-          if (planned.kind === 'planned_item') {
-            item.feo_planned_item_id = planned.id
-            // Дефект 1 (владелец, 2026-09-16): поиск по всей субсидии в
-            // FeoPlannedItemsSelect позволяет выбрать плановую позицию ВНЕ дерева,
-            // выбранного выше в этом же диалоге (bulkFeoId) — категория позиции
-            // обязана последовать за плановой (тот же приём, что и в
-            // useItemsFeo.ts::onItemPlannedChange), иначе сохранение расходится
-            // с check_planned_item_category_link на бэке.
-            const plannedCategoryId = effectivePlannedItems.value
-              .find(p => p.kind === 'planned_item' && p.id === planned.id)?.category_id
-            if (plannedCategoryId != null) {
-              item.feo_node_id = plannedCategoryId
-              item.feo_category_id = plannedCategoryId
-            }
-          } else {
-            item.feo_planned_item_id = null
-            item.feo_category_id = planned.id
-            item.feo_node_id = planned.id
+      if (!_canBulkEditItemFeo(item)) continue
+      const newCategoryId = isLeaf ? bulkFeoId.value : null
+      item.feo_node_id = bulkFeoId.value
+      item.feo_category_id = newCategoryId
+      // F-PLAN: массовое назначение плановой позиции — только когда выбрана явно в диалоге.
+      if (planned) {
+        if (planned.kind === 'planned_item') {
+          item.feo_planned_item_id = planned.id
+          // Дефект 1 (владелец, 2026-09-16): поиск по всей субсидии в
+          // FeoPlannedItemsSelect позволяет выбрать плановую позицию ВНЕ дерева,
+          // выбранного выше в этом же диалоге (bulkFeoId) — категория позиции
+          // обязана последовать за плановой (тот же приём, что и в
+          // useItemsFeo.ts::onItemPlannedChange), иначе сохранение расходится
+          // с check_planned_item_category_link на бэке.
+          const plannedCategoryId = effectivePlannedItems.value
+            .find(p => p.kind === 'planned_item' && p.id === planned.id)?.category_id
+          if (plannedCategoryId != null) {
+            item.feo_node_id = plannedCategoryId
+            item.feo_category_id = plannedCategoryId
           }
-          item.over_plan = false
+        } else {
+          item.feo_planned_item_id = null
+          item.feo_category_id = planned.id
+          item.feo_node_id = planned.id
         }
+        item.over_plan = false
+      } else {
+        _clearStalePlannedOnCategoryChange(item, newCategoryId)
       }
     }
-    bulkFeoDialog.value = false
-    bulkFeoId.value = null
-    bulkPlannedSelection.value = null
-    selectedItemIdxs.value = []
-    emitUpdate()
+    _finishBulkFeoApply()
   }
 
   async function applyBulkUnallocated(parentId: number | null) {
@@ -182,15 +193,12 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
       injectUnallocatedNode(cat)
       for (const idx of selectedItemIdxs.value) {
         const item = localItems.value[idx]
-        if (item) {
-          item.feo_node_id = cat.id
-          item.feo_category_id = cat.id
-        }
+        if (!_canBulkEditItemFeo(item)) continue
+        _clearStalePlannedOnCategoryChange(item, cat.id)
+        item.feo_node_id = cat.id
+        item.feo_category_id = cat.id
       }
-      bulkFeoDialog.value = false
-      bulkFeoId.value = null
-      selectedItemIdxs.value = []
-      emitUpdate()
+      _finishBulkFeoApply()
     } catch (e: any) {
       showSnack(e?.payload?.message || e?.message || 'Ошибка получения категории «Не определена»', 'error')
     } finally {
@@ -231,13 +239,8 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
     return _unlinkedCandidates.value.filter(({ it }) => !it.over_plan).map(({ it }) => it)
   })
 
-  function _pluralRu(n: number, [one, few, many]: [string, string, string]): string {
-    const mod10 = n % 10
-    const mod100 = n % 100
-    if (mod10 === 1 && mod100 !== 11) return one
-    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few
-    return many
-  }
+  const _pluralRu = (n: number, [one, few, many]: [string, string, string]): string =>
+    n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many
 
   const itemsMissingPlanWord = computed(() => _pluralRu(itemsMissingPlan.value.length, ['позиция', 'позиции', 'позиций']))
 
@@ -268,12 +271,8 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
   // пересчёт needPlanRows (тот — computed, пересоздаёт объекты строк при каждом
   // изменении localItems).
   const rowItemTypeOverrides = reactive<Record<number, string | null>>({})
-  function setRowItemType(idx: number, value: string | null) {
-    rowItemTypeOverrides[idx] = value
-  }
-  function setAllItemType(value: string | null) {
-    for (const { idx } of _unlinkedCandidates.value) rowItemTypeOverrides[idx] = value
-  }
+  const setRowItemType = (idx: number, value: string | null) => { rowItemTypeOverrides[idx] = value }
+  const setAllItemType = (value: string | null) => { for (const { idx } of _unlinkedCandidates.value) rowItemTypeOverrides[idx] = value }
 
   const needPlanRows = computed((): PlanCreateRow[] =>
     _unlinkedCandidates.value
@@ -287,23 +286,13 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
         // ниже больше не привязывает к ней и не пропускает создание — каждая строка получает
         // свою отдельную плановую позицию (allow_duplicate_name), одноимённые не объединяются.
         const dup = (effectivePlannedItems.value || []).find(p =>
-          p.kind === 'planned_item'
-          && p.category_id === categoryId
-          && _normalizePlanName(p.name) === _normalizePlanName(name)
+          p.kind === 'planned_item' && p.category_id === categoryId && _normalizePlanName(p.name) === _normalizePlanName(name)
         )
         const itemType = idx in rowItemTypeOverrides ? rowItemTypeOverrides[idx] : defaultItemTypeFor(it)
         return {
-          idx,
-          uid: it._uid ?? idx,
-          name,
-          quantity: it.quantity ?? null,
-          unit: it.unit || '',
-          amount: it.total_price ?? null,
-          categoryId,
-          categoryName,
-          duplicateOf: dup ? { id: dup.id, name: dup.name } : null,
-          itemType,
-          productId: it.product_id ?? null,
+          idx, uid: it._uid ?? idx, name, quantity: it.quantity ?? null, unit: it.unit || '',
+          amount: it.total_price ?? null, categoryId, categoryName,
+          duplicateOf: dup ? { id: dup.id, name: dup.name } : null, itemType, productId: it.product_id ?? null,
         } as PlanCreateRow
       })
       .filter((r): r is PlanCreateRow => r != null)
@@ -342,10 +331,14 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
     createPlannedBulkProgress.total = 0
     createPlannedBulkDialog.value = true
   }
+  const closeCreatePlannedBulkDialog = () => { if (!createPlannedBulkLoading.value) createPlannedBulkDialog.value = false }
 
-  function closeCreatePlannedBulkDialog() {
-    if (createPlannedBulkLoading.value) return
-    createPlannedBulkDialog.value = false
+  function _pulseRowById(domId: string) {
+    const el = document.getElementById(domId)
+    if (!el) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el.classList.add('plan-bulk-row-pulse')
+    setTimeout(() => el.classList.remove('plan-bulk-row-pulse'), 3000)
   }
 
   // Дефект 2, п.3 (владелец, 2026-08-20): клик по заблокированной кнопке «Создать в плане
@@ -357,12 +350,7 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
   // ItemsTableStages (см. соответствующие файлы).
   function highlightMissingCategoryForPlan() {
     const first = itemsMissingCategoryForPlan.value[0]
-    if (!first) return
-    const el = document.getElementById(`item-row-${first.uid}`)
-    if (!el) return
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    el.classList.add('plan-bulk-row-pulse')
-    setTimeout(() => el.classList.remove('plan-bulk-row-pulse'), 3000)
+    if (first) _pulseRowById(`item-row-${first.uid}`)
   }
 
   // Жалоба владельца (29.09, п.3): «Не указан тип: N · показать» рядом с
@@ -372,12 +360,7 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
   // а не на карточках/строках таблицы позиций под диалогом.
   function highlightMissingTypeRow() {
     const first = missingTypeRows.value[0]
-    if (!first) return
-    const el = document.getElementById(`plan-bulk-type-row-${first.uid}`)
-    if (!el) return
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    el.classList.add('plan-bulk-row-pulse')
-    setTimeout(() => el.classList.remove('plan-bulk-row-pulse'), 3000)
+    if (first) _pulseRowById(`plan-bulk-type-row-${first.uid}`)
   }
 
   // Дедуп — строго точное совпадение имени после нормализации (trim + схлопывание
@@ -426,20 +409,14 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
         const created = await apiFetch<{ id: number }>(_ctxUrl, {
           method: 'POST',
           body: JSON.stringify({
-            feo_category_id: row.categoryId,
-            name: row.name,
-            quantity: row.quantity,
-            unit: row.unit || null,
-            amount: row.amount,
-            allow_duplicate_name: true,
+            feo_category_id: row.categoryId, name: row.name, quantity: row.quantity,
+            unit: row.unit || null, amount: row.amount, allow_duplicate_name: true,
             // Тип (владелец, 29.09, п.3) — записывается и в плановую позицию
             // (FeoPlannedItem.item_type), и, «как в К5», в товар каталога, если
             // у него тип пуст (sync_product_kind=true → apply_item_type_to_product
             // на бэке, тот же путь, что и у диалога «Новая плановая позиция» —
             // ПРАВИЛО №6, второй механизм записи типа не заводим).
-            item_type: row.itemType,
-            product_id: row.productId,
-            sync_product_kind: true,
+            item_type: row.itemType, product_id: row.productId, sync_product_kind: true,
           }),
         })
         item.feo_planned_item_id = created.id
@@ -453,10 +430,7 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
         createPlannedBulkProgress.done += 1
       }
     }
-    if (anyChanged) {
-      emitUpdate()
-      emit('planned-item-created')
-    }
+    if (anyChanged) { emitUpdate(); emit('planned-item-created') }
     createPlannedBulkLoading.value = false
     const failCount = createPlannedBulkFailures.value.length
     // Дефект 2, п.4 (владелец): ОДИН тост на весь прогон, не по одному на позицию.
@@ -464,10 +438,7 @@ export function useItemsBulkFeo(deps: UseItemsBulkFeoDeps) {
       createPlannedBulkDialog.value = false
       showSnack(`Плановые позиции созданы: ${rows.length}`)
     } else {
-      showSnack(
-        `Готово ${rows.length - failCount} из ${rows.length}. Не удалось: ${createPlannedBulkFailures.value.join('; ')}`,
-        'error'
-      )
+      showSnack(`Готово ${rows.length - failCount} из ${rows.length}. Не удалось: ${createPlannedBulkFailures.value.join('; ')}`, 'error')
       // Диалог не закрываем — пусть видно, что не получилось; успевшие позиции уже привязаны.
     }
   }

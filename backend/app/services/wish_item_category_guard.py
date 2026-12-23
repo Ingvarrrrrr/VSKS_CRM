@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.feo_planned_item import FeoPlannedItem
 from app.models.wish_item import WishItem
+from app.services.feo_item_lock import is_item_feo_locked
 
 CATEGORY_FROM_PLAN_MESSAGE = (
     "Категория позиции берётся из плановой позиции плана закупок — изменить "
@@ -65,26 +66,17 @@ def _get_loaded_planned_item(item):
 
 
 def is_wish_item_plan_locked(item) -> bool:
-    """True — позиция заявки привязана к предсуществующей позиции Плана закупок
-    (загружена из плана `from_plan=True` ИЛИ привязана к не-автосозданной
-    `FeoPlannedItem` с `auto_created=False`). Если `FeoPlannedItem` была создана
-    автоматически при согласовании самой заявки (`auto_created=True` и `from_plan=False`),
-    категория позиции НЕ заблокирована планом."""
-    if getattr(item, "from_plan", False):
-        return True
-    if getattr(item, "feo_planned_item_id", None) is None:
-        return False
-    planned = _get_loaded_planned_item(item)
-    if planned is not None and getattr(planned, "auto_created", False):
-        return False
-    if getattr(item, "planned_item_auto_created", False):
-        return False
-    return True
+    """True — позиция заявки реально загружена из Плана закупок (`from_plan=True`).
+    Единственный источник истины (Правило №6) — `feo_item_lock.is_item_feo_locked`,
+    ровно как для PurchaseItem. Наличие `feo_planned_item_id` при `from_plan=False`
+    (ни автосозданной при согласовании, ни выбранной вручную) категорию ФЭО
+    не блокирует."""
+    return is_item_feo_locked(item)
 
 
 def wish_items_all_plan_linked(items, *, is_advance_report: bool = False) -> bool:
-    """True — у заявки есть позиции И ВСЕ они заблокированы предсуществующим
-    планом закупок (`is_wish_item_plan_locked`). Пустой список позиций — False.
+    """True — у заявки есть позиции И ВСЕ они заблокированы планом закупок
+    (`is_wish_item_plan_locked`, т.е. `from_plan=True`). Пустой список позиций — False.
     Для авансовых отчётов (is_advance_report=True) всегда False."""
     if is_advance_report:
         return False
@@ -97,15 +89,53 @@ def wish_items_all_plan_linked(items, *, is_advance_report: bool = False) -> boo
 async def assert_wish_item_category_from_plan(
     db: AsyncSession, item: WishItem, new_feo_category_id: Optional[int], *, is_advance_report: bool = False,
 ) -> None:
-    """422, если у `item` задан feo_planned_item_id, привязанный к предсуществующему
-    плану закупок (не auto_created или при from_plan=True), а `new_feo_category_id`
-    отличается от текущей feo_category_id этой плановой позиции."""
-    if is_advance_report or item.feo_planned_item_id is None:
+    """422, если позиция загружена из плана (`from_plan=True`), имеет `feo_planned_item_id`,
+    а `new_feo_category_id` отличается от текущей `feo_category_id` этой плановой позиции."""
+    if is_advance_report or not is_wish_item_plan_locked(item) or item.feo_planned_item_id is None:
         return
     planned = await db.get(FeoPlannedItem, item.feo_planned_item_id)
     if planned is None:
         return
-    if planned.auto_created and not getattr(item, "from_plan", False):
-        return
     if planned.feo_category_id != new_feo_category_id:
         raise HTTPException(status_code=422, detail=CATEGORY_FROM_PLAN_MESSAGE)
+
+
+async def detach_mismatched_planned_item(
+    db: AsyncSession,
+    item: WishItem,
+    effective_category_id: Optional[int] = None,
+    *,
+    is_advance_report: bool = False,
+    preserve_auto_created: bool = True,
+) -> Optional[int]:
+    """Если позиция НЕ из плана (`from_plan=False`), не авансовый отчёт и её
+    `feo_planned_item_id` относится к другой категории ФЭО, отвязывает его
+    (`feo_planned_item_id = None`, `over_plan = False`), чтобы в БД не оставалась
+    рассинхронизированная пара `item.feo_category_id != planned_item.feo_category_id`.
+
+    Автосозданные плановые позиции (`auto_created=True`) при `preserve_auto_created=True`
+    не сбрасываются здесь — их переносит в новую категорию
+    `replace_wish_auto_planned_items_on_category_change`.
+    """
+    if is_advance_report or is_wish_item_plan_locked(item):
+        return None
+    fpi_id = getattr(item, "feo_planned_item_id", None)
+    if fpi_id is None:
+        return None
+    planned = await db.get(FeoPlannedItem, fpi_id)
+    if planned is not None and preserve_auto_created and getattr(planned, "auto_created", False):
+        return None
+    cat_id = effective_category_id if effective_category_id is not None else getattr(item, "feo_category_id", None)
+    matches = False
+    if planned is not None and cat_id is not None:
+        if planned.feo_category_id == cat_id:
+            matches = True
+        elif hasattr(db, "execute"):
+            from app.services.purchase_feo_checks import _category_within
+            matches = await _category_within(db, planned.feo_category_id, cat_id)
+    if not matches:
+        item.feo_planned_item_id = None
+        if hasattr(item, "over_plan"):
+            item.over_plan = False
+        return fpi_id
+    return None

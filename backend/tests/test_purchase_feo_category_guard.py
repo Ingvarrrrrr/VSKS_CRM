@@ -451,9 +451,13 @@ def test_put_items_batches_multiple_items_in_one_select():
 
 
 # ---------------------------------------------------------------------------
-# 5) Заявка №264: автосозданная при согласовании заявки плановая позиция
-#    (auto_created=True, from_plan=False) НЕ блокирует смену категории ФЭО,
-#    а предсуществующая из плана (auto_created=False или from_plan=True) — блокирует.
+# 5) Единый источник истины `from_plan`:
+#    - auto_created=True, from_plan=False -> не блокирует, плановая позиция
+#      сохраняется для переноса;
+#    - auto_created=False, from_plan=False (ручная привязка, кейс №300) ->
+#      НЕ блокирует, при смене категории feo_planned_item_id отвязывается;
+#    - from_plan=True (независимо от auto_created) -> блокирует (422) и
+#      не переносится за шапкой.
 # ---------------------------------------------------------------------------
 
 def test_wish_264_auto_created_plan_item_does_not_lock_category():
@@ -468,20 +472,24 @@ def test_wish_264_auto_created_plan_item_does_not_lock_category():
     manual_fpi = SimpleNamespace(id=102, feo_category_id=1, auto_created=False)
 
     it_auto = SimpleNamespace(
-        from_plan=False, feo_planned_item_id=101, feo_category_id=1, planned_item=auto_fpi,
+        from_plan=False, feo_planned_item_id=101, feo_category_id=1, planned_item=auto_fpi, over_plan=False,
     )
     it_manual = SimpleNamespace(
-        from_plan=False, feo_planned_item_id=102, feo_category_id=1, planned_item=manual_fpi,
+        from_plan=False, feo_planned_item_id=102, feo_category_id=1, planned_item=manual_fpi, over_plan=False,
+    )
+    it_from_plan = SimpleNamespace(
+        from_plan=True, feo_planned_item_id=102, feo_category_id=1, planned_item=manual_fpi, over_plan=False,
     )
     it_from_plan_even_auto = SimpleNamespace(
-        from_plan=True, feo_planned_item_id=101, feo_category_id=1, planned_item=auto_fpi,
+        from_plan=True, feo_planned_item_id=101, feo_category_id=1, planned_item=auto_fpi, over_plan=False,
     )
 
     assert is_wish_item_plan_locked(it_auto) is False
-    assert is_wish_item_plan_locked(it_manual) is True
+    assert is_wish_item_plan_locked(it_manual) is False
+    assert is_wish_item_plan_locked(it_from_plan) is True
     assert is_wish_item_plan_locked(it_from_plan_even_auto) is True
-    assert wish_items_all_plan_linked([it_auto]) is False
-    assert wish_items_all_plan_linked([it_manual]) is True
+    assert wish_items_all_plan_linked([it_auto, it_manual]) is False
+    assert wish_items_all_plan_linked([it_from_plan]) is True
 
     class _FakeFpiGetDB:
         def __init__(self, fpis):
@@ -492,19 +500,27 @@ def test_wish_264_auto_created_plan_item_does_not_lock_category():
 
     db = _FakeFpiGetDB({101: auto_fpi, 102: manual_fpi})
 
-    # Автосозданная плановая позиция без from_plan разрешает смену категории 1 -> 2
+    # from_plan=False (как auto_created=True, так и auto_created=False) разрешает смену 1 -> 2
     asyncio.run(assert_wish_item_category_from_plan(db, it_auto, 2))
+    asyncio.run(assert_wish_item_category_from_plan(db, it_manual, 2))
 
-    # Предсуществующая плановая позиция (auto_created=False) или from_plan=True -> 422
-    with pytest.raises(HTTPException) as exc_manual:
-        asyncio.run(assert_wish_item_category_from_plan(db, it_manual, 2))
-    assert exc_manual.value.status_code == 422
+    # from_plan=True -> 422 независимо от auto_created
+    with pytest.raises(HTTPException) as exc_fp_manual:
+        asyncio.run(assert_wish_item_category_from_plan(db, it_from_plan, 2))
+    assert exc_fp_manual.value.status_code == 422
 
     with pytest.raises(HTTPException) as exc_fp:
         asyncio.run(assert_wish_item_category_from_plan(db, it_from_plan_even_auto, 2))
     assert exc_fp.value.status_code == 422
 
-    # sync_items_to_header_category переносит it_auto в новую категорию 2, но не трогает it_manual
-    asyncio.run(sync_items_to_header_category([it_auto, it_manual], 1, 2, False, db))
+    # sync_items_to_header_category:
+    # - it_auto переносится в 2 и сохраняет feo_planned_item_id=101 для последующего переноса;
+    # - it_manual переносится в 2 и отвязывает feo_planned_item_id=None;
+    # - it_from_plan остаётся в категории 1 со своей привязкой 102.
+    asyncio.run(sync_items_to_header_category([it_auto, it_manual, it_from_plan], 1, 2, False, db))
     assert it_auto.feo_category_id == 2
-    assert it_manual.feo_category_id == 1
+    assert it_auto.feo_planned_item_id == 101
+    assert it_manual.feo_category_id == 2
+    assert it_manual.feo_planned_item_id is None
+    assert it_from_plan.feo_category_id == 1
+    assert it_from_plan.feo_planned_item_id == 102

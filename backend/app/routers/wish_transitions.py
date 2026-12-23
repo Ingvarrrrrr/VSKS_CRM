@@ -625,6 +625,11 @@ async def patch_wish_execution(
                 'feo_category_id' in _fields_set
                 and item_patch.feo_category_id != wi.feo_category_id
             )
+            if _cat_changing and wi.feo_planned_item_id is not None and getattr(wi, "from_plan", False):
+                from app.services.wish_item_category_guard import assert_wish_item_category_from_plan
+                await assert_wish_item_category_from_plan(
+                    db, wi, item_patch.feo_category_id, is_advance_report=_is_advance_report,
+                )
             if 'feo_category_id' in _fields_set:
                 wi.feo_category_id = item_patch.feo_category_id
             if 'feo_planned_item_id' in _fields_set:
@@ -641,7 +646,19 @@ async def patch_wish_execution(
                                 "привязка к ней невозможна — выберите действующую или создайте новую."
                             ),
                         )
-                    if not (_is_advance_report and fpi.auto_created) and (
+                    if (
+                        item_patch.feo_planned_item_id == _old_fpi_id
+                        and _cat_changing
+                        and not _is_advance_report
+                        and not getattr(wi, "from_plan", False)
+                        and (wi.feo_category_id is None or fpi.feo_category_id != wi.feo_category_id)
+                    ):
+                        if fpi.auto_created:
+                            wi.feo_planned_item_id = item_patch.feo_planned_item_id
+                        else:
+                            wi.feo_planned_item_id = None
+                            wi.over_plan = False
+                    elif not (_is_advance_report and fpi.auto_created) and (
                         wi.feo_category_id is None or fpi.feo_category_id != wi.feo_category_id
                     ):
                         _chosen_cat_name = (await db.execute(
@@ -661,8 +678,9 @@ async def patch_wish_execution(
                                 "Выберите плановую позицию той же категории."
                             ),
                         )
-                    wi.feo_planned_item_id = item_patch.feo_planned_item_id
-                    wi.over_plan = False
+                    else:
+                        wi.feo_planned_item_id = item_patch.feo_planned_item_id
+                        wi.over_plan = False
                 else:
                     _keep_auto_fpi = False
                     if _is_advance_report and _old_fpi_id is not None:
@@ -676,9 +694,15 @@ async def patch_wish_execution(
                     _old_fpi = await db.get(FeoPlannedItem, _old_fpi_id)
                     await _deactivate_if_orphaned(db, _old_fpi)
             elif _cat_changing and wi.feo_planned_item_id is not None:
-                from app.services.wish_item_category_guard import assert_wish_item_category_from_plan
+                from app.services.wish_item_category_guard import (
+                    assert_wish_item_category_from_plan,
+                    detach_mismatched_planned_item,
+                )
                 await assert_wish_item_category_from_plan(
                     db, wi, wi.feo_category_id, is_advance_report=_is_advance_report,
+                )
+                await detach_mismatched_planned_item(
+                    db, wi, wi.feo_category_id, is_advance_report=_is_advance_report, preserve_auto_created=True,
                 )
             if _cat_changing:
                 from app.services.payroll_category_guard import assert_no_goods_in_payroll

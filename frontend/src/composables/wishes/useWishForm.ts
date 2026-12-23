@@ -17,7 +17,7 @@ import { ACTIONS } from '@/constants/permissionActions'
 import { useFeoPlannedResiduals } from '@/composables/useFeoPlannedResiduals'
 import { numOrNull } from '@/utils/numberFormat'
 import { productPhotoSrc } from '@/utils/productPhoto'
-import { isWishItemCategoryLockedByPlan } from '@/utils/feoItemLock'
+import { isWishItemCategoryLockedByPlan, shouldKeepPlannedItemOnCategoryChange } from '@/utils/feoItemLock'
 import { resolveWishFeoMissingTarget } from './wishFeoMissingTarget'
 import { normalizeOkeiUnit } from '@/composables/useOkeiUnits'
 import type { WishesContext } from './useWishesContext'
@@ -285,9 +285,17 @@ export function useWishForm(deps: {
     for (const it of wishForm.value.items as any[]) {
       if (!isWishItemCategoryLockedByPlan(it, true) && !it.from_plan) {
         it.feo_category_id = newCatId
-        if (it.feo_planned_item_id != null && editingWish.value?.source !== 'advance_report') {
+        it.feo_node_id = newCatId
+        if (
+          it.feo_planned_item_id != null
+          && editingWish.value?.source !== 'advance_report'
+          && !shouldKeepPlannedItemOnCategoryChange(it)
+        ) {
           const plannedRow = wishPlannedResiduals.value?.find(p => p.kind === 'planned_item' && p.id === it.feo_planned_item_id)
-          if (plannedRow && plannedRow.category_id !== newCatId) {
+          const matches = plannedRow != null && (
+            plannedRow.category_id === newCatId || (plannedRow.ancestor_ids || []).includes(newCatId)
+          )
+          if (plannedRow ? !matches : (wishPlannedResiduals.value?.length ?? 0) > 0) {
             it.feo_planned_item_id = null
             it.over_plan = false
           }
@@ -298,6 +306,25 @@ export function useWishForm(deps: {
 
   const wishFeoPerItemDisableDialog = ref(false)
   const wishFeoPerItemDisableCount = ref(0)
+  function _applySingleCategoryToNonPlanItem(it: any, targetCatId: number | null) {
+    if (it.from_plan) return
+    it.feo_category_id = targetCatId
+    it.feo_node_id = targetCatId
+    if (
+      it.feo_planned_item_id != null
+      && editingWish.value?.source !== 'advance_report'
+      && !shouldKeepPlannedItemOnCategoryChange(it)
+    ) {
+      const plannedRow = wishPlannedResiduals.value?.find(p => p.kind === 'planned_item' && p.id === it.feo_planned_item_id)
+      const matches = plannedRow != null && targetCatId != null && (
+        plannedRow.category_id === targetCatId || (plannedRow.ancestor_ids || []).includes(targetCatId)
+      )
+      if (plannedRow ? !matches : (wishPlannedResiduals.value?.length ?? 0) > 0) {
+        it.feo_planned_item_id = null
+        it.over_plan = false
+      }
+    }
+  }
   function onWishFeoPerItemChange(val: boolean | null) {
     if (val) {
       if (wishFeoSelected.value != null) {
@@ -322,15 +349,11 @@ export function useWishForm(deps: {
       const onlyCatId = distinctCats.values().next().value as number
       wishFeoSelected.value = onlyCatId
       for (const it of wishForm.value.items as any[]) {
-        if (!it.from_plan) {
-          it.feo_category_id = onlyCatId
-        }
+        _applySingleCategoryToNonPlanItem(it, onlyCatId)
       }
     } else if (wishFeoSelected.value != null) {
       for (const it of wishForm.value.items as any[]) {
-        if (!it.from_plan) {
-          it.feo_category_id = wishFeoSelected.value
-        }
+        _applySingleCategoryToNonPlanItem(it, wishFeoSelected.value)
       }
     }
   }
@@ -340,11 +363,7 @@ export function useWishForm(deps: {
   }
   function confirmWishFeoPerItemDisable() {
     for (const it of wishForm.value.items as any[]) {
-      if (!it.from_plan) {
-        it.feo_category_id = wishFeoSelected.value ?? null
-        it.feo_planned_item_id = null
-        it.over_plan = false
-      }
+      _applySingleCategoryToNonPlanItem(it, wishFeoSelected.value ?? null)
     }
     wishForm.value.feo_per_item = false
     wishFeoPerItemDisableDialog.value = false
@@ -1118,15 +1137,26 @@ export function useWishForm(deps: {
       execution_deadline: wishForm.value.execution_deadline || null,
       items: meaningfulItems
         .map(({ _selectedProduct, _photo_url, _description, _description_44fz, _price_meta, price_from_catalog, ...rest }) => {
-          const plannedCatId = (rest as any).feo_planned_item_id != null
-            ? wishPlannedResiduals.value?.find(p => p.kind === 'planned_item' && p.id === (rest as any).feo_planned_item_id)?.category_id
+          const plannedRow = (rest as any).feo_planned_item_id != null
+            ? wishPlannedResiduals.value?.find(p => p.kind === 'planned_item' && p.id === (rest as any).feo_planned_item_id)
             : null
+          const plannedCatId = plannedRow?.category_id ?? null
           const itemCatId = (rest as any).feo_category_id ?? plannedCatId
           const fromPlan = !!((rest as any).from_plan)
+          const keepOnCatChange = shouldKeepPlannedItemOnCategoryChange(rest as any)
           const targetItemCatId = effectiveFeoPerItem
             ? (itemCatId ?? feo ?? null)
             : (fromPlan ? (itemCatId ?? feo ?? null) : (feo ?? null))
-          const keepPlannedItemId = (!effectiveFeoPerItem && !fromPlan && feo != null && plannedCatId != null && plannedCatId !== feo)
+          const catMatchesPlanned = plannedRow != null && targetItemCatId != null && (
+            plannedRow.category_id === targetItemCatId
+            || (plannedRow.ancestor_ids || []).includes(targetItemCatId)
+          )
+          const keepPlannedItemId = (
+            !isAdv
+            && !keepOnCatChange
+            && (rest as any).feo_planned_item_id != null
+            && (plannedRow != null ? !catMatchesPlanned : (wishPlannedResiduals.value?.length ?? 0) > 0)
+          )
             ? null
             : ((rest as any).feo_planned_item_id ?? null)
 

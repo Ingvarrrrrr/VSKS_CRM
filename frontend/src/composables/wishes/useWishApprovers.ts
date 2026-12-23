@@ -363,6 +363,10 @@ export function useWishApprovers(deps: {
           it.over_plan = Boolean(fi.over_plan)
           itemsSynced = true
         }
+        if (fi.planned_item_auto_created !== undefined && Boolean(it.planned_item_auto_created) !== Boolean(fi.planned_item_auto_created)) {
+          it.planned_item_auto_created = Boolean(fi.planned_item_auto_created)
+          itemsSynced = true
+        }
       }
       if (itemsSynced) {
         wishFormSavedSnapshot.value = wishPayloadSnapshotJson()

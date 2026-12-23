@@ -21,7 +21,10 @@ from app.auth.jwt import get_current_user
 from app.models.user import User
 from app.schemas.wishes import WishItemPatch
 from app.routers import wishes as wishes_core
-from app.services.wish_item_category_guard import assert_wish_item_category_from_plan
+from app.services.wish_item_category_guard import (
+    assert_wish_item_category_from_plan,
+    detach_mismatched_planned_item,
+)
 from app.services.payroll_category_guard import assert_no_goods_in_payroll
 
 router = APIRouter(prefix="/api/wishes", tags=["wishes"])
@@ -77,6 +80,9 @@ async def patch_wish_item(
         )
         item.feo_category_id = body.feo_category_id
         if not _is_adv_item:
+            await detach_mismatched_planned_item(
+                db, item, body.feo_category_id, is_advance_report=_is_adv_item, preserve_auto_created=True,
+            )
             from app.services.feo_effective_category import replace_wish_auto_planned_items_on_category_change
             await replace_wish_auto_planned_items_on_category_change(db, wish, _old_snapshot)
         if _is_adv_item:

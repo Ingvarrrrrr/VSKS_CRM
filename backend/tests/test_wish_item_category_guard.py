@@ -43,7 +43,7 @@ async def test_guard_blocks_mismatched_category(db_session):
     await db_session.commit()
     await db_session.refresh(planned)
 
-    item = WishItem(item_name="Тест", feo_planned_item_id=planned.id, feo_category_id=cat_a.id, quantity=1, unit_price=100, total_price=100)
+    item = WishItem(item_name="Тест", feo_planned_item_id=planned.id, feo_category_id=cat_a.id, from_plan=True, quantity=1, unit_price=100, total_price=100)
 
     with pytest.raises(HTTPException) as exc_info:
         await assert_wish_item_category_from_plan(db_session, item, cat_b.id)
@@ -59,7 +59,7 @@ async def test_guard_allows_matching_category(db_session):
     await db_session.commit()
     await db_session.refresh(planned)
 
-    item = WishItem(item_name="Тест", feo_planned_item_id=planned.id, feo_category_id=cat_a.id, quantity=1, unit_price=100, total_price=100)
+    item = WishItem(item_name="Тест", feo_planned_item_id=planned.id, feo_category_id=cat_a.id, from_plan=True, quantity=1, unit_price=100, total_price=100)
 
     # Не должно бросать — категория совпадает с плановой позицией.
     await assert_wish_item_category_from_plan(db_session, item, cat_a.id)
@@ -82,7 +82,8 @@ async def test_patch_wish_item_feo_category_blocked_when_mismatched(client, db_s
     w = Wish(org_id=test_org.id, title="Заявка", status="draft", created_by=test_user.id, subsidy_id=subsidy.id, feo_category_id=cat_a.id)
     db_session.add(w)
     await db_session.flush()
-    item = WishItem(wish_id=w.id, item_name="Позиция", feo_planned_item_id=planned.id, feo_category_id=cat_a.id, quantity=1, unit_price=100, total_price=100)
+    item = WishItem(wish_id=w.id, item_name="Позиция", feo_planned_item_id=planned.id, feo_category_id=cat_a.id, from_plan=True, quantity=1, unit_price=100, total_price=100)
+
     db_session.add(item)
     await db_session.commit()
     await db_session.refresh(item)
@@ -161,6 +162,7 @@ async def test_update_wish_draft_recreate_blocks_stale_planned_item_link(client,
                 "total_price": 100,
                 "feo_planned_item_id": planned.id,
                 "feo_category_id": cat_b.id,  # рассогласовано с planned.feo_category_id == cat_a.id
+                "from_plan": True,
             }
         ]
     }

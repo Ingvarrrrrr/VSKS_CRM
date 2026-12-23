@@ -29,7 +29,10 @@ from app.services.item_forms import item_form_for_wish_item
 # (_auto_assign_planned_items/_backfill_item_type_from_plan) переехали в
 # app/services/wish_distribution.py вместе с _distribute_wish_to_purchases/
 # _sync_purchase_from_wish, которые их используют (Правило №5, сессия 2026-09-06).
-from app.services.wish_item_category_guard import assert_wish_item_category_from_plan
+from app.services.wish_item_category_guard import (
+    assert_wish_item_category_from_plan,
+    detach_mismatched_planned_item,
+)
 from decimal import Decimal
 # Перенос заявки в План закупок и обратно (Правило №5, сессия 2026-09-06,
 # разрезание wishes.py по образцу purchases.py → purchase_ops.py) — вынесены в
@@ -423,6 +426,13 @@ async def create_wish(
                 # (ПРАВИЛО №6); ручное создание заявки его не присылает (dict.get
                 # по умолчанию False). См. app/services/feo_item_lock.py.
                 from_plan=item_data.get('from_plan', False),
+            )
+            _is_adv_create = getattr(wish, "source", None) == "advance_report"
+            await assert_wish_item_category_from_plan(
+                db, wi, _eff_cat_id, is_advance_report=_is_adv_create,
+            )
+            await detach_mismatched_planned_item(
+                db, wi, _eff_cat_id, is_advance_report=_is_adv_create, preserve_auto_created=False,
             )
             _row_item_form_wish_create = item_form_for_wish_item(wish, wi)
             if _row_item_form_wish_create:
@@ -838,6 +848,14 @@ async def update_wish(
                 await assert_wish_item_category_from_plan(
                     db, wi, item_data.get('feo_category_id'), is_advance_report=_is_advance_wish_put,
                 )
+                _eff_new_wi_cat = (
+                    wi.feo_category_id
+                    if bool(getattr(wish, "feo_per_item", False))
+                    else (wish.feo_category_id if wish.feo_category_id is not None else wi.feo_category_id)
+                )
+                await detach_mismatched_planned_item(
+                    db, wi, _eff_new_wi_cat, is_advance_report=_is_advance_wish_put, preserve_auto_created=True,
+                )
                 await assert_no_goods_in_payroll(db, wi.feo_category_id, [wi])
                 _row_item_form_wish_put_draft = item_form_for_wish_item(wish, wi)
                 if _row_item_form_wish_put_draft:
@@ -893,6 +911,10 @@ async def update_wish(
                 'feo_category_id' in item_data
                 and item_data['feo_category_id'] != wi.feo_category_id
             )
+            if _wi_cat_changing and wi.feo_planned_item_id is not None and getattr(wi, "from_plan", False):
+                await assert_wish_item_category_from_plan(
+                    db, wi, item_data['feo_category_id'], is_advance_report=_is_advance_wish_put,
+                )
             if 'feo_category_id' in item_data:
                 wi.feo_category_id = item_data['feo_category_id']
             if (
@@ -920,17 +942,12 @@ async def update_wish(
                 if wi.feo_category_id != wish.feo_category_id:
                     wi.feo_category_id = wish.feo_category_id
                     _wi_cat_changing = True
-                if wi.feo_planned_item_id is not None and not _is_advance_wish_put:
-                    from app.services.purchase_feo_checks import _category_within
-                    _fpi_chk = await db.get(FeoPlannedItem, wi.feo_planned_item_id)
-                    if _fpi_chk is not None and not await _category_within(
-                        db, _fpi_chk.feo_category_id, wish.feo_category_id
-                    ):
-                        wi.feo_planned_item_id = None
-                        wi.over_plan = False
             if (_wi_cat_changing or old_status == "draft") and wi.feo_planned_item_id is not None:
                 await assert_wish_item_category_from_plan(
                     db, wi, wi.feo_category_id, is_advance_report=_is_advance_wish_put,
+                )
+                await detach_mismatched_planned_item(
+                    db, wi, wi.feo_category_id, is_advance_report=_is_advance_wish_put, preserve_auto_created=True,
                 )
             if _wi_cat_changing or old_status == "draft":
                 await assert_no_goods_in_payroll(db, wi.feo_category_id, [wi])

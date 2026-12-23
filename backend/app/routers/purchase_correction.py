@@ -308,7 +308,6 @@ async def apply_purchase_correction(
                     )
                 pi.feo_planned_item_id = target_fpi.id
                 pi.over_plan = False
-                pi.from_plan = not bool(target_fpi.auto_created)
             else:
                 pi.feo_planned_item_id = None
                 pi.over_plan = False

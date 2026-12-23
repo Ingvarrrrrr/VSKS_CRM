@@ -95,28 +95,23 @@ async def sync_items_to_header_category(
     if per_item_mode or old_header_cat_id == new_header_cat_id or new_header_cat_id is None:
         return []
 
-    from app.models.feo_planned_item import FeoPlannedItem
-    from app.services.wish_item_category_guard import is_wish_item_plan_locked
+    from app.services.wish_item_category_guard import (
+        detach_mismatched_planned_item,
+        is_wish_item_plan_locked,
+    )
 
     warnings: list[str] = []
     for it in items:
         if not hasattr(it, "feo_category_id"):
             continue
         if not is_advance_report and is_wish_item_plan_locked(it):
-            _allow_auto = False
-            if (
-                not getattr(it, "from_plan", False)
-                and getattr(it, "feo_planned_item_id", None) is not None
-                and db is not None
-            ):
-                _fpi = await db.get(FeoPlannedItem, it.feo_planned_item_id)
-                if _fpi is not None and _fpi.auto_created:
-                    _allow_auto = True
-            if not _allow_auto:
-                continue
-        if it.feo_category_id == new_header_cat_id:
             continue
-        it.feo_category_id = new_header_cat_id
+        if it.feo_category_id != new_header_cat_id:
+            it.feo_category_id = new_header_cat_id
+        if not is_advance_report and db is not None and getattr(it, "feo_planned_item_id", None) is not None:
+            await detach_mismatched_planned_item(
+                db, it, new_header_cat_id, is_advance_report=is_advance_report, preserve_auto_created=True,
+            )
     return warnings
 
 

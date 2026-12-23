@@ -13,6 +13,7 @@ import { apiFetch } from '@/api'
 import type { FeoNode, FeoLeaf } from '@/composables/useFeoLeaves'
 import type { FeoPlanPosition, FeoPlanSelection } from '@/composables/useFeoPlannedResiduals'
 import type { ToastType } from '@/composables/useToast'
+import { shouldKeepPlannedItemOnCategoryChange } from '@/utils/feoItemLock'
 
 // EditorItem is structurally identical to the parent's; kept loose here (same
 // convention as ItemsTableFlat.vue) since the parent owns the real shape and
@@ -92,6 +93,14 @@ export function useItemsFeo(deps: UseItemsFeoDeps) {
       })
       _injectUnallocatedNode(cat)
       _propagateToSelected(idx, it => {
+        if (it.feo_planned_item_id != null && !shouldKeepPlannedItemOnCategoryChange(it)) {
+          const plannedCategoryId = (props.plannedItems || [])
+            .find(p => p.kind === 'planned_item' && p.id === it.feo_planned_item_id)?.category_id
+          if (plannedCategoryId !== cat.id) {
+            it.feo_planned_item_id = null
+            it.over_plan = false
+          }
+        }
         it.feo_node_id = cat.id
         it.feo_category_id = cat.id
       })
@@ -146,10 +155,13 @@ export function useItemsFeo(deps: UseItemsFeoDeps) {
       // ⚠️ id-коллизия: feo_planned_item_id живёт в пространстве id FeoPlannedItem —
       // сравнивать только со строками kind='planned_item', иначе можно случайно
       // «попасть» в id категории (kind='plan_position'/'feo_article') с тем же числом.
-      if (it.feo_planned_item_id != null) {
+      if (it.feo_planned_item_id != null && !shouldKeepPlannedItemOnCategoryChange(it)) {
         const plannedCategoryId = (props.plannedItems || [])
           .find(p => p.kind === 'planned_item' && p.id === it.feo_planned_item_id)?.category_id
-        if (plannedCategoryId !== newCategoryId) it.feo_planned_item_id = null
+        if (plannedCategoryId !== newCategoryId) {
+          it.feo_planned_item_id = null
+          it.over_plan = false
+        }
       }
       it.feo_node_id = nodeId
       it.feo_category_id = newCategoryId

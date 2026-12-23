@@ -5,7 +5,7 @@
 // Дословный перенос из WishesView.vue при разбиении файла — см. подробные
 // комментарии по каждому решению в оригинале (git-история WishesView.vue).
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { isWishItemCategoryLockedByPlan } from '@/utils/feoItemLock'
+import { isWishItemCategoryLockedByPlan, shouldKeepPlannedItemOnCategoryChange } from '@/utils/feoItemLock'
 import type { WishesContext } from './useWishesContext'
 import type { UseWishFormReturn } from './useWishForm'
 
@@ -94,10 +94,23 @@ export function useWishItemsFeoAutosave(deps: {
     const effectivePerItem = !!wishForm.value.feo_per_item
     return wishItemsFeoDirtyList.value.map(it => {
       const fullItem = (wishForm.value.items as any[]).find((x: any) => x.id === it.id) || it
+      const targetCatId = (effectivePerItem || (!isAdv && isWishItemCategoryLockedByPlan(fullItem, true)))
+        ? it.feo_category_id
+        : (wishFeoSelected.value ?? null)
+      let targetPlannedId = it.feo_planned_item_id
+      if (!isAdv && targetPlannedId != null && !shouldKeepPlannedItemOnCategoryChange(fullItem)) {
+        const plannedRow = form.wishPlannedResiduals.value?.find(p => p.kind === 'planned_item' && p.id === targetPlannedId)
+        const matches = plannedRow != null && targetCatId != null && (
+          plannedRow.category_id === targetCatId || (plannedRow.ancestor_ids || []).includes(targetCatId)
+        )
+        if (plannedRow ? !matches : (form.wishPlannedResiduals.value?.length ?? 0) > 0) {
+          targetPlannedId = null
+        }
+      }
       return {
         id: it.id,
-        feo_category_id: (effectivePerItem || (!isAdv && isWishItemCategoryLockedByPlan(fullItem, true))) ? it.feo_category_id : (wishFeoSelected.value ?? null),
-        feo_planned_item_id: it.feo_planned_item_id,
+        feo_category_id: targetCatId,
+        feo_planned_item_id: targetPlannedId,
       }
     })
   }
@@ -110,7 +123,14 @@ export function useWishItemsFeoAutosave(deps: {
         if (it.id != null && serverById.has(it.id)) {
           const si = serverById.get(it.id)
           it.feo_category_id = si.feo_category_id ?? null
+          it.feo_node_id = si.feo_category_id ?? null
           it.feo_planned_item_id = si.feo_planned_item_id ?? null
+          if (si.planned_item_auto_created !== undefined) {
+            it.planned_item_auto_created = Boolean(si.planned_item_auto_created)
+          }
+          if (si.over_plan !== undefined) {
+            it.over_plan = Boolean(si.over_plan)
+          }
         }
       }
     }

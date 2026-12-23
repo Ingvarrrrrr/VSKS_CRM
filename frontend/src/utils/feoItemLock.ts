@@ -36,30 +36,38 @@ export function isItemFeoCategoryLocked(item: FeoLockableItem | null | undefined
   return !!item.from_plan
 }
 
-// Короткая подпись для чипа у заблокированного пикера — показывается только
-// у позиций, реально загруженных из плана (см. isItemFeoCategoryLocked выше),
-// либо (isWishStage=true) у ЛЮБОЙ позиции заявки с feo_planned_item_id — см.
-// isWishItemCategoryLockedByPlan ниже.
-export function feoLockChipLabel(item: FeoLockableItem | null | undefined, isWishStage = false): string | null {
+// Короткая подпись для чипа у заблокированного пикера — показывается ТОЛЬКО
+// у позиций, реально загруженных из Плана закупок (from_plan=true), как
+// для закупки, так и для заявки (единый источник истины — ПРАВИЛО №6).
+export function feoLockChipLabel(item: FeoLockableItem | null | undefined, _isWishStage = false): string | null {
   if (!item) return null
   if (item.from_plan) return item.wish_item_id != null ? 'из заявки' : 'из плана'
-  if (isWishStage && isWishItemCategoryLockedByPlan(item, true)) return 'из плана'
   return null
 }
 
-// Владелец (пакет 2, 22.10.2026, заявка №209): «категория позиции по плану не
-// меняется» — в заявке (isWishStage=true) блокируются позиции, загруженные
-// из плана (from_plan=true) или привязанные к предсуществующим (не auto_created)
-// плановым позициям. Позиции с авто-созданными при согласовании плановыми
-// позициями (planned_item_auto_created=true, from_plan=false) НЕ блокируются.
+// Позиция заявки заблокирована от смены категории ФЭО ТОЛЬКО если она реально
+// загружена из Плана закупок (from_plan=true) — ровно тот же предикат, что и
+// backend is_wish_item_plan_locked / is_item_feo_locked (ПРАВИЛО №6). Наличие
+// feo_planned_item_id при from_plan=false (как автосозданной при согласовании,
+// так и выбранной вручную) категорию НЕ блокирует.
 export function isWishItemCategoryLockedByPlan(
   item: FeoLockableItem | null | undefined, isWishStage: boolean,
 ): boolean {
   if (!isWishStage || !item) return false
-  if (item.from_plan) return true
-  if (item.feo_planned_item_id == null) return false
-  if (item.planned_item_auto_created) return false
-  return true
+  return !!item.from_plan
+}
+
+// Единый предикат для фронта (ПРАВИЛО №6): сохранять ли feo_planned_item_id
+// при смене категории ФЭО позиции:
+// - from_plan=true: позиция заблокирована;
+// - planned_item_auto_created=true (создана автоматически на основании самой
+//   заявки): feo_planned_item_id сохраняется в payload, чтобы бэкенд перенёс
+//   автосозданную плановую позицию в новую категорию;
+// - from_plan=false && !planned_item_auto_created (предсуществующая плановая
+//   позиция, выбранная вручную): при смене категории отвязывается (null).
+export function shouldKeepPlannedItemOnCategoryChange(item: FeoLockableItem | null | undefined): boolean {
+  if (!item) return false
+  return Boolean(item.from_plan || item.planned_item_auto_created)
 }
 
 // Шапочный замок категории ФЭО закупки (CreateOrderView.vue::FeoTreeSelect).

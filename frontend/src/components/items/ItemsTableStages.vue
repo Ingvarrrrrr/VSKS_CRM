@@ -17,7 +17,7 @@
               :indeterminate="selectedItemIdxs.length > 0 && !allItemsSelected"
               @update:model-value="(v: boolean | null) => emit('toggle-select-all', v)" />
           </th>
-          <th style="width:36px;text-align:center;color:#888;font-size:12px">№</th>
+          <th style="width:36px;text-align:center;font-size:12px" class="text-medium-emphasis">№</th>
           <th>Наименование</th>
           <th v-if="itemForm || (rowItemFormChoices && rowItemFormChoices.length)" colspan="2">{{ itemFormLabel || 'Форма позиции' }}</th>
           <template v-else>
@@ -45,7 +45,7 @@
               <v-checkbox :model-value="selectedItemIdxs.includes(idx)" density="compact" hide-details :rules="[]"
                 @update:model-value="(val: boolean | null) => emit('toggle-item-select', idx, val)" />
             </td>
-            <td style="width:36px;text-align:center;color:#888;font-size:12px;font-weight:500">{{ idx + 1 }}</td>
+            <td style="width:36px;text-align:center;font-size:12px;font-weight:500" class="text-medium-emphasis">{{ idx + 1 }}</td>
             <td>
               <div class="d-flex align-center gap-1">
                 <v-tooltip v-if="item._photo_url" location="right">
@@ -309,20 +309,28 @@
 
               <!-- Блок 2: Таблица стадий ТЗ / Дог / Пост (6 просторных колонок) -->
               <v-table density="compact" class="nested-stages-table">
+                <colgroup>
+                  <col style="width:96px" />
+                  <col />
+                  <col style="width:220px" />
+                  <col style="width:140px" />
+                  <col v-if="showVatColumnsInExpandRow" style="width:255px" />
+                  <col style="width:140px" />
+                </colgroup>
                 <thead>
                   <tr>
-                    <th style="width:88px">Стадия</th>
-                    <th style="min-width:240px">Наименование</th>
-                    <th style="min-width:210px;width:225px">Кол-во и Ед.</th>
-                    <th style="min-width:130px;width:145px">Цена ед., ₽</th>
-                    <th v-if="showVatColumnsInExpandRow" style="min-width:230px;width:255px">НДС</th>
-                    <th style="min-width:120px;width:135px;text-align:right">{{ showVatColumnsInExpandRow ? 'Сумма с НДС, ₽' : 'Сумма, ₽' }}</th>
+                    <th class="stage-col-stage">Стадия</th>
+                    <th class="stage-col-name">Наименование</th>
+                    <th class="stage-col-qty">Кол-во и Ед.</th>
+                    <th class="stage-col-price">Цена ед., ₽</th>
+                    <th v-if="showVatColumnsInExpandRow" class="stage-col-vat">НДС</th>
+                    <th class="stage-col-total">{{ showVatColumnsInExpandRow ? 'Сумма с НДС, ₽' : 'Сумма, ₽' }}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <!-- ТЗ sub-row -->
                   <tr class="stage-tz-row">
-                    <td><v-chip color="info" size="x-small" variant="tonal">ТЗ</v-chip></td>
+                    <td><span class="stage-badge stage-badge--tz">ТЗ</span></td>
                     <td>
                       <div class="d-flex align-center gap-1">
                         <div
@@ -345,25 +353,19 @@
                     <td v-if="itemForm || (rowItemFormChoices && rowItemFormChoices.length)" colspan="2"></td>
                     <template v-else>
                     <td>
-                      <div class="d-flex ga-2 align-start">
-                        <div style="width:82px;flex:0 0 82px">
-                          <v-tooltip :disabled="!tzFrozen || readonly" :text="tzFrozenTooltip" location="top" max-width="280">
-                            <template #activator="{ props: tip }">
-                              <v-text-field v-bind="tip" v-model.number="item.quantity" v-number-only type="number" density="compact"
-                                variant="outlined" hide-details class="my-1"
-                                :class="{ 'tz-over-plan': planExcessFor?.(item)?.qtyOver }"
-                                :disabled="tzDisabled"
-                                @update:model-value="emit('calc-item-total', idx)" />
-                            </template>
-                          </v-tooltip>
-                          <div v-if="planForItem?.(item)?.planned_quantity != null" class="text-caption plan-hint"
-                            :class="planExcessFor?.(item)?.qtyOver ? 'text-error font-weight-bold' : 'text-medium-emphasis'">
-                            план: {{ formatNumber(planForItem!(item)!.planned_quantity) }}{{ planForItem!(item)!.unit ? ' ' + planForItem!(item)!.unit : '' }}
-                          </div>
-                        </div>
+                      <div class="stage-qty-unit-group">
+                        <v-tooltip :disabled="!tzFrozen || readonly" :text="tzFrozenTooltip" location="top" max-width="280">
+                          <template #activator="{ props: tip }">
+                            <v-text-field v-bind="tip" v-model.number="item.quantity" v-number-only type="number" density="compact"
+                              variant="outlined" hide-details class="stage-qty-input"
+                              :class="{ 'tz-over-plan': planExcessFor?.(item)?.qtyOver }"
+                              :disabled="tzDisabled"
+                              @update:model-value="emit('calc-item-total', idx)" />
+                          </template>
+                        </v-tooltip>
                         <v-select
                           v-model="item.unit" :items="unitSelectOptions(item.unit)" density="compact" variant="outlined"
-                          hide-details class="my-1 unit-select" style="min-width:110px;flex:1 1 110px" :disabled="readonly"
+                          hide-details class="unit-select stage-unit-input" :disabled="readonly"
                           :error="!isOkeiUnit(item.unit)"
                           :title="!isOkeiUnit(item.unit) ? 'Выберите единицу измерения из списка' : (item.unit || undefined)"
                         />
@@ -380,7 +382,7 @@
                             v-bind="tip"
                             v-number-only
                             :model-value="moneyFieldDisplay(item, 'unit_price')"
-                            density="compact" variant="outlined" hide-details class="my-1"
+                            density="compact" variant="outlined" hide-details
                             :class="{ 'tz-over-plan': planExcessFor?.(item)?.priceOver }"
                             :disabled="tzDisabled || isItemFeoCategoryLocked(item)"
                             @update:model-value="(v: string) => { item.unit_price = moneyFieldOnInput(item, 'unit_price', v) as any; emit('calc-item-total', idx) }"
@@ -388,33 +390,26 @@
                           />
                         </template>
                       </v-tooltip>
-                      <div v-if="planForItem?.(item)?.unit_price != null" class="text-caption plan-hint"
-                        :class="planExcessFor?.(item)?.priceOver ? 'text-error font-weight-bold' : 'text-medium-emphasis'">
-                        план: {{ formatMoneyInput(planForItem!(item)!.unit_price) }} ₽
-                      </div>
-                      <div v-else-if="planForItem?.(item)" class="text-caption plan-hint text-medium-emphasis">
-                        {{ UNIT_PRICE_NOT_FIXED_HINT }}
-                      </div>
                     </td>
                     </template>
                     <!-- Колонка НДС: ставка + режим (в per_item) + сумма НДС -->
                     <td v-if="showVatColumnsInExpandRow">
-                      <div class="d-flex align-center ga-2 my-1">
+                      <div class="d-flex align-center ga-2">
                         <v-select
                           :model-value="item.vat_rate"
                           :items="vatRateOptions"
                           item-title="title" item-value="value"
                           density="compact" variant="outlined" hide-details
-                          class="vat-rate-select" style="min-width:142px;flex:1 1 142px" :disabled="readonly"
+                          class="vat-rate-select" style="min-width:136px;flex:1 1 136px" :disabled="readonly"
                           placeholder="НДС %"
                           @update:model-value="emit('vat-rate-change', idx, $event)"
                         />
-                        <span class="text-caption text-no-wrap text-medium-emphasis">{{ fmtRub(vatAmount(item)) }}</span>
+                        <span class="text-caption text-no-wrap text-medium-emphasis mono-num">{{ fmtRub(vatAmount(item)) }}</span>
                       </div>
                       <v-btn-toggle
                         v-if="(vatMode || 'uniform') === 'per_item'"
                         :model-value="vatOnTopToTriState(item.vat_on_top)"
-                        density="compact" rounded="lg" mandatory class="vat-tri-toggle mb-1"
+                        density="compact" rounded="lg" mandatory class="vat-tri-toggle mt-1"
                         :disabled="tzDisabled"
                         @update:model-value="(v: string) => emit('vat-on-top-change', idx, triStateToVatOnTop(v as any))"
                       >
@@ -423,7 +418,7 @@
                         <v-btn value="on_top" size="x-small">сверху</v-btn>
                       </v-btn-toggle>
                     </td>
-                    <td class="text-caption font-weight-medium text-right text-no-wrap">{{ fmtRub(totalWithVat(item)) }}</td>
+                    <td class="stage-col-total text-caption font-weight-semibold mono-num">{{ fmtRub(totalWithVat(item)) }}</td>
                   </tr>
                   <tr v-if="itemForm || (rowItemFormChoices && rowItemFormChoices.length)" class="stage-tz-row item-form-row">
                     <td></td>
@@ -445,12 +440,12 @@
                   </tr>
                   <!-- Договор sub-row -->
                   <tr class="stage-contract-row">
-                    <td><v-chip color="success" size="x-small" variant="tonal">Договор</v-chip></td>
+                    <td><span class="stage-badge stage-badge--contract">Договор</span></td>
                     <td>
                       <v-textarea
                         :model-value="getContractItemFor(idx)?.name ?? (isAdvance ? (items[idx] as any)?.item_name ?? '' : '')"
                         density="compact" variant="outlined" hide-details placeholder="Наименование по договору"
-                        rows="2" :max-rows="6" auto-grow class="my-1 flex-grow-1" style="min-width:240px"
+                        rows="1" :max-rows="4" auto-grow class="stage-name-textarea flex-grow-1"
                         :disabled="readonly"
                         @update:model-value="(v: string) => emit('update-contract-field', idx, 'name', v)"
                       />
@@ -458,18 +453,18 @@
                     <td v-if="hasItemForm" colspan="2"></td>
                     <template v-else>
                     <td>
-                      <div class="d-flex ga-2 align-start my-1">
+                      <div class="stage-qty-unit-group">
                         <v-text-field
                           :model-value="contractFieldNumber(getContractItemFor(idx)?.quantity ?? (isAdvance ? (items[idx] as any)?.quantity : null))"
                           type="number" density="compact" variant="outlined" hide-details
-                          style="width:82px;flex:0 0 82px"
+                          class="stage-qty-input"
                           :disabled="readonly"
                           @update:model-value="(v: string) => emit('update-contract-field', idx, 'quantity', Number(v))"
                         />
                         <v-text-field
                           :model-value="getContractItemFor(idx)?.unit ?? (isAdvance ? (items[idx] as any)?.unit ?? '' : '')"
                           density="compact" variant="outlined" hide-details
-                          style="min-width:110px;flex:1 1 110px"
+                          class="stage-unit-input"
                           :disabled="readonly"
                           @update:model-value="(v: string) => emit('update-contract-field', idx, 'unit', v)"
                         />
@@ -478,7 +473,7 @@
                     <td>
                       <v-text-field
                         :model-value="contractPriceDisplay(idx)"
-                        density="compact" variant="outlined" hide-details class="my-1"
+                        density="compact" variant="outlined" hide-details
                         :disabled="readonly"
                         @update:model-value="(v: string) => contractPriceInput(idx, v)"
                         @blur="contractPriceBlur(idx)"
@@ -486,22 +481,22 @@
                     </td>
                     </template>
                     <td v-if="showVatColumnsInExpandRow">
-                      <div class="d-flex align-center ga-2 my-1">
+                      <div class="d-flex align-center ga-2">
                         <v-select
                           :model-value="getContractItemFor(idx)?.vat_rate ?? items[idx]?.vat_rate ?? null"
                           :items="vatRateOptions"
                           item-title="title" item-value="value"
                           density="compact" variant="outlined" hide-details
-                          class="vat-rate-select" style="min-width:142px;flex:1 1 142px" :disabled="readonly"
+                          class="vat-rate-select" style="min-width:136px;flex:1 1 136px" :disabled="readonly"
                           placeholder="НДС %"
                           @update:model-value="(v: any) => emit('contract-vat-change', idx, v)"
                         />
-                        <span class="text-caption text-no-wrap text-medium-emphasis">{{ fmtRub(vatAmountForStage(idx, 'contract')) }}</span>
+                        <span class="text-caption text-no-wrap text-medium-emphasis mono-num">{{ fmtRub(vatAmountForStage(idx, 'contract')) }}</span>
                       </div>
                       <v-btn-toggle
                         v-if="(vatMode || 'uniform') === 'per_item'"
                         :model-value="vatOnTopToTriState(getContractItemFor(idx)?.vat_on_top)"
-                        density="compact" rounded="lg" mandatory class="vat-tri-toggle mb-1"
+                        density="compact" rounded="lg" mandatory class="vat-tri-toggle mt-1"
                         :disabled="readonly"
                         @update:model-value="(v: string) => emit('update-contract-field', idx, 'vat_on_top', triStateToVatOnTop(v as any))"
                       >
@@ -510,7 +505,7 @@
                         <v-btn value="on_top" size="x-small">сверху</v-btn>
                       </v-btn-toggle>
                     </td>
-                    <td class="text-caption font-weight-medium text-right text-no-wrap">{{ fmtRub(totalWithVatForStage(idx, 'contract')) }}</td>
+                    <td class="stage-col-total text-caption font-weight-semibold mono-num">{{ fmtRub(totalWithVatForStage(idx, 'contract')) }}</td>
                   </tr>
                   <tr v-if="hasItemForm" class="stage-contract-row item-form-row">
                     <td></td>
@@ -532,13 +527,13 @@
                   </tr>
                   <!-- Поставка sub-row (D-01.1.1) — «Приняли»: редактируется на delivered/paid -->
                   <tr class="stage-delivery-row" :class="{ 'stage-delivery-empty': !isDeliveryFilled(idx) }">
-                    <td><v-chip color="purple" size="x-small" variant="tonal">Поставка</v-chip></td>
+                    <td><span class="stage-badge stage-badge--delivery">Поставка</span></td>
                     <template v-if="isDelivered(idx)">
                       <td>
                         <v-textarea
                           :model-value="(items[idx] as any)?.accepted_name ?? ''"
                           density="compact" variant="outlined" hide-details placeholder="Наименование по приёмке"
-                          rows="2" :max-rows="6" auto-grow class="my-1 flex-grow-1" style="min-width:240px"
+                          rows="1" :max-rows="4" auto-grow class="stage-name-textarea flex-grow-1"
                           :disabled="readonly"
                           @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_name', v)"
                         />
@@ -546,29 +541,29 @@
                       <td v-if="hasItemForm" colspan="2"></td>
                       <template v-else>
                       <td>
-                        <div class="d-flex ga-2 align-start my-1">
+                        <div class="stage-qty-unit-group">
                           <v-text-field
                             :model-value="contractFieldNumber((items[idx] as any)?.accepted_quantity)"
                             type="number" density="compact" variant="outlined" hide-details
-                            style="width:82px;flex:0 0 82px"
+                            class="stage-qty-input"
                             :disabled="readonly"
                             @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_quantity', v === '' ? null : Number(v))"
                           />
                           <v-combobox
                             :model-value="(items[idx] as any)?.accepted_unit ?? ''"
                             :items="unitOptions" density="compact" variant="outlined" hide-details
-                            style="min-width:110px;flex:1 1 110px"
+                            class="stage-unit-input"
                             :disabled="readonly"
                             @update:model-value="(v: string) => emit('update-accepted-field', idx, 'accepted_unit', v)"
                           />
                         </div>
                       </td>
-                      <td class="text-caption text-grey-darken-1">{{ formatMoneyInput(getContractItemFor(idx)?.unit_price) || '—' }}</td>
+                      <td class="text-caption stage-readonly-cell mono-num">{{ formatMoneyInput(getContractItemFor(idx)?.unit_price) || '—' }}</td>
                       </template>
-                      <td v-if="showVatColumnsInExpandRow" class="text-caption text-grey-darken-1">
-                        {{ effectiveVatRate(idx, 'delivery') ?? '—' }} · {{ fmtRub(vatAmountForStage(idx, 'delivery')) }}
+                      <td v-if="showVatColumnsInExpandRow" class="text-caption stage-readonly-cell">
+                        {{ effectiveVatRate(idx, 'delivery') ?? '—' }} · <span class="mono-num">{{ fmtRub(vatAmountForStage(idx, 'delivery')) }}</span>
                       </td>
-                      <td class="text-caption text-grey-darken-1 font-weight-medium text-right text-no-wrap">
+                      <td class="stage-col-total text-caption stage-readonly-cell font-weight-semibold mono-num">
                         {{ fmtRub(totalWithVatForStage(idx, 'delivery')) }}
                       </td>
                     </template>
@@ -581,16 +576,21 @@
                       </td>
                       <td v-if="hasItemForm" colspan="2"></td>
                       <template v-else>
-                      <td class="text-caption text-grey-darken-1">{{ formatNumber((items[idx] as any)?.quantity) || '—' }} {{ (items[idx] as any)?.unit ?? '' }}</td>
-                      <td class="text-caption text-grey-darken-1">{{ formatMoneyInput((items[idx] as any)?.unit_price) || '—' }}</td>
-                      </template>
-                      <td v-if="showVatColumnsInExpandRow" class="text-caption text-grey-darken-1">
-                        {{ (items[idx] as any)?.vat_rate ?? '—' }} · {{ fmtRub(vatAmount((items[idx] as any) ?? {})) }}
+                      <td>
+                        <div class="stage-qty-unit-group stage-readonly-cell text-caption">
+                          <span class="stage-qty-input text-center mono-num">{{ formatNumber((items[idx] as any)?.quantity) || '—' }}</span>
+                          <span class="stage-unit-input text-truncate">{{ (items[idx] as any)?.unit ?? '' }}</span>
+                        </div>
                       </td>
-                      <td class="text-caption text-grey-darken-1 font-weight-medium text-right text-no-wrap">{{ fmtRub(Number((items[idx] as any)?.total_price ?? 0)) }}</td>
+                      <td class="text-caption stage-readonly-cell mono-num">{{ formatMoneyInput((items[idx] as any)?.unit_price) || '—' }}</td>
+                      </template>
+                      <td v-if="showVatColumnsInExpandRow" class="text-caption stage-readonly-cell">
+                        {{ (items[idx] as any)?.vat_rate ?? '—' }} · <span class="mono-num">{{ fmtRub(vatAmount((items[idx] as any) ?? {})) }}</span>
+                      </td>
+                      <td class="stage-col-total text-caption stage-readonly-cell font-weight-semibold mono-num">{{ fmtRub(Number((items[idx] as any)?.total_price ?? 0)) }}</td>
                     </template>
                     <template v-else>
-                      <td :colspan="(showVatColumnsInExpandRow ? 6 : 5) - 1" class="text-caption text-grey-lighten-1 text-center py-1">
+                      <td :colspan="(showVatColumnsInExpandRow ? 6 : 5) - 1" class="text-caption text-medium-emphasis text-center py-2">
                         Появится после перевода закупки в статус «Поставлено»
                       </td>
                     </template>
@@ -634,20 +634,24 @@
               <!-- Блок 3: Полоса рыночной цены под стадиями -->
               <div
                 v-if="item.product_id || (item.item_name || '').trim() || item._price_meta"
-                class="d-flex align-center flex-wrap ga-3 px-3 py-2 mt-2 rounded border bg-white market-bar"
+                class="market-bar px-3 py-2 mt-2 rounded"
               >
-                <PriceFreshnessStamp :price-meta="item._price_meta" />
-                <AvgPriceHint v-if="item.product_id" :stats="avgPriceFor?.(item) ?? null" :readonly="tzDisabled" @apply="emit('apply-avg-price', idx)" />
-                <MarketPriceHint
-                  :product-id="item.product_id"
-                  :item-name="item.item_name"
-                  :quantity="item.quantity"
-                  :unit="item.unit"
-                  :unit-price="item.unit_price"
-                  :is-from-subsidy-plan="isSubsidyPlanItem(item, planForItem?.(item))"
-                  :readonly="tzDisabled || isItemFeoCategoryLocked(item)"
-                  @apply-price="(p) => { applyMarketPriceToItem(item, p); emit('calc-item-total', idx) }"
-                />
+                <div class="market-bar__left">
+                  <PriceFreshnessStamp :price-meta="item._price_meta" />
+                  <AvgPriceHint v-if="item.product_id" :stats="avgPriceFor?.(item) ?? null" :readonly="tzDisabled" @apply="emit('apply-avg-price', idx)" />
+                </div>
+                <div class="market-bar__right">
+                  <MarketPriceHint
+                    :product-id="item.product_id"
+                    :item-name="item.item_name"
+                    :quantity="item.quantity"
+                    :unit="item.unit"
+                    :unit-price="item.unit_price"
+                    :is-from-subsidy-plan="isSubsidyPlanItem(item, planForItem?.(item))"
+                    :readonly="tzDisabled || isItemFeoCategoryLocked(item)"
+                    @apply-price="(p) => { applyMarketPriceToItem(item, p); emit('calc-item-total', idx) }"
+                  />
+                </div>
               </div>
             </td>
           </tr>
@@ -661,7 +665,7 @@
       <tfoot v-if="items.length">
         <tr>
           <td colspan="3" class="text-right pr-3 py-2 text-caption font-weight-bold">НМЦД итого:</td>
-          <td colspan="7" class="py-2 font-weight-bold text-blue-darken-2">
+          <td colspan="7" class="py-2 font-weight-bold text-primary">
             {{ totalNmck.toLocaleString('ru-RU') }} ₽
           </td>
         </tr>
@@ -714,7 +718,7 @@ import type { FeoNode } from '@/composables/useFeoLeaves'
 import type { FeoPlanSelection, FeoPlanPosition } from '@/composables/useFeoPlannedResiduals'
 import type { FeoMatchCandidate } from '@/composables/useFeoPlanMatching'
 import { formatMoneyInput, moneyFieldDisplay, moneyFieldOnInput, moneyFieldOnBlur, parseNumber as parseNumberUtil } from '@/utils/numberFormat'
-import { UNIT_PRICE_NOT_FIXED_HINT, PLAN_PRICE_LOCKED_HINT } from '@/constants/planPriceLabels'
+import { PLAN_PRICE_LOCKED_HINT } from '@/constants/planPriceLabels'
 import { isItemFeoCategoryLocked, isWishItemCategoryLockedByPlan, FEO_CATEGORY_LOCKED_HINT } from '@/utils/feoItemLock'
 import ItemRowFormSwitch from '@/components/items/ItemRowFormSwitch.vue'
 import ItemFeoCategoryChip from '@/components/purchase/ItemFeoCategoryChip.vue'
@@ -1071,31 +1075,44 @@ const emit = defineEmits<{
 <style scoped>
 /* ISSUE-4: full-name display field (replaces clipping readonly v-textarea) */
 .feo-name-display {
-  border: 1px solid rgba(0, 0, 0, 0.23);
-  border-radius: 4px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
   padding: 6px 10px;
-  min-width: 260px;
+  min-width: 220px;
   cursor: pointer;
   white-space: normal;
   word-break: break-word;
   line-height: 1.3;
   font-size: 12px;
   min-height: 32px;
+  background: rgb(var(--v-theme-surface));
+  color: rgba(var(--v-theme-on-surface), 0.87);
+}
+.v-theme--dark .feo-name-display {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e5e7eb;
 }
 .feo-name-display.is-empty {
-  color: rgba(0, 0, 0, 0.45);
+  color: rgba(var(--v-theme-on-surface), 0.5);
+}
+.v-theme--dark .feo-name-display.is-empty {
+  color: #94a3b8;
 }
 .feo-name-display.is-readonly,
 .feo-name-display.is-static {
   cursor: default;
 }
 .feo-name-display.is-static {
-  background: #f5f5f5;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+.v-theme--dark .feo-name-display.is-static {
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
 }
 
-/* Phase 27.1.1: expand-row layout (moved from PurchaseItemsEditor.vue during Layer 3 extraction) */
 .summary-row:hover {
-  background: rgba(0, 0, 0, 0.02);
+  background: rgba(var(--v-theme-on-surface), 0.03);
 }
 .summary-num-input :deep(.v-text-field input),
 .summary-num-input :deep(.v-field__input) {
@@ -1108,13 +1125,81 @@ const emit = defineEmits<{
   --v-field-padding-start: 8px;
   --v-field-padding-end: 8px;
 }
+
 .stage-row-wrapper td {
-  background: #fafafa;
+  background: rgba(var(--v-theme-on-surface), 0.025);
 }
+.v-theme--dark .stage-row-wrapper td {
+  background: #0f131a;
+}
+
 .nested-stages-table {
-  border: 1px solid #e0e0e0;
-  border-radius: 4px;
+  background: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 8px;
+  overflow: hidden;
 }
+.v-theme--dark .nested-stages-table {
+  background: #161a22 !important;
+  border-color: rgba(255, 255, 255, 0.10);
+}
+.nested-stages-table :deep(table) {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 960px;
+}
+.nested-stages-table :deep(thead th) {
+  background: rgba(var(--v-theme-on-surface), 0.03);
+  color: rgba(var(--v-theme-on-surface), 0.65);
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)) !important;
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: middle;
+  padding: 8px 10px !important;
+  white-space: nowrap;
+}
+.v-theme--dark .nested-stages-table :deep(thead th) {
+  background: rgba(255, 255, 255, 0.03);
+  color: #94a3b8;
+  border-bottom-color: rgba(255, 255, 255, 0.10) !important;
+}
+.nested-stages-table :deep(tbody td) {
+  vertical-align: middle;
+  padding: 8px 10px !important;
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)) !important;
+}
+.v-theme--dark .nested-stages-table :deep(tbody td) {
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+.nested-stages-table :deep(tbody tr:last-child td) {
+  border-bottom: none !important;
+}
+
+.stage-col-total {
+  text-align: right !important;
+  white-space: nowrap !important;
+}
+.stage-qty-unit-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stage-qty-input {
+  width: 76px;
+  flex: 0 0 76px;
+}
+.stage-unit-input {
+  min-width: 100px;
+  flex: 1 1 100px;
+}
+
+.stage-name-textarea :deep(.v-field__input) {
+  min-height: 32px !important;
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+  line-height: 1.3;
+}
+
 .nested-stages-table :deep(.v-text-field input),
 .nested-stages-table :deep(.v-combobox input),
 .nested-stages-table :deep(.v-text-field .v-field__input),
@@ -1128,10 +1213,6 @@ const emit = defineEmits<{
   --v-field-padding-start: 8px;
   --v-field-padding-end: 8px;
 }
-/* Колонка «Ед.»: полное название ОКЕИ («Тонна; метрическая тонна (1000 кг)»)
-   не влезает в узкую колонку — показываем одной строкой с многоточием,
-   полный текст — в :title на v-select (scoped-стили не достают до внутренностей
-   v-select, поэтому :deep()). */
 .unit-select :deep(.v-select__selection) {
   max-width: 100%;
   overflow: hidden;
@@ -1148,26 +1229,147 @@ const emit = defineEmits<{
   overflow: visible;
   text-overflow: unset;
 }
+
+/* Четкие контрастные бейджи стадий */
+.stage-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.stage-badge--tz {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
+}
+.stage-badge--contract {
+  border-color: rgba(22, 163, 74, 0.45);
+  background: rgba(22, 163, 74, 0.08);
+  color: #15803d;
+}
+.stage-badge--delivery {
+  border-color: rgba(147, 51, 234, 0.45);
+  background: rgba(147, 51, 234, 0.08);
+  color: #7e22ce;
+}
+.v-theme--dark .stage-badge--tz {
+  border-color: rgba(96, 165, 250, 0.55);
+  background: rgba(59, 130, 246, 0.14);
+  color: #93c5fd;
+}
+.v-theme--dark .stage-badge--contract {
+  border-color: rgba(74, 222, 128, 0.55);
+  background: rgba(34, 197, 94, 0.14);
+  color: #86efac;
+}
+.v-theme--dark .stage-badge--delivery {
+  border-color: rgba(192, 132, 252, 0.55);
+  background: rgba(168, 85, 247, 0.14);
+  color: #d8b4fe;
+}
+
+/* Переключатель режима НДС с четким синим акцентом */
+.vat-tri-toggle {
+  height: 24px !important;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.v-theme--dark .vat-tri-toggle {
+  border-color: rgba(255, 255, 255, 0.14);
+}
 .vat-tri-toggle :deep(.v-btn) {
   font-size: 10px;
-  padding: 0 6px;
+  padding: 0 7px;
   min-width: 0;
-  height: 24px !important;
+  height: 22px !important;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
+.v-theme--dark .vat-tri-toggle :deep(.v-btn) {
+  background: rgba(255, 255, 255, 0.05);
+  color: #94a3b8;
+}
+.vat-tri-toggle :deep(.v-btn.v-btn--active) {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  font-weight: 600;
+}
+.v-theme--dark .vat-tri-toggle :deep(.v-btn.v-btn--active) {
+  background: #3b82f6 !important;
+  color: #ffffff !important;
+}
+
+.stage-readonly-cell {
+  color: rgba(var(--v-theme-on-surface), 0.75);
+}
+.v-theme--dark .stage-readonly-cell {
+  color: #cbd5e1;
+}
+
+/* Полоса рыночной цены */
 .market-bar {
-  border-color: rgba(0, 0, 0, 0.12) !important;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  background: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  color: rgba(var(--v-theme-on-surface), 0.87);
 }
+.v-theme--dark .market-bar {
+  background: #161a22;
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #e5e7eb;
+}
+.market-bar__left,
+.market-bar__right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.market-bar__left > *,
+.market-bar__right > * {
+  margin-top: 0 !important;
+}
+.market-bar__right :deep(.v-btn) {
+  background: rgba(217, 119, 6, 0.12) !important;
+  color: #b45309 !important;
+  border: 1px solid rgba(217, 119, 6, 0.30) !important;
+}
+.v-theme--dark .market-bar__right :deep(.v-btn) {
+  background: rgba(245, 158, 11, 0.14) !important;
+  color: #fbbf24 !important;
+  border: 1px solid rgba(245, 158, 11, 0.32) !important;
+}
+
 .stage-tz-row td {
-  background: rgba(25, 118, 210, 0.04);
+  background: rgba(37, 99, 235, 0.03);
 }
 .stage-contract-row td {
-  background: rgba(46, 125, 50, 0.04);
+  background: rgba(22, 163, 74, 0.03);
 }
 .stage-delivery-row td {
-  background: rgba(156, 39, 176, 0.04);
+  background: rgba(147, 51, 234, 0.03);
+}
+.v-theme--dark .stage-tz-row td {
+  background: rgba(59, 130, 246, 0.04);
+}
+.v-theme--dark .stage-contract-row td {
+  background: rgba(34, 197, 94, 0.04);
+}
+.v-theme--dark .stage-delivery-row td {
+  background: rgba(168, 85, 247, 0.04);
 }
 .stage-delivery-empty td {
-  opacity: 0.6;
+  opacity: 0.65;
 }
 /* F-PIF2: soft-warning при превышении FEO плана */
 .feo-over-budget :deep(.v-field) {
@@ -1179,15 +1381,9 @@ const emit = defineEmits<{
   background: rgba(244, 67, 54, 0.06);
   border-color: rgba(244, 67, 54, 0.5);
 }
-/* Шаг 5 «ТЗ не дороже и не больше плана» (владелец, 2026-08-07): подсветка
-   ДО отправки — зеркалит backend-гейт assert_tz_not_over_plan, чтобы 409 не
-   был первым, что видит пользователь. */
+/* Шаг 5 «ТЗ не дороже и не больше плана» */
 .tz-over-plan :deep(.v-field) {
   background: rgba(244, 67, 54, 0.08);
   border-color: rgb(244, 67, 54);
-}
-.plan-hint {
-  line-height: 1.3;
-  margin-top: 2px;
 }
 </style>

@@ -105,7 +105,7 @@ export function useAdvanceAccountingActions(opts: {
         opts.showSnack('Сервер вернул пустой файл АО-1', 'error')
         return
       }
-      const num = (opts.purchaseNumber.value || String(opts.purchaseId.value))
+      const num = String(opts.purchaseNumber.value ?? opts.purchaseId.value)
         .replace(/[\\/:*?"<>|\r\n]+/g, '_')
         .trim()
       const fallbackName = `AO-1_${num || opts.purchaseId.value}.xlsx`

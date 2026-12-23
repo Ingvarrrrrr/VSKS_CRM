@@ -1,28 +1,27 @@
 <template>
-  <div class="stage-common-panel pa-3 mb-2 rounded border bg-white">
-    <!-- Верхняя мини-строка -->
-    <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
-      <div class="d-flex align-center flex-wrap ga-2">
-        <span class="text-caption font-weight-bold text-medium-emphasis text-uppercase d-inline-flex align-center ga-1">
-          <v-icon size="14">mdi-card-text-outline</v-icon>
+  <div class="stage-common-panel pa-3 mb-2 rounded">
+    <!-- Шапка панели: 1 ровная строка -->
+    <div class="stage-common-header mb-3">
+      <div class="stage-common-header__left">
+        <span class="stage-common-title d-inline-flex align-center ga-1">
+          <v-icon size="15">mdi-card-text-outline</v-icon>
           Общие реквизиты позиции
         </span>
         <v-chip v-if="item.receipt_id" size="x-small" variant="tonal" color="secondary" prepend-icon="mdi-receipt">
           из чека #{{ item.receipt_id }}
         </v-chip>
-        <span v-if="item.needed_date" class="text-caption text-medium-emphasis d-inline-flex align-center ga-1">
+        <span v-if="item.needed_date" class="stage-common-muted text-caption d-inline-flex align-center ga-1">
           <v-icon size="13">mdi-calendar-clock</v-icon>
-          {{ item.needed_date }}
+          Дата: {{ item.needed_date }}
         </span>
       </div>
 
-      <div class="d-flex align-center flex-wrap ga-3">
-        <div v-if="planSummaryText" class="text-caption"
-          :class="planExcess?.qtyOver || planExcess?.priceOver ? 'text-error font-weight-bold' : 'text-medium-emphasis'">
-          {{ planSummaryText }}
-        </div>
-        <div v-if="feoPlannedPerItem || allowPerItemPlan || hasFeoBinding(item)"
-          :data-field="`item-feo-planned-select-${item._uid ?? idx}`" class="stage-common-plan-picker">
+      <div class="stage-common-header__right">
+        <div
+          v-if="isAdvance && (feoPlannedPerItem || allowPerItemPlan || hasFeoBinding(item))"
+          :data-field="`item-feo-planned-select-${item._uid ?? idx}`"
+          class="stage-common-plan-inline"
+        >
           <FeoPlannedItemsSelect
             :readonly="feoReadonly || !(feoPlannedPerItem || allowPerItemPlan)"
             :model-value="plannedSelection" :category-id="effectiveCategoryId" :nodes="feoNodes"
@@ -35,11 +34,55 @@
             @planned-item-created="emit('planned-item-created')" @planned-item-deleted="emit('planned-item-deleted')"
           />
         </div>
+
+        <span
+          v-if="planSummaryText"
+          class="text-caption text-no-wrap"
+          :class="planExcess?.qtyOver || planExcess?.priceOver ? 'text-error font-weight-bold' : 'stage-common-muted'"
+        >
+          <template v-if="isAdvance && (feoPlannedPerItem || allowPerItemPlan || hasFeoBinding(item)) && effectiveCategoryId != null">· </template>
+          <span class="stage-common-plan-strong">{{ planSummaryText }}</span>
+        </span>
+
+        <v-tooltip v-if="categoryResidual?.canViewBudget && categoryPlanResidual" location="top" max-width="380">
+          <template #activator="{ props: tip }">
+            <v-chip
+              v-bind="tip"
+              size="x-small"
+              variant="tonal"
+              :color="(categoryResidual.hasItemTotal ? (categoryResidual.residualWithItem ?? 0) : (categoryResidual.residualBeforeItem ?? 0)) < 0 ? 'error' : 'success'"
+            >
+              {{ compactResidualBadgeText }}
+            </v-chip>
+          </template>
+          <div class="text-caption">
+            <div>Занято по статье: {{ formatNumber(categoryResidual.alreadyPlanned) }} ₽</div>
+            <div v-if="(categoryResidual.unlinkedActual ?? 0) > 0">
+              в том числе не привязано к плану: {{ formatNumber(categoryResidual.unlinkedActual) }} ₽
+            </div>
+            <div v-if="categoryResidual.feoBudget != null">
+              Финансирование по ФЭО: {{ formatNumber(categoryResidual.feoBudget) }} ₽
+            </div>
+            <div>{{ categoryPlanResidual.text }}</div>
+          </div>
+        </v-tooltip>
+
+        <v-chip
+          v-else-if="categoryExcessLabel"
+          size="x-small"
+          variant="tonal"
+          color="error"
+        >
+          {{ categoryExcessLabel.text }}
+        </v-chip>
       </div>
     </div>
 
-    <!-- Построчная категория ФЭО и подсказки по статье -->
-    <div v-if="showFeoTreeRow || categoryResidual?.canViewBudget || categoryExcessLabel" class="d-flex align-start flex-wrap ga-3 mb-2">
+    <!-- Построчная категория ФЭО (и пикер плана для обычной закупки) -->
+    <div
+      v-if="showFeoTreeRow || (!isAdvance && (feoPlannedPerItem || allowPerItemPlan || hasFeoBinding(item)))"
+      class="d-flex align-start flex-wrap ga-3 mb-3"
+    >
       <template v-if="showFeoTreeRow">
         <div style="flex:1 1 320px;min-width:240px">
           <v-tooltip :text="feoLockTooltip || (!feoPerItem ? 'Категория/плановая позиция меняется только в режиме построчного ФЭО' : '')"
@@ -66,21 +109,29 @@
           <v-icon icon="mdi-alert-outline" size="14" /> Превышение: {{ fmtRub(overBudgetDelta) }}
         </div>
       </template>
-      <div v-if="categoryResidual?.canViewBudget" class="text-caption plan-hint" style="min-width:240px">
-        <div class="text-medium-emphasis">Занято по статье: {{ formatNumber(categoryResidual.alreadyPlanned) }} ₽</div>
-        <div v-if="(categoryResidual.unlinkedActual ?? 0) > 0" class="text-medium-emphasis"
-          title="Проверьте, не забыли ли привязать эти позиции к плановым — иначе сумма может задваиваться">
-          в том числе не привязано к плану: {{ formatNumber(categoryResidual.unlinkedActual) }} ₽
-        </div>
-        <div v-if="categoryResidual.feoBudget != null" class="text-medium-emphasis">Финансирование по ФЭО: {{ formatNumber(categoryResidual.feoBudget) }} ₽</div>
-        <div v-if="categoryPlanResidual" :class="categoryPlanResidual.cssClass || 'text-medium-emphasis'">{{ categoryPlanResidual.text }}</div>
+
+      <div
+        v-if="!isAdvance && (feoPlannedPerItem || allowPerItemPlan || hasFeoBinding(item))"
+        :data-field="`item-feo-planned-select-${item._uid ?? idx}`"
+        class="stage-common-plan-picker"
+      >
+        <FeoPlannedItemsSelect
+          :readonly="feoReadonly || !(feoPlannedPerItem || allowPerItemPlan)"
+          :model-value="plannedSelection" :category-id="effectiveCategoryId" :nodes="feoNodes"
+          :items="plannedItems || []" :subsidy-id="subsidyId" :amount="item.total_price" dense
+          :pending-by-planned-item="pendingByPlannedItem" :pending-items-by-planned-item="pendingItemsByPlannedItem"
+          :purchase-id="purchaseId" :wish-id="wishId" :candidates="candidates"
+          :prefill="{ name: item.item_name, quantity: item.quantity, unit: item.unit, amount: item.total_price, unitPrice: item.unit_price, itemType: item.item_type, productId: item.product_id }"
+          :is-advance="isAdvance"
+          @update:model-value="(v) => emit('item-planned-change', v)"
+          @planned-item-created="emit('planned-item-created')" @planned-item-deleted="emit('planned-item-deleted')"
+        />
       </div>
-      <div v-else-if="categoryExcessLabel" class="text-caption plan-hint" :class="categoryExcessLabel.cssClass">{{ categoryExcessLabel.text }}</div>
     </div>
 
-    <!-- Ряд 1: Контрагент (~60%) + Мероприятие (~40%) -->
-    <v-row dense class="mb-1">
-      <v-col cols="12" md="7">
+    <!-- Строка 1: Контрагент (1.5fr) | Мероприятие (1fr) -->
+    <div class="stage-common-grid-row1 mb-3">
+      <div>
         <v-autocomplete
           v-if="showContractorColumn"
           :model-value="selectedContractor" :items="contractors" item-title="name" item-value="id" return-object
@@ -113,27 +164,27 @@
             </v-list-item>
           </template>
         </v-autocomplete>
-        <div v-else class="d-flex align-center ga-2 flex-wrap py-1">
-          <span class="text-caption text-medium-emphasis">Контрагент:</span>
+        <div v-else class="event-empty-box d-flex align-center ga-2 flex-wrap px-3 rounded">
+          <span class="stage-common-muted text-caption">Контрагент:</span>
           <v-chip v-if="item.contractor_id && contractorNameById(item.contractor_id)" size="small" color="info" variant="tonal"
             prepend-icon="mdi-store" style="white-space:normal;height:auto;padding:4px 8px">
             {{ contractorNameById(item.contractor_id) }}
           </v-chip>
-          <span v-else class="text-caption text-medium-emphasis">—</span>
+          <span v-else class="stage-common-muted text-caption">—</span>
         </div>
-      </v-col>
+      </div>
 
-      <v-col cols="12" md="5">
-        <div v-if="!(events && events.length)" class="d-flex align-center ga-2 py-2 text-medium-emphasis">
+      <div>
+        <div v-if="!(events && events.length)" class="event-empty-box d-flex align-center ga-2 px-3 rounded">
           <v-icon size="16" color="info">mdi-calendar-blank-outline</v-icon>
-          <span class="text-caption">Для текущей субсидии разделение на мероприятия не предусмотрено</span>
+          <span class="stage-common-muted text-caption">Для текущей субсидии разделение на мероприятия не предусмотрено</span>
         </div>
         <div
           v-else-if="!eventPerItem"
-          class="d-flex align-center justify-space-between ga-2 px-3 py-2 rounded border bg-grey-lighten-5"
+          class="event-inherited-box d-flex align-center justify-space-between ga-2 px-3 rounded"
         >
           <div class="text-caption">
-            <span class="text-medium-emphasis">Мероприятие: </span>
+            <span class="stage-common-muted">Мероприятие: </span>
             <span class="font-weight-medium">
               {{ defaultEventName ? `как в шапке (${defaultEventName})` : 'как в шапке (не выбрано)' }}
             </span>
@@ -163,12 +214,12 @@
             <span class="full-wrap-selection">{{ sel.raw?.name || sel.title }}</span>
           </template>
         </v-autocomplete>
-      </v-col>
-    </v-row>
+      </div>
+    </div>
 
-    <!-- Ряд 2: Тип (2) + Страна (2) + Характеристики ТЗ (8) -->
-    <v-row dense class="mt-1">
-      <v-col cols="12" md="2">
+    <!-- Строка 2: Тип (150px) | Страна (150px) | Характеристики ТЗ (1fr) -->
+    <div class="stage-common-grid-row2">
+      <div>
         <v-select
           v-model="item.item_type"
           :items="allowedItemTypes.map(t => ({ value: t, title: t.charAt(0).toUpperCase() + t.slice(1) }))"
@@ -176,17 +227,21 @@
           :disabled="readonly || !!itemForm || !!(rowItemFormChoices && rowItemFormChoices.length)"
           @update:model-value="(v: string) => emit('item-type-change', v)"
         />
-      </v-col>
-      <v-col cols="12" md="2">
+      </div>
+      <div>
         <v-text-field v-model="item.country_origin" density="compact" variant="outlined" hide-details label="Страна" placeholder="РФ" :disabled="readonly" />
-      </v-col>
-      <v-col cols="12" md="8">
+      </div>
+      <div>
         <v-textarea
-          v-model="item.tz_description" density="compact" variant="outlined" hide-details rows="2" max-rows="6" auto-grow
+          v-model="item.tz_description" density="compact" variant="outlined" hide-details rows="1" max-rows="5" auto-grow
+          class="tz-compact-textarea"
           label="Характеристики (ТЗ) этой позиции" :placeholder="item._description || 'Характеристики не заданы'" :disabled="readonly"
         />
-        <div class="d-flex align-center ga-2 mt-1 flex-wrap">
-          <span v-if="isTzFromCatalog(item)" class="text-caption text-medium-emphasis">показано из каталога товара</span>
+        <div
+          v-if="isTzFromCatalog(item) || ((item.tz_description || '').trim() && item._description) || (item.product_id && item.id && tzTextsDiffer(item.tz_description, item._description))"
+          class="d-flex align-center ga-2 mt-1 flex-wrap"
+        >
+          <span v-if="isTzFromCatalog(item)" class="stage-common-muted text-caption">показано из каталога товара</span>
           <v-btn v-if="(item.tz_description || '').trim() && item._description" size="x-small" variant="text" color="primary"
             density="compact" prepend-icon="mdi-restore" :disabled="readonly" @click="resetTzToCatalog(item)">
             вернуть из каталога
@@ -196,10 +251,10 @@
             предложить в каталог
           </v-btn>
         </div>
-      </v-col>
-    </v-row>
+      </div>
+    </div>
 
-    <!-- Ряд 3 (авансовый отчёт): бухгалтерские коды ОКПД2, КОСГУ, Счёт дебета (АО-1) -->
+    <!-- Строка 3 (авансовый отчёт): бухгалтерские коды ОКПД2, КОСГУ, Счёт дебета (АО-1) -->
     <ItemAccountingCodesBar
       v-if="isAdvanceReport || isAdvance"
       :item="item"
@@ -305,7 +360,16 @@ const planSummaryText = computed(() => {
   const parts: string[] = []
   if (p.planned_quantity != null) parts.push(`${props.formatNumber(p.planned_quantity)}${p.unit ? ' ' + p.unit : ''}`)
   if (p.unit_price != null) parts.push(`${formatMoneyInput(p.unit_price)} ₽`)
-  return parts.length ? `план: ${parts.join(' · ')}` : ''
+  return parts.length ? `План: ${parts.join(' · ')}` : ''
+})
+const compactResidualBadgeText = computed(() => {
+  const info = props.categoryResidual
+  if (!info || !info.canViewBudget) return ''
+  const val = info.hasItemTotal ? info.residualWithItem : info.residualBeforeItem
+  if (val == null) return ''
+  return val < 0
+    ? `Превышение ФЭО: ${props.fmtRub(Math.abs(val))}`
+    : `Остаток ФЭО: ${props.fmtRub(val)}`
 })
 const categoryPlanResidual = computed(() => {
   const info = props.categoryResidual
@@ -323,9 +387,28 @@ const categoryExcessLabel = computed(() => {
 </script>
 
 <style scoped>
-.stage-common-panel { border-color: rgba(0, 0, 0, 0.14) !important; }
+.stage-common-panel { background: rgb(var(--v-theme-surface)); color: rgba(var(--v-theme-on-surface), 0.87); border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; }
+.v-theme--dark .stage-common-panel { background: #161a22; color: #e5e7eb; border-color: rgba(255, 255, 255, 0.10); }
+.stage-common-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.stage-common-header__left, .stage-common-header__right { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.stage-common-title { font-size: 12px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; color: rgba(var(--v-theme-on-surface), 0.87); }
+.v-theme--dark .stage-common-title { color: #e5e7eb; }
+.stage-common-muted { color: rgba(var(--v-theme-on-surface), 0.6); }
+.v-theme--dark .stage-common-muted { color: #94a3b8; }
+.stage-common-plan-strong { color: rgba(var(--v-theme-on-surface), 0.87); font-weight: 600; }
+.v-theme--dark .stage-common-plan-strong { color: #e5e7eb; }
+.stage-common-plan-inline :deep(.feo-planned-select) { margin-top: 0; }
+.stage-common-plan-inline :deep(.feo-tree-row) { padding: 0; min-height: 0; background: transparent; }
 .stage-common-plan-picker { min-width: 240px; max-width: 420px; }
-.full-wrap-autocomplete :deep(.v-field__input) { flex-wrap: wrap; height: auto; min-height: 36px; padding-top: 5px; padding-bottom: 5px; }
+.stage-common-grid-row1 { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.stage-common-grid-row2 { display: grid; grid-template-columns: 150px 150px minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 959.98px) {
+  .stage-common-grid-row1, .stage-common-grid-row2 { grid-template-columns: 1fr; }
+}
+.event-empty-box, .event-inherited-box { min-height: 40px; background: rgba(var(--v-theme-on-surface), 0.03); border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); color: rgba(var(--v-theme-on-surface), 0.87); }
+.v-theme--dark .event-empty-box, .v-theme--dark .event-inherited-box { background: rgba(255, 255, 255, 0.03); border-color: rgba(255, 255, 255, 0.10); color: #e5e7eb; }
+.tz-compact-textarea :deep(.v-field__input) { min-height: 40px !important; padding-top: 8px !important; padding-bottom: 8px !important; line-height: 1.4; }
+.full-wrap-autocomplete :deep(.v-field__input) { flex-wrap: wrap; height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
 .full-wrap-autocomplete.has-selection :deep(.v-field:not(.v-field--focused) input) { flex: 0 0 2px; width: 2px; min-width: 2px; opacity: 0; padding: 0; }
 .full-wrap-autocomplete :deep(.v-autocomplete__selection) { max-width: 100%; margin: 2px 0; }
 .full-wrap-selection { white-space: normal; word-break: break-word; line-height: 1.3; font-size: 12px; }

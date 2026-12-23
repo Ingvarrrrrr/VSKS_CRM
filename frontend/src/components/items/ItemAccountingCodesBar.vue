@@ -1,7 +1,7 @@
 <template>
-  <div class="accounting-codes-bar mt-2 pt-2 border-t">
-    <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-1">
-      <span class="text-caption font-weight-medium text-medium-emphasis d-inline-flex align-center ga-1">
+  <div class="accounting-codes-bar mt-3 pt-3">
+    <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+      <span class="accounting-codes-title text-caption font-weight-medium d-inline-flex align-center ga-1">
         <v-icon size="14">mdi-calculator-variant-outline</v-icon>
         Бухгалтерские коды (АО-1)
       </span>
@@ -23,7 +23,7 @@
           variant="tonal"
           prepend-icon="mdi-account-check-outline"
         >
-          Исправлено вручную
+          Вручную
         </v-chip>
         <v-chip
           v-else-if="hasAnyCode"
@@ -37,8 +37,8 @@
       </div>
     </div>
 
-    <v-row dense>
-      <v-col cols="12" md="4">
+    <div class="accounting-codes-grid">
+      <div>
         <v-autocomplete
           :model-value="item.okpd2_code ?? null"
           :items="okpd2SelectItems"
@@ -81,9 +81,9 @@
             </v-list-item>
           </template>
         </v-autocomplete>
-      </v-col>
+      </div>
 
-      <v-col cols="12" md="4">
+      <div>
         <v-autocomplete
           :model-value="item.kosgu_code ?? null"
           :items="kosguSelectItems"
@@ -118,9 +118,9 @@
             </v-list-item>
           </template>
         </v-autocomplete>
-      </v-col>
+      </div>
 
-      <v-col cols="12" md="4">
+      <div>
         <v-combobox
           :model-value="item.debit_account ?? null"
           :items="debitSelectItems"
@@ -162,8 +162,8 @@
             </v-list-item>
           </template>
         </v-combobox>
-      </v-col>
-    </v-row>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -442,7 +442,29 @@ onScopeDispose(() => {
 </script>
 
 <style scoped>
-.accounting-codes-bar { border-top-color: rgba(0, 0, 0, 0.08) !important; }
+.accounting-codes-bar {
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.v-theme--dark .accounting-codes-bar {
+  border-top-color: rgba(255, 255, 255, 0.10);
+}
+.accounting-codes-title {
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+.v-theme--dark .accounting-codes-title {
+  color: #94a3b8;
+}
+.accounting-codes-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 959.98px) {
+  .accounting-codes-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .codes-wrap-text { white-space: normal; word-break: break-word; line-height: 1.35; font-size: 13px; }
 .codes-group-header {
   min-height: 28px !important;

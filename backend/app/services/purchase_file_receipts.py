@@ -309,6 +309,13 @@ async def attach_or_reuse_receipt_png(
     if existing_pf:
         pf_id = existing_pf.id
         keep_path = getattr(existing_pf, "filepath", None)
+        if keep_path and not os.path.exists(keep_path):
+            try:
+                os.makedirs(os.path.dirname(keep_path), exist_ok=True)
+                with open(keep_path, "wb") as fh:
+                    fh.write(png_bytes)
+            except OSError as exc:
+                logger.warning("Failed to restore missing receipt file %s: %s", keep_path, exc)
     else:
         dest_dir = os.path.join(upload_dir, str(purchase.id))
         os.makedirs(dest_dir, exist_ok=True)

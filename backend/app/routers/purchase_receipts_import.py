@@ -63,6 +63,12 @@ async def import_receipt_json(
             payload = payload["receipts"]
         elif isinstance(payload.get("tickets"), list):
             payload = payload["tickets"]
+        elif isinstance(payload.get("documents"), list):
+            payload = payload["documents"]
+        elif isinstance(payload.get("checks"), list):
+            payload = payload["checks"]
+        elif isinstance(payload.get("data"), list):
+            payload = payload["data"]
         else:
             payload = [payload]
     elif not isinstance(payload, list):

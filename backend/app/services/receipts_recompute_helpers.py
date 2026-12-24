@@ -56,7 +56,7 @@ async def _compute_purchase_snapshot_hash(purchase_id: int, db: AsyncSession) ->
         f"r:{r[0]}:{r[1] or ''}:{r[2] or 0}:{r[3] or ''}"
         for r in receipts_q.all()
     ]
-    payload = "|".join(items_parts + receipts_parts)
+    payload = "|".join(["render:v2"] + items_parts + receipts_parts)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 

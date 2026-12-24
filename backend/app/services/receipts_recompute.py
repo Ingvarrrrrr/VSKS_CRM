@@ -317,14 +317,33 @@ async def _recompute_from_receipts_core(purchase_id: int, db: AsyncSession, forc
             if not existing_doc.get("source"):
                 existing_doc["source"] = "receipt"
                 docs_changed = True
-            # Проверим file_id
-            if not existing_doc.get("file_id"):
-                # Попробовать прикрепить файл
+            # Проверим file_id — перерендерим check_*.png если он отсутствует,
+            # пропал с диска или устарел (content_hash != хэш нового рендера).
+            need_attach = not existing_doc.get("file_id")
+            if not need_attach:
+                old_fid = existing_doc.get("file_id")
+                try:
+                    from app.models.purchase_file import PurchaseFile as _PF
+                    old_pf = await db.get(_PF, int(old_fid))
+                    if old_pf is None:
+                        need_attach = True
+                    else:
+                        fp_on_disk = getattr(old_pf, "filepath", None)
+                        if not fp_on_disk or not _os.path.exists(fp_on_disk):
+                            need_attach = True
+                        else:
+                            import hashlib as _hl
+                            new_hash = _hl.sha256(_render_receipt_png(r)).hexdigest()
+                            if getattr(old_pf, "content_hash", None) != new_hash:
+                                need_attach = True
+                except Exception:
+                    need_attach = bool(force)
+            if need_attach:
                 try:
                     attached_pf_id, created = await attach_or_reuse_receipt_png(
                         db, p, r, _render_receipt_png, UPLOAD_DIR,
                     )
-                    if attached_pf_id:
+                    if attached_pf_id and attached_pf_id != existing_doc.get("file_id"):
                         existing_doc["file_id"] = attached_pf_id
                         docs_changed = True
                     if created:

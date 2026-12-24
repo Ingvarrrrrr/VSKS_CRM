@@ -612,8 +612,15 @@
                       <template v-else>
                       <td>
                         <div class="stage-qty-unit-group stage-readonly-cell text-caption">
-                          <span class="stage-qty-input text-center mono-num">{{ formatNumber((items[idx] as any)?.quantity) || '—' }}</span>
-                          <span class="stage-unit-input text-truncate">{{ (items[idx] as any)?.unit ?? '' }}</span>
+                          <div class="stage-readonly-box stage-qty-input justify-center mono-num">
+                            {{ formatNumber((items[idx] as any)?.quantity) || '—' }}
+                          </div>
+                          <div
+                            class="stage-readonly-box stage-unit-input"
+                            :title="(items[idx] as any)?.unit || undefined"
+                          >
+                            <span class="text-truncate">{{ (items[idx] as any)?.unit || '—' }}</span>
+                          </div>
                         </div>
                       </td>
                       <td class="text-caption stage-readonly-cell mono-num">
@@ -1144,14 +1151,14 @@ const emit = defineEmits<{
 .feo-name-display {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: 4px;
-  padding: 8px 10px !important;
+  padding: 6px 10px !important;
   min-width: 220px;
   cursor: pointer;
   white-space: normal;
   word-break: break-word;
   line-height: 1.35;
   font-size: 13px;
-  min-height: 40px;
+  min-height: 34px;
   display: flex;
   align-items: center;
   background: rgb(var(--v-theme-surface));
@@ -1275,11 +1282,11 @@ const emit = defineEmits<{
   border-bottom-color: rgba(255, 255, 255, 0.10) !important;
 }
 .nested-stages-table :deep(tbody tr) {
-  height: 76px;
+  height: auto;
 }
 .nested-stages-table :deep(tbody td) {
-  vertical-align: middle;
-  padding: 8px 10px !important;
+  vertical-align: top !important;
+  padding: 12px 10px !important;
   border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)) !important;
 }
 .v-theme--dark .nested-stages-table :deep(tbody td) {
@@ -1291,7 +1298,7 @@ const emit = defineEmits<{
 
 .stage-name-cell {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
 }
 .stage-name-field {
@@ -1300,6 +1307,7 @@ const emit = defineEmits<{
 }
 .stage-name-actions {
   width: 52px;
+  height: 34px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1314,6 +1322,9 @@ const emit = defineEmits<{
 .stage-col-total {
   text-align: right !important;
   white-space: nowrap !important;
+}
+.nested-stages-table :deep(tbody td.stage-col-total) {
+  line-height: 34px !important;
 }
 .stage-qty-unit-group {
   display: flex;
@@ -1353,6 +1364,12 @@ const emit = defineEmits<{
   align-items: center;
   font-size: 12px;
 }
+.stage-readonly-box.stage-qty-input {
+  padding: 0 6px;
+}
+.stage-readonly-box.stage-unit-input {
+  padding: 0 8px;
+}
 .stage-readonly-box.stage-price-input {
   justify-content: flex-end;
   font-variant-numeric: tabular-nums;
@@ -1368,25 +1385,25 @@ const emit = defineEmits<{
   --v-input-padding-top: 0px;
 }
 .stage-name-textarea :deep(.v-field) {
-  --v-input-control-height: 40px;
+  --v-input-control-height: 34px;
   --v-field-padding-top: 8px;
   --v-field-padding-bottom: 8px;
   --v-field-padding-start: 10px;
   --v-field-padding-end: 10px;
   --v-field-input-padding-top: 0;
   --v-field-input-padding-bottom: 0;
-  min-height: 40px !important;
+  min-height: 34px !important;
 }
-.stage-name-textarea :deep(.v-field__input) {
-  min-height: 40px !important;
+.stage-name-textarea :deep(.v-field__input:not(.v-textarea__sizer)) {
+  min-height: 34px !important;
   padding: 8px 10px !important;
   font-size: 13px !important;
   line-height: 1.35 !important;
   -webkit-mask-image: none;
   mask-image: none;
 }
-.stage-name-textarea :deep(textarea) {
-  min-height: 40px !important;
+.stage-name-textarea :deep(textarea:not(.v-textarea__sizer)) {
+  min-height: 34px !important;
   padding: 8px 10px !important;
   font-size: 13px !important;
   line-height: 1.35 !important;
@@ -1448,6 +1465,7 @@ const emit = defineEmits<{
 }
 .stage-badge {
   padding: 2px 10px;
+  margin-top: 5px;
 }
 .summary-stage-chip--tz,
 .stage-badge--tz {

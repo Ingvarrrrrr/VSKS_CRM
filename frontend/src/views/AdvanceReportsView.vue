@@ -469,7 +469,7 @@
             </v-card-item>
             <v-card-text class="py-1 flex-grow-1">
               <div v-if="item.displayName && item.displayName !== '—'" class="text-caption text-medium-emphasis mb-1" style="overflow-wrap:anywhere">
-                {{ item.displayName.length > 80 ? item.displayName.slice(0, 80) + '...' : item.displayName }}
+                {{ item.displayName }}
               </div>
               <!-- Владелец, 02.10: Контрагент карточки = продавец из чеков (см.
                    комментарий у #item._seller_display выше), не «кому возмещать». -->
@@ -550,6 +550,7 @@ import ColumnConfigDialog from '@/components/ColumnConfigDialog.vue'
 import RegistryExportButton from '@/components/RegistryExportButton.vue'
 import ColumnHeaderMenu from '@/components/ColumnHeaderMenu.vue'
 import { formatMoney } from '@/utils/formatMoney'
+import { formatAdvanceTitle } from '@/utils/advanceTitle'
 import { useCardView } from '@/composables/useCardView'
 import { PURCHASE_STATUS_ORDER, purchaseStatusLabel, purchaseStatusColor } from '@/constants/purchaseStatus'
 import { useToast, type ToastType } from '@/composables/useToast'
@@ -785,7 +786,12 @@ const enrichedItems = computed(() => items.value.map(p => {
   const uniqueContractors = [...new Set(itemContractors)]
   return {
     ...p,
-    displayName: p.subject || p.item_name || '—',
+    displayName: formatAdvanceTitle({
+      subsidyName: p.subsidy_name,
+      recipientName: p.reimbursement_user_name,
+      amount: p.total_nmck ?? p.planned_total_price ?? (p as any).final_total_amount,
+      subject: p.subject || p.item_name,
+    }) || '—',
     executionDate: pickDate(p.last_receipt_date, p.acceptance_doc_date, p.delivery_date),
     _seller_display: (p as any).multi_contractor_label ?? null,
     _seller_count: uniqueContractors.length,

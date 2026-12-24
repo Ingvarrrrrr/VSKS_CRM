@@ -129,7 +129,23 @@ async def generate_wish_service_note(
     # использует его только для имени организации в тексте 403; передаём None,
     # сообщение в этом случае просто не называет орг по имени.
     from app.services.documents.stages_relations import resolve_initiator
-    initiator = await resolve_initiator(db, current_user, initiator_id, w.subsidy, None)
+    _adv_purchase = None
+    if initiator_id is None and getattr(w, "source", None) == "advance_report":
+        from app.models.purchase import Purchase
+        if getattr(w, "purchase_id", None):
+            _adv_purchase = (
+                await db.execute(select(Purchase).where(Purchase.id == w.purchase_id))
+            ).scalar_one_or_none()
+        if _adv_purchase is None:
+            _adv_purchase = (
+                await db.execute(
+                    select(Purchase)
+                    .where(Purchase.wish_id == w.id)
+                    .order_by(Purchase.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+    initiator = await resolve_initiator(db, current_user, initiator_id, w.subsidy, None, purchase=_adv_purchase)
 
     # ── Build DocxTemplate object (needed early for InlineImage) ────────────
     try:
@@ -330,10 +346,13 @@ async def generate_wish_service_note(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Ошибка генерации документа: {e}")
 
+    _is_adv_wish = getattr(w, "source", None) == "advance_report"
     safe_name = build_safe_docx_filename(
         "Служебная_записка",
         w.title or "",
         "" if (w.title or "").strip() else f"заявка_{w.id}",
+        max_len=150 if _is_adv_wish else 100,
+        subject_max_len=100 if _is_adv_wish else 50,
     )
     encoded = quote(safe_name, safe="-_.~")
     return StreamingResponse(
@@ -453,10 +472,13 @@ async def generate_wish_tech_spec(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Ошибка генерации документа: {e}")
 
+    _is_adv_wish = getattr(w, "source", None) == "advance_report"
     safe_name = build_safe_docx_filename(
         "ТЗ",
         w.title or "",
         "" if (w.title or "").strip() else f"заявка_{w.id}",
+        max_len=150 if _is_adv_wish else 100,
+        subject_max_len=100 if _is_adv_wish else 50,
     )
     encoded = quote(safe_name, safe="-_.~")
     return StreamingResponse(

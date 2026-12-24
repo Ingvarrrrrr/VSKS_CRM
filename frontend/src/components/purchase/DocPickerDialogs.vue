@@ -210,6 +210,7 @@ defineProps<{
   responsibleOptions: any[]
   docLoading: string | null
   acceptanceDocs: AcceptanceDocRow[]
+  isAdvanceMode?: boolean
 }>()
 
 defineEmits<{

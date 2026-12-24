@@ -35,6 +35,10 @@ export function useDocPickerDialogs(
   loadResponsiblePersonsList: () => Promise<void>,
   downloadDoc: (docType: string, extraParams?: string, loadingKey?: string) => Promise<void>,
   toShortName: (fullName: string) => string,
+  options?: {
+    isAdvanceMode?: Ref<boolean>
+    showSnack?: (text: string, color?: string) => void
+  },
 ) {
   // ── Phase 27.2-02: Acceptance doc picker (select closing docs before СЗ download) ──
   const acceptanceDocPickerDialog   = ref(false)
@@ -226,6 +230,19 @@ export function useDocPickerDialogs(
   async function openDocPicker(type: DocType) {
     if (!purchaseId.value || !form.subsidy_id) {
       downloadDoc(type)
+      return
+    }
+    if (options?.isAdvanceMode?.value && type.startsWith('service_note')) {
+      const initiatorId: number | null = form.reimbursement_user_id ? Number(form.reimbursement_user_id) : null
+      if (!initiatorId) {
+        options?.showSnack?.('Укажите, кому возмещается аванс, в блоке «Основная информация»', 'warning')
+        return
+      }
+      if (type === 'service_note_advance' && acceptanceDocs.value.length > 1) {
+        await openAcceptanceDocPicker(type, initiatorId)
+      } else {
+        await downloadDoc(type, `?initiator_id=${initiatorId}`)
+      }
       return
     }
     docPickerType.value = type

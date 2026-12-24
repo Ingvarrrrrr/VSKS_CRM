@@ -46,6 +46,7 @@ def build_safe_docx_filename(
     subject: str = "",
     suffix: str = "",
     max_len: int = 100,
+    subject_max_len: int = 50,
 ) -> str:
     """Собирает безопасное имя .docx-файла (ПРАВИЛО №6: единый источник).
 
@@ -63,7 +64,7 @@ def build_safe_docx_filename(
     base = _clean_part(filename_base) or "Документ"
     tail_part = _clean_part(suffix)
     tail = f"_{tail_part}" if tail_part else ""
-    subj = _sanitize_subject(subject, max_len=50)
+    subj = _sanitize_subject(subject, max_len=subject_max_len)
 
     ext = ".docx"
     max_stem = max(20, max_len - len(ext))

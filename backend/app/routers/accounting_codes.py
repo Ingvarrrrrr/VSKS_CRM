@@ -170,11 +170,13 @@ async def _load_ao1_metadata(
     employee_user_id: Optional[int] = None,
 ) -> dict:
     """Собирает реквизиты организации, подотчётного лица, главбуха и справочников для АО-1."""
-    org_id = (
-        (await db.execute(select(Subsidy.org_id).where(Subsidy.id == p.subsidy_id))).scalar_one_or_none()
+    sub_row = (
+        (await db.execute(select(Subsidy.org_id, Subsidy.name).where(Subsidy.id == p.subsidy_id))).one_or_none()
         if getattr(p, "subsidy_id", None)
         else None
     )
+    org_id = sub_row[0] if sub_row else None
+    subsidy_name = (sub_row[1] or "").strip() if sub_row and sub_row[1] else None
     org_row = None
     if org_id:
         org_row = (
@@ -302,6 +304,7 @@ async def _load_ao1_metadata(
         "contractor_names": contractor_names,
         "contractor_inns": contractor_inns,
         "feo_names": feo_names,
+        "subsidy_name": subsidy_name,
     }
 
 
@@ -348,10 +351,36 @@ async def _load_ao1_export_context(
     return p, receipts, meta
 
 
-def _ao1_content_disposition(p: Purchase, ext: str) -> dict[str, str]:
+def _ao1_content_disposition(p: Purchase, ext: str, *, meta: Optional[dict] = None) -> dict[str, str]:
+    from app.services.advance_title import (
+        format_advance_filename_part,
+        resolve_purchase_advance_amount,
+    )
+
     num_label = p.purchase_number or p.id
     date_tag = datetime.now().strftime("%Y%m%d")
-    filename = f"АО-1_отчет_{num_label}_{date_tag}.{ext}"
+    sub_name = (
+        (meta or {}).get("subsidy_name")
+        or getattr(getattr(p, "subsidy", None), "name", None)
+        or getattr(p, "subsidy_name", None)
+    )
+    ru = getattr(p, "reimbursement_user", None)
+    rec_name = (
+        (meta or {}).get("accountable_fio")
+        or (getattr(ru, "full_name", None) or getattr(ru, "username", None) if ru is not None else None)
+        or getattr(p, "reimbursement_user_name", None)
+    )
+    adv_part = format_advance_filename_part(
+        sub_name,
+        rec_name,
+        resolve_purchase_advance_amount(p),
+        getattr(p, "subject", None),
+        max_len=110,
+    )
+    if adv_part:
+        filename = f"АО-1_{adv_part}_{num_label}_{date_tag}.{ext}"
+    else:
+        filename = f"АО-1_отчет_{num_label}_{date_tag}.{ext}"
     ascii_num = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(num_label)).strip("_") or str(p.id)
     ascii_filename = f"AO-1_{ascii_num}_{date_tag}.{ext}"
     return {
@@ -377,7 +406,7 @@ async def export_advance_report_ao1_docx(
     return StreamingResponse(
         BytesIO(docx_bytes),
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers=_ao1_content_disposition(p, "docx"),
+        headers=_ao1_content_disposition(p, "docx", meta=meta),
     )
 
 
@@ -393,5 +422,5 @@ async def export_advance_report_ao1_xlsx(
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers=_ao1_content_disposition(p, "xlsx"),
+        headers=_ao1_content_disposition(p, "xlsx", meta=meta),
     )

@@ -136,10 +136,10 @@ async def generate_document_bytes(
         _pub = _pub_res.scalar_one_or_none()
         _results = await get_or_build_default_results(db, p, _pub)
         _docx_bytes = build_vsks_protocol_docx(p, subsidy, customer_org, customer_ctr, _results)
-        return finalize_response(_io.BytesIO(_docx_bytes), p, pid, filename_base, None)
+        return finalize_response(_io.BytesIO(_docx_bytes), p, pid, filename_base, None, subsidy=subsidy)
     event = await load_event(db, p)
     selected_approvers, fh_pa_by_synth_id = await resolve_approvers(db, p, pid, doc_type, approver_ids)
-    initiator = await resolve_initiator(db, current_user, initiator_id, subsidy, customer_org)
+    initiator = await resolve_initiator(db, current_user, initiator_id, subsidy, customer_org, purchase=p)
     feo_path, feo_level_1, feo_level_2, feo_level_3, item_feo_paths = await build_feo_path(db, p, doc_type)
     resolved_responsible, resolved_responsible_full = resolve_responsible_person(p, responsible_name)
 
@@ -250,4 +250,4 @@ async def generate_document_bytes(
     buf, filename_base = merge_secondary_doc(buf, merge, doc_type, context, p, filename_base)
 
     # Strip Word comments, build filename + response headers.
-    return finalize_response(buf, p, pid, filename_base, fallback_info)
+    return finalize_response(buf, p, pid, filename_base, fallback_info, subsidy=subsidy)

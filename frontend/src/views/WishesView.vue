@@ -374,6 +374,7 @@
 // открыть карточку строкой из таблицы — см. комментарий в этом файле).
 import { computed, onMounted, ref, watch } from 'vue'
 import { formatMoney } from '@/utils/formatMoney'
+import { formatAdvanceTitle } from '@/utils/advanceTitle'
 import { usePageCache } from '@/composables/usePageCache'
 import { useRoute, useRouter } from 'vue-router'
 import { apiFetch } from '@/api'
@@ -493,7 +494,15 @@ function advanceToPseudoWish(a: any): Wish {
     org_id: a.org_id,
     subsidy_id: a.subsidy_id,
     subsidy_name: a.subsidy_name,
-    title: a.registry_number ? `Авансовый отчёт ${a.registry_number}` : 'Авансовый отчёт',
+    title:
+      a.advance_title ||
+      formatAdvanceTitle({
+        subsidyName: a.subsidy_name,
+        recipientName: a.reimbursement_user_name,
+        amount: a.total_amount ?? a.planned_total_price ?? a.amount,
+        subject: a.subject,
+      }) ||
+      (a.registry_number ? `Авансовый отчёт ${a.registry_number}` : 'Авансовый отчёт'),
     status: 'advance' as any,
     created_by: a.reimbursement_user_id || a.assigned_user_id || 0,
     creator_name: a.reimbursement_user_name || a.assigned_user_name || '—',

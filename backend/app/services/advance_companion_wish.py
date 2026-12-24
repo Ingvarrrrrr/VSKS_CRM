@@ -24,6 +24,7 @@ from app.models.purchase import Purchase
 from app.models.purchase_item import PurchaseItem
 from app.models.wish import Wish
 from app.models.wish_item import WishItem
+from app.services.advance_title import build_advance_wish_title
 from app.services.advance_wish_sync import (
     sync_wish_contract_and_contractor,
     wish_item_kwargs_from_purchase_item,
@@ -78,8 +79,8 @@ async def create_advance_companion_wish(
     """
     purchase_items = list(purchase_items)
 
-    wish_title = f"Возмещение по авансовому отчёту {purchase.registry_number or f'#{purchase.id}'}"
     estimated_price = purchase.total_nmck if purchase.total_nmck is not None else purchase.contract_price
+    wish_title = await build_advance_wish_title(db, purchase, amount=estimated_price)
 
     # Прод-баг (заявка №209, 22.10.2026): org_id компаньона = org_id субсидии
     # закупки, если она задана — тот же источник правила, что и

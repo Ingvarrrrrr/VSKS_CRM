@@ -113,7 +113,7 @@ async def resolve_approvers(db: AsyncSession, p: Purchase, pid: int, doc_type: s
 
 
 async def resolve_initiator(db: AsyncSession, current_user, initiator_id: Optional[int],
-                             subsidy: Optional[Subsidy], customer_org):
+                             subsidy: Optional[Subsidy], customer_org, *, purchase=None):
     # Load initiator if requested (frontend always sends User.id, not SubsidyApprover.id).
     # Правило владельца (14.10.2026, Правило №6 — единственная проверка,
     # заменяет и старую «подчинён» и отдельную membership-проверку ниже):
@@ -141,15 +141,23 @@ async def resolve_initiator(db: AsyncSession, current_user, initiator_id: Option
                     ),
                 },
             )
+    resolved_initiator_id = initiator_id
+    if (
+        resolved_initiator_id is None
+        and purchase is not None
+        and getattr(purchase, "purchase_method", None) == "advance"
+    ):
+        resolved_initiator_id = getattr(purchase, "reimbursement_user_id", None)
+
     # Стратегия резолва:
-    #   1) SubsidyApprover.user_id == initiator_id (привязанный approver субсидии) →
+    #   1) SubsidyApprover.user_id == resolved_initiator_id (привязанный approver субсидии) →
     #      берём full_name/role_name из карточки approver'а
     #   2) Иначе SimpleNamespace из User (full_name/position/department)
-    if initiator_id:
+    if resolved_initiator_id:
         # 1. Привязанный approver субсидии (если есть)
         res = await db.execute(
             select(SubsidyApprover)
-            .where(SubsidyApprover.user_id == initiator_id)
+            .where(SubsidyApprover.user_id == resolved_initiator_id)
             .options(selectinload(SubsidyApprover.user))
             .order_by(SubsidyApprover.id)
             .limit(1)
@@ -160,7 +168,7 @@ async def resolve_initiator(db: AsyncSession, current_user, initiator_id: Option
             from app.models.user import User as UserModel
             from types import SimpleNamespace
             u = (
-                await db.execute(select(UserModel).where(UserModel.id == initiator_id))
+                await db.execute(select(UserModel).where(UserModel.id == resolved_initiator_id))
             ).scalar_one_or_none()
             if u:
                 # Rule #6: не читаем u.position напрямую — единственный резолвер

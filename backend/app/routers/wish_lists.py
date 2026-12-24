@@ -210,6 +210,8 @@ async def list_standalone_advances_endpoint(
             "assigned_user_name": r.assigned_user_name,
             "status": r.status,
             "amount": r.amount,
+            "subject": r.subject,
+            "advance_title": r.advance_title,
         }
         for r in rows
     ]

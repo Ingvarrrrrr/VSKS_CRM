@@ -1,6 +1,7 @@
 import { ref, type ComputedRef, type Ref } from 'vue'
 import { apiFetch } from '@/api'
 import { useAccountingCodesCatalog } from '@/composables/useAccountingCodesCatalog'
+import { filenameFromContentDisposition } from '@/utils/contentDisposition'
 import type { AutoFillAccountingCodesResponse } from '@/components/items/types'
 import type { ToastType } from '@/composables/useToast'
 
@@ -106,7 +107,8 @@ export function useAdvanceAccountingActions(opts: {
         .replace(/[\\/:*?"<>|\r\n]+/g, '_')
         .trim()
       const num = rawNum || String(id)
-      const filename = `${params.filenamePrefix}${num}.${params.ext}`
+      const fallback = `${params.filenamePrefix}${num}.${params.ext}`
+      const filename = filenameFromContentDisposition(res.headers.get('Content-Disposition'), fallback)
 
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')

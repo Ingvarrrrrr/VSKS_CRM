@@ -152,8 +152,8 @@ async def convert_wish_to_advance_report(wish, db: AsyncSession, current_user):
     # тот же источник форматирования, не второй. Так эта запись в реестре
     # заявок выглядит РОВНО как остальные ~20 таких же компаньонов, а не как
     # зависшая копия исходной заявки.
-    wish_title = f"Возмещение по авансовому отчёту {purchase.registry_number or f'#{purchase.id}'}"
-    wish.title = wish_title[:499]
+    from app.services.advance_title import build_advance_wish_title
+    wish.title = await build_advance_wish_title(db, purchase)
 
     # Диагностическая метка для роутера (не персистится) — что именно отменили,
     # чтобы вернуть это фронту в ответе (владелец: «отказ/результат всегда

@@ -36,6 +36,7 @@ from app.models.purchase import Purchase
 from app.models.subsidy import Subsidy
 from app.models.user import User
 from app.models.user_subsidy_access import UserSubsidyAccess
+from app.services.advance_title import format_advance_title
 
 
 @dataclass
@@ -51,6 +52,8 @@ class StandaloneAdvanceRow:
     assigned_user_name: Optional[str]
     status: Optional[str]
     amount: Optional[Decimal]
+    subject: Optional[str] = None
+    advance_title: str = ""
 
 
 async def list_standalone_advances(
@@ -191,19 +194,25 @@ async def list_standalone_advances(
     out: list[StandaloneAdvanceRow] = []
     for p in purchases:
         amounts = amounts_map.get(p.id)
+        sub_name = subsidy_names.get(p.subsidy_id) if p.subsidy_id else None
+        ru_name = user_names.get(p.reimbursement_user_id) if p.reimbursement_user_id else None
+        eff_amount = amounts.effective if amounts else None
+        subj = getattr(p, "subject", None)
         out.append(
             StandaloneAdvanceRow(
                 id=p.id,
                 registry_number=p.registry_number,
                 subsidy_id=p.subsidy_id,
-                subsidy_name=subsidy_names.get(p.subsidy_id) if p.subsidy_id else None,
+                subsidy_name=sub_name,
                 org_id=subsidy_orgs.get(p.subsidy_id) if p.subsidy_id else None,
                 reimbursement_user_id=p.reimbursement_user_id,
-                reimbursement_user_name=user_names.get(p.reimbursement_user_id) if p.reimbursement_user_id else None,
+                reimbursement_user_name=ru_name,
                 assigned_user_id=p.assigned_user_id,
                 assigned_user_name=user_names.get(p.assigned_user_id) if p.assigned_user_id else None,
                 status=p.status,
-                amount=amounts.effective if amounts else None,
+                amount=eff_amount,
+                subject=subj,
+                advance_title=format_advance_title(sub_name, ru_name, eff_amount, subj),
             )
         )
     return out

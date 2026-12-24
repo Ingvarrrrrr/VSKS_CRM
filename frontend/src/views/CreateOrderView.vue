@@ -1676,7 +1676,7 @@
               size="small"
               :disabled="false"
               :loading="downloadingAo1Word"
-              @click="openAo1EmployeeDialog"
+              @click="onDownloadAo1WordClick"
               title="Выгрузить авансовый отчёт по форме АО-1 (ОКУД 0504505) в Word"
             >
               Скачать АО-1 (Word)
@@ -2133,16 +2133,6 @@
     <!-- КП dialog -->
     <KpDialog ref="kpDialogRef" :purchase-id="purchaseId" :form="form" />
 
-    <!-- Диалог выбора подотчётного лица перед скачиванием АО-1 (Word) -->
-    <Ao1EmployeeDialog
-      v-model:open="ao1EmployeeDialog"
-      v-model:selected-employee-id="ao1SelectedEmployeeId"
-      :employees="orgUsersList"
-      :loading="loadingAo1Employees"
-      :downloading="downloadingAo1Word"
-      @confirm="confirmAo1WordDownload"
-    />
-
     <!-- Диалоги перед скачиванием документов (согласующие/закрывающие) -->
     <DocPickerDialogs
       v-model:doc-picker-open="docPickerDialog"
@@ -2158,6 +2148,7 @@
       :responsible-options="responsibleOptions"
       :doc-loading="docLoading"
       :acceptance-docs="acceptanceDocs"
+      :is-advance-mode="isAdvanceReport"
       @download="confirmDocDownload"
       @confirm-acceptance="confirmAcceptanceDocDownload"
       @add-responsible="addResponsibleDialog = true"
@@ -2275,6 +2266,7 @@ import { productPhotoSrc } from '@/utils/productPhoto'
 import { describeApiError } from '@/utils/apiErrorMessage'
 import { FEO_CATEGORY_LOCKED_HINT, isPurchaseFeoHeaderLocked } from '@/utils/feoItemLock'
 import { effectiveTz } from '@/utils/itemTz'
+import { formatAdvanceTitle } from '@/utils/advanceTitle'
 import PurchaseEventFeed from '@/components/PurchaseEventFeed.vue'
 import ApprovalPanel from '@/components/purchase/ApprovalPanel.vue'
 import PurchaseHeader from '@/components/purchase/PurchaseHeader.vue'
@@ -2321,7 +2313,6 @@ import PurchaseConfirmDialogs from '@/components/purchase/PurchaseConfirmDialogs
 import KpDialog from '@/components/purchase/KpDialog.vue'
 import { useContractorLookup } from '@/composables/purchase/useContractorLookup'
 import { useAdvanceAccountingActions } from '@/composables/purchase/useAdvanceAccountingActions'
-import Ao1EmployeeDialog from '@/components/purchase/Ao1EmployeeDialog.vue'
 import AddContractorDialog from '@/components/purchase/AddContractorDialog.vue'
 import EgrulDiffDialog from '@/components/purchase/EgrulDiffDialog.vue'
 import { useDocPickerDialogs } from '@/composables/purchase/useDocPickerDialogs'
@@ -2644,8 +2635,22 @@ const purchaseTitleLabel = computed(() => {
 const pageTitle = computed(() => {
   if (formMode.value === 'service_note_delivery')
     return isEdit.value ? `Служебная записка ${purchaseTitleLabel.value}` : 'Новая служебная записка на выдачу'
-  if (formMode.value === 'advance_report')
-    return isEdit.value ? `Авансовый отчёт ${purchaseTitleLabel.value}` : 'Новый авансовый отчёт'
+  if (formMode.value === 'advance_report') {
+    const recUser = reimbursementUserOptions.value.find(u => u.id === form.reimbursement_user_id)
+    const advanceAmt = displayNmck.value || form.planned_total_price || form.contract_price || null
+    const formatted = formatAdvanceTitle({
+      subsidyName: selectedSubsidyName.value,
+      recipientName: recUser?.full_name || null,
+      amount: advanceAmt,
+      subject: form.subject,
+    })
+    if (isEdit.value) {
+      return formatted
+        ? `Авансовый отчёт ${purchaseTitleLabel.value} · ${formatted}`
+        : `Авансовый отчёт ${purchaseTitleLabel.value}`
+    }
+    return formatted ? `Новый авансовый отчёт · ${formatted}` : 'Новый авансовый отчёт'
+  }
   return isEdit.value ? `Закупка ${purchaseTitleLabel.value}` : 'Новая закупка'
 })
 
@@ -2964,6 +2969,7 @@ function serializeFormForAutosave() {
     // это единственная форма сохранения. Бэкенд теперь тоже принимает поле
     // (PATCH /api/purchases/{id}, см. routers/purchases.py::patch_purchase).
     subsidy_id: f.subsidy_id ?? null,
+    reimbursement_user_id: f.reimbursement_user_id ?? null,
     feo_category_id: f.feo_category_id,
     purchase_method: f.purchase_method,
     competitive_form: f.competitive_form,
@@ -3608,6 +3614,8 @@ const {
 // в composables/purchase/useDocPickerDialogs.ts + components/purchase/DocPickerDialogs.vue.
 // downloadDoc определена ниже по файлу — передаём лениво вызывающей обёрткой,
 // чтобы не читать идентификатор до его объявления (TDZ). ──
+const isAdvanceReport = computed(() => formMode.value === 'advance_report' || form.purchase_method === 'advance')
+
 const {
   acceptanceDocPickerDialog, acceptanceDocPickerSelected,
   // openAcceptanceDocPicker не деструктурируется — вызывается только изнутри
@@ -3620,6 +3628,10 @@ const {
   pickerResponsibleName, loadResponsiblePersonsList,
   (docType, extraParams, loadingKey) => downloadDoc(docType, extraParams, loadingKey),
   toShortName,
+  {
+    isAdvanceMode: isAdvanceReport,
+    showSnack: (t: string, c?: string) => showSnack(t, c as ToastType | undefined),
+  },
 )
 // Snackbar — единый механизм (useToast + ToastContainer, смонтирован в App.vue).
 // duration=0 по умолчанию: результат действия (смена статуса, сохранение,
@@ -3799,7 +3811,6 @@ const isAdmin = computed(() => ADMIN_ROLES.includes(userRole as typeof ADMIN_ROL
 // (isSaas = OWNER_ROLES) согласованная закупка не закрывается; сервер их тоже
 // пропускает (_guard_feo_category_change_after_approval).
 const isPurchaseLockedForEdit = computed(() => isEdit.value && form.approval_status === 'approved' && !isSaas.value)
-const isAdvanceReport = computed(() => formMode.value === 'advance_report' || form.purchase_method === 'advance')
 const isAccountantOrAdmin = computed(() =>
   userRole.value === 'accountant' || ADMIN_ROLES.includes(userRole.value as typeof ADMIN_ROLES[number]),
 )
@@ -3818,35 +3829,12 @@ const {
   showSnack,
 })
 
-const ao1EmployeeDialog = ref(false)
-const ao1SelectedEmployeeId = ref<number | null>(null)
-const loadingAo1Employees = ref(false)
-
-async function openAo1EmployeeDialog() {
-  ao1EmployeeDialog.value = true
-  if (!orgUsersList.value.length) {
-    loadingAo1Employees.value = true
-    try {
-      await loadOrgUsers()
-    } finally {
-      loadingAo1Employees.value = false
-    }
+function onDownloadAo1WordClick() {
+  if (!form.reimbursement_user_id) {
+    showSnack('Укажите, кому возмещается аванс, в блоке «Основная информация»', 'warning')
+    return
   }
-  const candidateIds = [
-    form.reimbursement_user_id,
-    form.assigned_user_id,
-    purchaseData.value?.initiator_id ?? null,
-    form.service_note_by,
-    purchaseData.value?.user_id ?? null,
-  ]
-  ao1SelectedEmployeeId.value =
-    candidateIds.find((uid): uid is number => !!uid && orgUsersList.value.some(u => u.id === uid)) ?? null
-}
-
-async function confirmAo1WordDownload() {
-  const employeeUserId = ao1SelectedEmployeeId.value
-  ao1EmployeeDialog.value = false
-  await downloadAo1Word(employeeUserId)
+  downloadAo1Word(form.reimbursement_user_id)
 }
 
 // ── Approval (Согласование) — extracted to ApprovalPanel.vue ─────────────────

@@ -379,65 +379,102 @@ def test_real_okpd2_tsv_owner_items_no_accelerators_or_garbage(monkeypatch):
             return _FakeResult(matched[:100])
 
     db = _RealOkpd2Db()
-    c_starter, prov1 = asyncio.run(
-        ac_service.resolve_accounting_codes_for_item(
-            db,
-            "Пусковое устройство для автомобиля Green Keeper 12В, бустер автомобильный, пуско-зарядное устройство, с компрессором",
-            "товар",
-        )
-    )
-    c_booster, _ = asyncio.run(
-        ac_service.resolve_accounting_codes_for_item(
-            db,
-            "Пусковое зарядное устройство с компрессором портативное / Бустер автомобильный пусковой с компрессором",
-            "товар",
-        )
-    )
-    c_wipers, _ = asyncio.run(
-        ac_service.resolve_accounting_codes_for_item(
-            db,
-            "Восстановитель щеток стеклоочистителя автомобиля, инструмент для ремонта и восстановления резинок дворников, точилка для щеток стеклоочистителя",
-            "товар",
-        )
-    )
-    c_delivery, _ = asyncio.run(
-        ac_service.resolve_accounting_codes_for_item(db, "Доставка", "товар")
-    )
-    c_pickup, _ = asyncio.run(
-        ac_service.resolve_accounting_codes_for_item(db, "Обработка заказа в пункте выдачи", "товар")
-    )
-    c_cdek, _ = asyncio.run(
-        ac_service.resolve_accounting_codes_for_item(db, "Аванс по накладной №10321594794", "товар")
-    )
-    c_pump, _ = asyncio.run(
-        ac_service.resolve_accounting_codes_for_item(db, "Циркуляционный насос 20 Вт, 13.5 л/мин, 5 м", "товар")
-    )
-    c_unknown, _ = asyncio.run(
-        ac_service.resolve_accounting_codes_for_item(db, "Уникальный неведомый прибор абвгд", "товар")
-    )
+    cases = [
+        ("Пусковое устройство для автомобиля Green Keeper 12В, бустер автомобильный, пуско-зарядное устройство, с компрессором", "товар"),
+        ("Пусковое зарядное устройство с компрессором портативное / Бустер автомобильный пусковой с компрессором", "товар"),
+        ("Восстановитель щеток стеклоочистителя автомобиля, инструмент для ремонта и восстановления резинок дворников, точилка для щеток стеклоочистителя", "товар"),
+        ("Доставка", "товар"),
+        ("Обработка заказа в пункте выдачи", "товар"),
+        ("Аванс по накладной №10321594794", "товар"),
+        ("Циркуляционный насос 20 Вт, 13.5 л/мин, 5 м", "товар"),
+        ("Уникальный неведомый прибор абвгд", "товар"),
+    ]
+    res_list = [asyncio.run(ac_service.resolve_accounting_codes_for_item(db, name, kind)) for name, kind in cases]
+    (c_starter, prov1), (c_booster, _), (c_wipers, _), (c_delivery, _), (c_pickup, _), (c_cdek, _), (c_pump, _), (c_unknown, _) = res_list
 
     assert prov1 in ("mts_embedder", "fallback")
-    assert c_starter["okpd2_code"] and not c_starter["okpd2_code"].startswith(("27.90.11", "01.", "02."))
-    assert c_starter["kosgu_code"] == "346"
-    assert c_booster["okpd2_code"] and not c_booster["okpd2_code"].startswith(("27.90.11", "01.", "02."))
-    assert c_booster["kosgu_code"] == "346"
-    assert c_wipers["okpd2_code"] == "29.31.23.120"
-    assert c_wipers["kosgu_code"] == "346"
-    assert c_delivery["okpd2_code"] == "53.20.11.190"
-    assert c_delivery["kosgu_code"] == "222"
-
-    assert c_pickup["okpd2_code"] and c_pickup["okpd2_code"].startswith(("53.20", "52.29"))
-    assert not c_pickup["okpd2_code"].startswith("96.09")
-    assert c_pickup["kosgu_code"] in ("222", "226")
-    assert c_pickup["debit_account"] == "26"
-
-    assert c_cdek["okpd2_code"] and c_cdek["okpd2_code"].startswith(("53.20", "52.29"))
-    assert c_cdek["kosgu_code"] in ("222", "226")
-    assert c_cdek["debit_account"] == "26"
-
-    assert c_pump["okpd2_code"] and c_pump["okpd2_code"].startswith("28.13")
-    assert not c_pump["okpd2_code"].startswith("24.20")
-    assert c_pump["kosgu_code"] == "346"
-    assert c_pump["debit_account"] in ("10.05", "10.09")
-
+    assert c_starter["okpd2_code"] and not c_starter["okpd2_code"].startswith(("27.90.11", "01.", "02.")) and c_starter["kosgu_code"] == "346"
+    assert c_booster["okpd2_code"] and not c_booster["okpd2_code"].startswith(("27.90.11", "01.", "02.")) and c_booster["kosgu_code"] == "346"
+    assert c_wipers["okpd2_code"] == "29.31.23.120" and c_wipers["kosgu_code"] == "346"
+    assert c_delivery["okpd2_code"] == "53.20.11.190" and c_delivery["kosgu_code"] == "222"
+    assert c_pickup["okpd2_code"] and c_pickup["okpd2_code"].startswith(("53.20", "52.29")) and not c_pickup["okpd2_code"].startswith("96.09")
+    assert c_pickup["kosgu_code"] in ("222", "226") and c_pickup["debit_account"] == "26"
+    assert c_cdek["okpd2_code"] and c_cdek["okpd2_code"].startswith(("53.20", "52.29")) and c_cdek["kosgu_code"] in ("222", "226") and c_cdek["debit_account"] == "26"
+    assert c_pump["okpd2_code"] and c_pump["okpd2_code"].startswith("28.13") and not c_pump["okpd2_code"].startswith("24.20")
+    assert c_pump["kosgu_code"] == "346" and c_pump["debit_account"] in ("10.05", "10.09")
     assert c_unknown["okpd2_code"] is None
+
+
+def test_ao1_docx_header_geometry_and_employee_user_id_query(monkeypatch):
+    """Проверяет 1-строчность/отступы/табы/подчёркивания шапки АО-1 и выбор подотчётного лица через employee_user_id."""
+    from docx.oxml.ns import qn
+
+    it = SimpleNamespace(
+        id=1, purchase_id=701, receipt_id=None, contractor_id=None, contractor=None, contractor_inn=None,
+        feo_category_id=None, feo_category=None, event_id=None, event=None, product=None,
+        item_name="Оборудование", item_type="товар", unit="шт.", quantity=Decimal("1"),
+        unit_price=Decimal("22965.71"), total_price=Decimal("22965.71"),
+        okpd2_code="26.20.11.110", kosgu_code="310", debit_account="10.09",
+    )
+    purchase = SimpleNamespace(
+        id=701, purchase_method="advance", purchase_number=12, registry_number="РЕЕ-12",
+        subsidy_id=None, feo_category_id=None, event_id=None, event=None,
+        subject="Закупка расходных материалов для проведения регионального форума спасателей ВСКС",
+        advance_amount=Decimal("25000.00"), contract_date=datetime(2026, 12, 24).date(),
+        procurement_planned_date=None, reimbursement_user_id=1, assigned_user_id=1, items=[it],
+    )
+    doc = Document(BytesIO(build_advance_report_ao1_docx(
+        purchase, receipts=[],
+        org_name='ВСЕРОССИЙСКАЯ ОБЩЕСТВЕННАЯ МОЛОДЕЖНАЯ ОРГАНИЗАЦИЯ «ВСЕРОССИЙСКИЙ СТУДЕНЧЕСКИЙ КОРПУС СПАСАТЕЛЕЙ» (ВСКС)',
+        org_okpo="12345678", dept_name="отдел МТО", director_pos="ПРЕЗИДЕНТ",
+        director_fio="Козеев Евгений Викторович", chief_accountant_fio="Сидорова Анна Петровна",
+        accountable_fio="Иванов Сергей Александрович", accountable_position="Водитель", accountable_tab_number="0099",
+    )))
+    t0 = doc.tables[0]
+
+    p_org = t0.rows[2].cells[0].paragraphs[0]
+    assert not p_org._p.findall(f".//{qn('w:pict')}")
+    org_runs = [r for r in p_org.runs if "ВСКС" in r.text]
+    assert org_runs and org_runs[0].underline and "\u00A0" in org_runs[0].text and org_runs[0].font.size.pt <= 7.5
+
+    p_utv = t0.rows[5].cells[4].paragraphs[0]
+    assert p_utv.paragraph_format.left_indent.twips > 1985
+    utv_runs = [r for r in p_utv.runs if "двадцать две тысячи" in r.text]
+    assert utv_runs and utv_runs[0].font.size.pt <= 6.5
+
+    p_sum = t0.rows[6].cells[8].paragraphs[0]
+    assert p_sum.paragraph_format.left_indent.twips > 0
+    assert any(r.underline and "22 965" in r.text and "\u00A0" in r.text for r in p_sum.runs)
+    assert any(r.underline and "71" in r.text and "\u00A0" in r.text for r in p_sum.runs)
+
+    p_dir_pos, p_dir_sig = t0.rows[7].cells[8].paragraphs[0], t0.rows[8].cells[8].paragraphs[0]
+    assert [ts.position.twips for ts in p_dir_pos.paragraph_format.tab_stops] == [2830]
+    assert [ts.position.twips for ts in p_dir_sig.paragraph_format.tab_stops] == [1657, 3950]
+    assert any(r.underline and "ПРЕЗИДЕНТ" in r.text for r in p_dir_pos.runs)
+    assert any(r.underline and "Козеев Е.В." in r.text for r in p_dir_sig.runs)
+
+    assert any(r.underline and "отдел МТО" in r.text and "\u00A0" * 10 in r.text for r in t0.rows[12].cells[0].paragraphs[0].runs)
+    assert any(r.underline and "Иванов Сергей Александрович" in r.text and "\u00A0" * 5 in r.text for r in t0.rows[13].cells[0].paragraphs[0].runs)
+    r15_runs = [r for r in t0.rows[15].cells[0].paragraphs[0].runs if "регионального форума" in r.text]
+    assert r15_runs and r15_runs[0].underline and r15_runs[0].font.size.pt <= 7.5
+
+    target_emp = SimpleNamespace(id=42, username="emp42", full_name="Смирнов Алексей Викторович", position="Старший механик", department="Гараж", tab_number="ТБ-42", driver_tab_number=None)
+    default_emp = SimpleNamespace(id=1, username="emp1", full_name="Дефолтный", position="Менеджер", department="Склад", tab_number=None, driver_tab_number="0001")
+
+    class _EmpFakeDb:
+        async def execute(self, stmt):
+            sql = str(stmt).lower()
+            if "from purchases" in sql:
+                return _FakeResult([purchase])
+            if "from users" in sql:
+                uid = next((v for v in stmt.compile().params.values() if isinstance(v, int)), None)
+                return _FakeResult([target_emp] if uid == 42 else ([default_emp] if uid == 1 else []))
+            return _FakeResult([])
+
+    monkeypatch.setattr(ac_router, "ensure_purchase_visible", AsyncMock(return_value=purchase))
+    client = TestClient(_build_app(_EmpFakeDb(), lambda: _make_user(role="superadmin")))
+    resp_emp = client.get("/api/purchases/701/advance-report-ao1.docx?employee_user_id=42")
+    assert resp_emp.status_code == 200
+    t0_emp = Document(BytesIO(resp_emp.content)).tables[0]
+    assert "Гараж" in t0_emp.rows[12].cells[0].text and "Смирнов Алексей Викторович" in t0_emp.rows[13].cells[0].text
+    assert t0_emp.rows[13].cells[13].text.strip() == "ТБ-42" and "Старший механик" in t0_emp.rows[15].cells[0].text

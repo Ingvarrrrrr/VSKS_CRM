@@ -1676,7 +1676,7 @@
               size="small"
               :disabled="false"
               :loading="downloadingAo1Word"
-              @click="downloadAo1Word"
+              @click="openAo1EmployeeDialog"
               title="Выгрузить авансовый отчёт по форме АО-1 (ОКУД 0504505) в Word"
             >
               Скачать АО-1 (Word)
@@ -2133,6 +2133,16 @@
     <!-- КП dialog -->
     <KpDialog ref="kpDialogRef" :purchase-id="purchaseId" :form="form" />
 
+    <!-- Диалог выбора подотчётного лица перед скачиванием АО-1 (Word) -->
+    <Ao1EmployeeDialog
+      v-model:open="ao1EmployeeDialog"
+      v-model:selected-employee-id="ao1SelectedEmployeeId"
+      :employees="orgUsersList"
+      :loading="loadingAo1Employees"
+      :downloading="downloadingAo1Word"
+      @confirm="confirmAo1WordDownload"
+    />
+
     <!-- Диалоги перед скачиванием документов (согласующие/закрывающие) -->
     <DocPickerDialogs
       v-model:doc-picker-open="docPickerDialog"
@@ -2311,6 +2321,7 @@ import PurchaseConfirmDialogs from '@/components/purchase/PurchaseConfirmDialogs
 import KpDialog from '@/components/purchase/KpDialog.vue'
 import { useContractorLookup } from '@/composables/purchase/useContractorLookup'
 import { useAdvanceAccountingActions } from '@/composables/purchase/useAdvanceAccountingActions'
+import Ao1EmployeeDialog from '@/components/purchase/Ao1EmployeeDialog.vue'
 import AddContractorDialog from '@/components/purchase/AddContractorDialog.vue'
 import EgrulDiffDialog from '@/components/purchase/EgrulDiffDialog.vue'
 import { useDocPickerDialogs } from '@/composables/purchase/useDocPickerDialogs'
@@ -3806,6 +3817,37 @@ const {
   items,
   showSnack,
 })
+
+const ao1EmployeeDialog = ref(false)
+const ao1SelectedEmployeeId = ref<number | null>(null)
+const loadingAo1Employees = ref(false)
+
+async function openAo1EmployeeDialog() {
+  ao1EmployeeDialog.value = true
+  if (!orgUsersList.value.length) {
+    loadingAo1Employees.value = true
+    try {
+      await loadOrgUsers()
+    } finally {
+      loadingAo1Employees.value = false
+    }
+  }
+  const candidateIds = [
+    form.reimbursement_user_id,
+    form.assigned_user_id,
+    purchaseData.value?.initiator_id ?? null,
+    form.service_note_by,
+    purchaseData.value?.user_id ?? null,
+  ]
+  ao1SelectedEmployeeId.value =
+    candidateIds.find((uid): uid is number => !!uid && orgUsersList.value.some(u => u.id === uid)) ?? null
+}
+
+async function confirmAo1WordDownload() {
+  const employeeUserId = ao1SelectedEmployeeId.value
+  ao1EmployeeDialog.value = false
+  await downloadAo1Word(employeeUserId)
+}
 
 // ── Approval (Согласование) — extracted to ApprovalPanel.vue ─────────────────
 const approvalPanelRef = ref<InstanceType<typeof ApprovalPanel> | null>(null)

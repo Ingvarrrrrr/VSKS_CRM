@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -163,7 +163,12 @@ async def auto_fill_accounting_codes_endpoint(
     return result
 
 
-async def _load_ao1_metadata(db: AsyncSession, p: Purchase) -> dict:
+async def _load_ao1_metadata(
+    db: AsyncSession,
+    p: Purchase,
+    *,
+    employee_user_id: Optional[int] = None,
+) -> dict:
     """Собирает реквизиты организации, подотчётного лица, главбуха и справочников для АО-1."""
     org_id = (
         (await db.execute(select(Subsidy.org_id).where(Subsidy.id == p.subsidy_id))).scalar_one_or_none()
@@ -245,16 +250,25 @@ async def _load_ao1_metadata(db: AsyncSession, p: Purchase) -> dict:
                     chief_accountant_fio = (u.full_name or "").strip()
                     break
 
-    acc_user_id = getattr(p, "reimbursement_user_id", None) or getattr(p, "assigned_user_id", None)
-    acc_user = (
-        (await db.execute(select(User).where(User.id == acc_user_id))).scalar_one_or_none()
-        if acc_user_id
-        else None
-    )
-    accountable_fio = (acc_user.full_name or acc_user.username or "") if acc_user else ""
+    acc_user = None
+    if employee_user_id is not None:
+        acc_user = (await db.execute(select(User).where(User.id == employee_user_id))).scalar_one_or_none()
+    if acc_user is None:
+        acc_user_id = (
+            getattr(p, "reimbursement_user_id", None)
+            or getattr(p, "assigned_user_id", None)
+            or getattr(p, "responsible_user_id", None)
+            or getattr(p, "created_by", None)
+        )
+        if acc_user_id:
+            acc_user = (await db.execute(select(User).where(User.id == acc_user_id))).scalar_one_or_none()
+    accountable_fio = (acc_user.full_name or acc_user.username or "").strip() if acc_user else ""
     accountable_position = await _resolve_user_position(acc_user, db, org_id) if acc_user else ""
     dept_name = await _resolve_user_dept(acc_user, db, org_id) if acc_user else ""
-    accountable_tab_number = (getattr(acc_user, "driver_tab_number", None) or "") if acc_user else ""
+    raw_tab = getattr(acc_user, "tab_number", None) if acc_user else None
+    if not isinstance(raw_tab, str) or not raw_tab.strip():
+        raw_tab = getattr(acc_user, "driver_tab_number", None) if acc_user else None
+    accountable_tab_number = raw_tab.strip() if isinstance(raw_tab, str) else ""
 
     items = list(getattr(p, "items", None) or [])
     event_names, contractor_names = await load_advance_event_and_contractor_maps(p, db)
@@ -295,6 +309,8 @@ async def _load_ao1_export_context(
     db: AsyncSession,
     current_user: User,
     purchase_id: int,
+    *,
+    employee_user_id: Optional[int] = None,
 ) -> tuple[Purchase, list[PurchaseReceipt], dict]:
     """Проверяет доступ и загружает закупку, чеки и метаданные для выгрузки АО-1."""
     await ensure_purchase_visible(current_user, purchase_id, db)
@@ -324,7 +340,11 @@ async def _load_ao1_export_context(
             )
         ).scalars().all()
     )
-    meta = await _load_ao1_metadata(db, p)
+    meta = (
+        await _load_ao1_metadata(db, p, employee_user_id=employee_user_id)
+        if employee_user_id is not None
+        else await _load_ao1_metadata(db, p)
+    )
     return p, receipts, meta
 
 
@@ -345,11 +365,14 @@ def _ao1_content_disposition(p: Purchase, ext: str) -> dict[str, str]:
 @purchase_router.get("/{purchase_id}/advance-report-ao1.docx")
 async def export_advance_report_ao1_docx(
     purchase_id: int,
+    employee_user_id: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Выгрузка оригинального печатного бланка АО-1 (ОКУД 0302001) в формате Word (.docx)."""
-    p, receipts, meta = await _load_ao1_export_context(db, current_user, purchase_id)
+    p, receipts, meta = await _load_ao1_export_context(
+        db, current_user, purchase_id, employee_user_id=employee_user_id
+    )
     docx_bytes = build_advance_report_ao1_docx(p, receipts=receipts, **meta)
     return StreamingResponse(
         BytesIO(docx_bytes),

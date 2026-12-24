@@ -134,10 +134,11 @@ export function useAdvanceAccountingActions(opts: {
     })
   }
 
-  function downloadAo1Word(): Promise<void> {
+  function downloadAo1Word(employeeUserId?: number | null): Promise<void> {
+    const qs = employeeUserId != null ? `?employee_user_id=${encodeURIComponent(String(employeeUserId))}` : ''
     return downloadAo1File({
       loadingRef: downloadingAo1Word,
-      endpointSuffix: 'advance-report-ao1.docx',
+      endpointSuffix: `advance-report-ao1.docx${qs}`,
       filenamePrefix: 'AO-1_',
       ext: 'docx',
       label: 'АО-1 (Word)',

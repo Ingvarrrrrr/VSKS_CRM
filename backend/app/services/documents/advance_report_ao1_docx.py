@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 from datetime import date, datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Optional
 
@@ -41,12 +42,7 @@ def _is_drawing_run(run) -> bool:
 
 
 def _set_paragraph_text(
-    p,
-    text: str,
-    *,
-    align: Optional[WD_ALIGN_PARAGRAPH] = None,
-    size_pt: Optional[float] = None,
-    bold: Optional[bool] = None,
+    p, text: str, *, align: Optional[WD_ALIGN_PARAGRAPH] = None, size_pt: Optional[float] = None, bold: Optional[bool] = None
 ) -> None:
     if align is not None:
         p.alignment = align
@@ -67,12 +63,7 @@ def _set_paragraph_text(
 
 
 def _set_cell_text(
-    cell,
-    text: str,
-    *,
-    align: Optional[WD_ALIGN_PARAGRAPH] = None,
-    size_pt: Optional[float] = None,
-    bold: Optional[bool] = None,
+    cell, text: str, *, align: Optional[WD_ALIGN_PARAGRAPH] = None, size_pt: Optional[float] = None, bold: Optional[bool] = None
 ) -> None:
     """Записывает текст в первый абзац ячейки, сохраняя родное форматирование."""
     _set_paragraph_text(cell.paragraphs[0], text, align=align, size_pt=size_pt, bold=bold)
@@ -103,11 +94,7 @@ def _find_paragraph_by_prefix(doc: Document, prefix: str, fallback_idx: int):
 
 
 def _set_mixed_runs(
-    p,
-    parts: list[tuple[str, bool]],
-    *,
-    align: Optional[WD_ALIGN_PARAGRAPH] = None,
-    size_pt: Optional[float] = None,
+    p, parts: list[tuple[str, bool]], *, align: Optional[WD_ALIGN_PARAGRAPH] = None, size_pt: Optional[float] = None
 ) -> None:
     """Записывает в абзац фрагменты `(текст, underline)`, очищая лишние старые run'ы."""
     if align is not None:
@@ -152,36 +139,62 @@ def _compact_org_name(org_name: str) -> str:
     return s
 
 
+def _estimate_text_pt(text: str, size_pt: float) -> float:
+    """Консервативно оценивает ширину строки Times New Roman в пунктах."""
+    total = 0.0
+    for ch in text:
+        if ch in (" ", "\u00A0"):
+            total += 0.25
+        elif ch.isupper():
+            total += 0.70
+        elif ch in ".,:;!|ilI1()«»\"'":
+            total += 0.34
+        elif ch in "жЖмМшШщЩюЮфФ":
+            total += 0.68
+        else:
+            total += 0.50
+    return total * size_pt
+
+
+def _pad_field_nbsp(
+    text: str, size_pt: float, target_pt: float, *, center: bool = False, left_pt: Optional[float] = None
+) -> str:
+    """Добивает строку неразрывными пробелами до фиксированной ширины графы (pt)."""
+    cur = _estimate_text_pt(text, size_pt)
+    if cur >= target_pt:
+        return text
+    nbsp_pt = 0.25 * size_pt
+    n = int((target_pt - cur) / nbsp_pt)
+    if n <= 0:
+        return text
+    if left_pt is not None:
+        left = max(0, min(n, int(left_pt / nbsp_pt)))
+        return ("\u00A0" * left) + text + ("\u00A0" * (n - left))
+    if center:
+        left = n // 2
+        return ("\u00A0" * left) + text + ("\u00A0" * (n - left))
+    return text + ("\u00A0" * n)
+
+
 def _fill_org_header(cell, org_name: str) -> None:
     p = cell.paragraphs[0]
     p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p.paragraph_format.tab_stops.clear_all()
-    p.paragraph_format.tab_stops.add_tab_stop(Twips(8640), WD_TAB_ALIGNMENT.RIGHT)
-    org_clean = _compact_org_name(org_name)
-    if len(org_clean) > 65:
-        org_size = 7.0
-    elif len(org_clean) > 45:
-        org_size = 7.5
-    else:
-        org_size = 8.5
+    p.paragraph_format.tab_stops.add_tab_stop(Twips(8680), WD_TAB_ALIGNMENT.RIGHT)
+    for r in list(p.runs):
+        if _is_drawing_run(r):
+            p._p.remove(r._r)
 
-    text_runs = [r for r in p.runs if not _is_drawing_run(r)]
-    if len(text_runs) >= 2:
-        text_runs[0].text = org_clean
-        text_runs[0].font.name = text_runs[0].font.name or "Times New Roman"
-        text_runs[0].font.size = Pt(org_size)
-        for mid in text_runs[1:-1]:
-            mid.text = ""
-        text_runs[-1].text = "\tпо ОКПО "
-        text_runs[-1].font.name = text_runs[-1].font.name or "Times New Roman"
-        text_runs[-1].font.size = Pt(8.5)
-    else:
-        _set_mixed_runs(
-            p,
-            [(org_clean, False), ("\tпо ОКПО ", False)],
-            align=WD_ALIGN_PARAGRAPH.LEFT,
-            size_pt=org_size,
-        )
+    org_clean = _compact_org_name(org_name)
+    org_size = 7.0 if len(org_clean) > 65 else (7.5 if len(org_clean) > 45 else 8.5)
+    while org_size > 6.5 and _estimate_text_pt(org_clean, org_size) > 350.0:
+        org_size = round(org_size - 0.5, 1)
+
+    org_field = _pad_field_nbsp(org_clean, org_size, 350.0)
+    _set_mixed_runs(p, [(org_field, True), ("\tпо ОКПО ", False)], align=WD_ALIGN_PARAGRAPH.LEFT, size_pt=org_size)
+    okpo_runs = [r for r in p.runs if "по ОКПО" in r.text]
+    if okpo_runs:
+        okpo_runs[-1].font.size = Pt(8.5)
 
 
 def _fill_buh_table(t0, items: list[Any]) -> None:
@@ -209,11 +222,7 @@ def _fill_buh_table(t0, items: list[Any]) -> None:
         _set_cell_text(row_cells[12], amt_str, align=WD_ALIGN_PARAGRAPH.RIGHT, size_pt=9)
 
 
-def _fill_reverse_table(
-    t3,
-    rev_rows: list[dict[str, Any]],
-    total_spent: float,
-) -> None:
+def _fill_reverse_table(t3, rev_rows: list[dict[str, Any]], total_spent: float) -> None:
     if len(rev_rows) > _NATIVE_REV_ROWS:
         template_tr = t3.rows[_REV_START_ROW + _NATIVE_REV_ROWS - 1]._tr
         total_tr = t3.rows[-1]._tr
@@ -234,6 +243,109 @@ def _fill_reverse_table(
     tot_str = _fmt_money(total_spent)
     _set_cell_text(tot_row.cells[5], tot_str, align=WD_ALIGN_PARAGRAPH.RIGHT, size_pt=9, bold=True)
     _set_cell_text(tot_row.cells[7], tot_str, align=WD_ALIGN_PARAGRAPH.RIGHT, size_pt=8.5, bold=True)
+
+
+def _fill_utv_block(
+    t0, words_str: str, rub_str: str, kop: int, doc_num: str, doc_date: str, director_pos: str, director_fio: str
+) -> None:
+    p_utv = t0.rows[5].cells[4].paragraphs[0]
+    p_utv.paragraph_format.left_indent = Twips(2165)
+    utv_len = len("Отчет в сумме ") + len(words_str)
+    utv_sz = 6.0 if utv_len > 85 else (6.5 if utv_len > 65 else (7.0 if utv_len > 45 else 8.5))
+    while utv_sz > 6.0 and _estimate_text_pt("Отчет в сумме " + words_str, utv_sz) > 231.0:
+        utv_sz = round(utv_sz - 0.5, 1)
+    _set_mixed_runs(p_utv, [("Отчет в сумме ", False), (words_str, True)], align=WD_ALIGN_PARAGRAPH.LEFT, size_pt=utv_sz)
+
+    p_sum = t0.rows[6].cells[8].paragraphs[0]
+    p_sum.paragraph_format.left_indent = Twips(180)
+    rub_field = _pad_field_nbsp(rub_str, 10.0, 125.0, center=True)
+    kop_field = _pad_field_nbsp(f"{kop:02d}", 10.0, 22.0, center=True)
+    _set_mixed_runs(
+        p_sum,
+        [(rub_field, True), (" руб. ", False), (kop_field, True), (" коп.", False)],
+        align=WD_ALIGN_PARAGRAPH.LEFT,
+        size_pt=10,
+    )
+    _set_cell_text(t0.rows[7].cells[4], doc_num, align=WD_ALIGN_PARAGRAPH.CENTER, size_pt=9 if len(doc_num) > 5 else 10)
+    _set_cell_text(t0.rows[7].cells[5], doc_date, align=WD_ALIGN_PARAGRAPH.CENTER, size_pt=9)
+
+    dir_pos_clean = (director_pos or "").strip()
+    p_dir_pos = t0.rows[7].cells[8].paragraphs[0]
+    p_dir_pos.paragraph_format.left_indent = Twips(180)
+    p_dir_pos.paragraph_format.tab_stops.clear_all()
+    p_dir_pos.paragraph_format.tab_stops.add_tab_stop(Twips(2830), WD_TAB_ALIGNMENT.CENTER)
+    dir_pos_sz = 8.5 if len(dir_pos_clean) > 22 else (9.0 if len(dir_pos_clean) > 14 else 10.0)
+    while dir_pos_sz > 7.5 and _estimate_text_pt(dir_pos_clean, dir_pos_sz) > 130.0:
+        dir_pos_sz = round(dir_pos_sz - 0.5, 1)
+    dir_pos_parts = (
+        [("Руководитель ", False), ("\t", False), (_pad_field_nbsp(dir_pos_clean, dir_pos_sz, 110.0, center=True), True)]
+        if dir_pos_clean
+        else [("Руководитель ", False), ("\t", False), ("_________________________", False)]
+    )
+    _set_mixed_runs(p_dir_pos, dir_pos_parts, align=WD_ALIGN_PARAGRAPH.LEFT, size_pt=dir_pos_sz)
+
+    dir_init = _fio_to_initials(director_fio) if director_fio else ""
+    p_dir_sig = t0.rows[8].cells[8].paragraphs[0]
+    p_dir_sig.paragraph_format.left_indent = Twips(180)
+    p_dir_sig.paragraph_format.tab_stops.clear_all()
+    p_dir_sig.paragraph_format.tab_stops.add_tab_stop(Twips(1657), WD_TAB_ALIGNMENT.CENTER)
+    p_dir_sig.paragraph_format.tab_stops.add_tab_stop(Twips(3950), WD_TAB_ALIGNMENT.CENTER)
+    dir_init_sz = 9.0 if len(dir_init) > 16 else 10.0
+    sig_fio_field = _pad_field_nbsp(dir_init, dir_init_sz, 74.0, center=True) if dir_init else "________________"
+    _set_mixed_runs(
+        p_dir_sig,
+        [("\t", False), ("________________", False), ("\t", False), (sig_fio_field, bool(dir_init))],
+        align=WD_ALIGN_PARAGRAPH.LEFT,
+        size_pt=dir_init_sz,
+    )
+
+
+def _fill_accountable_header(t0, dept_name: str, accountable_fio: str, accountable_position: str, accountable_tab_number: str, purpose_raw: str) -> None:
+    dept_val = (dept_name or "").strip() or "—"
+    dept_sz = 8.5 if len(dept_val) > 65 else (9.0 if len(dept_val) > 50 else 10.0)
+    dept_field = _pad_field_nbsp(dept_val, dept_sz, 466.0 - _estimate_text_pt("Структурное подразделение ", dept_sz))
+    _set_mixed_runs(t0.rows[12].cells[0].paragraphs[0], [("Структурное подразделение ", False), (dept_field, True)], align=WD_ALIGN_PARAGRAPH.LEFT, size_pt=dept_sz)
+
+    acc_fio_val = (accountable_fio or "").strip() or "—"
+    p_acc = t0.rows[13].cells[0].paragraphs[0]
+    p_acc.paragraph_format.tab_stops.clear_all()
+    p_acc.paragraph_format.tab_stops.add_tab_stop(Twips(9350), WD_TAB_ALIGNMENT.RIGHT)
+    acc_sz = 9.0 if len(acc_fio_val) > 45 else 10.0
+    acc_lbl_l = _estimate_text_pt("Подотчетное лицо ", acc_sz)
+    acc_target_pt = 467.5 - _estimate_text_pt("Табельный номер ", acc_sz) - 14.0 - acc_lbl_l
+    acc_left_pt = max(6.0, 197.4 - acc_lbl_l - _estimate_text_pt(acc_fio_val, acc_sz) / 2.0)
+    acc_field = _pad_field_nbsp(acc_fio_val, acc_sz, acc_target_pt, left_pt=acc_left_pt)
+    _set_mixed_runs(p_acc, [("Подотчетное лицо ", False), (acc_field, True), ("\tТабельный номер ", False)], align=WD_ALIGN_PARAGRAPH.LEFT, size_pt=acc_sz)
+    _set_cell_text(t0.rows[13].cells[13], (accountable_tab_number or "").strip(), align=WD_ALIGN_PARAGRAPH.CENTER, size_pt=10)
+
+    pos_val = (accountable_position or "").strip() or "—"
+    purpose = (purpose_raw or "").strip() or "Хозяйственные и прочие расходы"
+    r15_sz = 6.0
+    for cand_sz in (10.0, 9.0, 8.5, 8.0, 7.5, 7.0, 6.5, 6.0):
+        r15_sz = cand_sz
+        if (
+            _estimate_text_pt("Профессия (должность) ", cand_sz)
+            + _estimate_text_pt(pos_val, cand_sz)
+            + _estimate_text_pt("   Назначение аванса ", cand_sz)
+            + _estimate_text_pt(purpose, cand_sz)
+        ) <= 496.0:
+            break
+    avail_pt = max(20.0, 514.0 - _estimate_text_pt("Профессия (должность) ", r15_sz) - _estimate_text_pt("   Назначение аванса ", r15_sz))
+    pos_min = _estimate_text_pt(pos_val, r15_sz) + 6.0
+    purp_min = _estimate_text_pt(purpose, r15_sz) + 6.0
+    pos_target = max(pos_min, min(avail_pt * 0.42, avail_pt - purp_min))
+    purp_target = max(purp_min, avail_pt - pos_target)
+    _set_mixed_runs(
+        t0.rows[15].cells[0].paragraphs[0],
+        [
+            ("Профессия (должность) ", False),
+            (_pad_field_nbsp(pos_val, r15_sz, pos_target), True),
+            ("   Назначение аванса ", False),
+            (_pad_field_nbsp(purpose, r15_sz, purp_target), True),
+        ],
+        align=WD_ALIGN_PARAGRAPH.LEFT,
+        size_pt=r15_sz,
+    )
 
 
 def build_advance_report_ao1_docx(
@@ -281,110 +393,23 @@ def build_advance_report_ao1_docx(
     # Всегда адресуем ячейки лицевой стороны строго через `t0.rows[ri].cells[ci]`.
     _fill_org_header(t0.rows[2].cells[0], org_name)
     _set_cell_text(t0.rows[2].cells[11], (org_okpo or "").strip(), align=WD_ALIGN_PARAGRAPH.CENTER, size_pt=8)
-
-    p_utv = t0.rows[5].cells[4].paragraphs[0]
-    p_utv.paragraph_format.left_indent = Twips(1985)
-    _set_mixed_runs(
-        p_utv,
-        [("Отчет в сумме ", False), (words_str, True)],
-        align=WD_ALIGN_PARAGRAPH.LEFT,
-        size_pt=8.5 if len(words_str) > 50 else 9,
-    )
-    _set_mixed_runs(
-        t0.rows[6].cells[8].paragraphs[0],
-        [(rub_str, True), (" руб. ", False), (f"{kop:02d}", True), (" коп.", False)],
-        align=WD_ALIGN_PARAGRAPH.LEFT,
-        size_pt=10,
-    )
-
-    _set_cell_text(
-        t0.rows[7].cells[4],
-        doc_num,
-        align=WD_ALIGN_PARAGRAPH.CENTER,
-        size_pt=9 if len(doc_num) > 5 else 10,
-    )
-    _set_cell_text(t0.rows[7].cells[5], doc_date, align=WD_ALIGN_PARAGRAPH.CENTER, size_pt=9)
-
-    dir_pos_clean = (director_pos or "").strip()
-    dir_pos_parts = (
-        [("Руководитель ", False), (dir_pos_clean, True)]
-        if dir_pos_clean
-        else [("Руководитель ", False), ("_________________________", False)]
-    )
-    _set_mixed_runs(
-        t0.rows[7].cells[8].paragraphs[0],
-        dir_pos_parts,
-        align=WD_ALIGN_PARAGRAPH.LEFT,
-        size_pt=9 if len(dir_pos_clean) > 22 else 10,
-    )
-
-    dir_init = _fio_to_initials(director_fio) if director_fio else ""
-    p_dir_sig = t0.rows[8].cells[8].paragraphs[0]
-    p_dir_sig.paragraph_format.tab_stops.clear_all()
-    p_dir_sig.paragraph_format.tab_stops.add_tab_stop(Twips(2400), WD_TAB_ALIGNMENT.LEFT)
-    _set_mixed_runs(
-        p_dir_sig,
-        [("  ________________\t", False), (dir_init or "________________", bool(dir_init))],
-        align=WD_ALIGN_PARAGRAPH.LEFT,
-        size_pt=10,
-    )
+    _fill_utv_block(t0, words_str, rub_str, kop, doc_num, doc_date, director_pos, director_fio)
 
     p_app_dt = t0.rows[10].cells[0].paragraphs[0]
     p_app_dt.paragraph_format.left_indent = Twips(5671)
     _set_paragraph_text(p_app_dt, doc_date_ru, align=WD_ALIGN_PARAGRAPH.LEFT, size_pt=10)
 
-    dept_val = (dept_name or "").strip() or "—"
-    _set_mixed_runs(
-        t0.rows[12].cells[0].paragraphs[0],
-        [("Структурное подразделение ", False), (dept_val, True)],
-        align=WD_ALIGN_PARAGRAPH.LEFT,
-        size_pt=10,
+    _fill_accountable_header(
+        t0, dept_name, accountable_fio, accountable_position, accountable_tab_number,
+        getattr(p, "subject", None) or getattr(p, "item_name", None) or "",
     )
-
-    acc_fio_val = (accountable_fio or "").strip() or "—"
-    p_acc = t0.rows[13].cells[0].paragraphs[0]
-    p_acc.paragraph_format.tab_stops.clear_all()
-    p_acc.paragraph_format.tab_stops.add_tab_stop(Twips(9350), WD_TAB_ALIGNMENT.RIGHT)
-    _set_mixed_runs(
-        p_acc,
-        [("Подотчетное лицо ", False), (acc_fio_val, True), ("\tТабельный номер ", False)],
-        align=WD_ALIGN_PARAGRAPH.LEFT,
-        size_pt=10,
-    )
-    _set_cell_text(
-        t0.rows[13].cells[13],
-        (accountable_tab_number or "").strip(),
-        align=WD_ALIGN_PARAGRAPH.CENTER,
-        size_pt=10,
-    )
-
-    pos_val = (accountable_position or "").strip() or "—"
-    purpose = (getattr(p, "subject", None) or getattr(p, "item_name", None) or "").strip() or "Хозяйственные и прочие расходы"
-    prof_len = len(pos_val) + len(purpose) + 42
-    _set_mixed_runs(
-        t0.rows[15].cells[0].paragraphs[0],
-        [
-            ("Профессия (должность) ", False),
-            (pos_val, True),
-            ("   Назначение аванса ", False),
-            (purpose, True),
-        ],
-        align=WD_ALIGN_PARAGRAPH.LEFT,
-        size_pt=8.5 if prof_len > 105 else (9 if prof_len > 85 else 10),
-    )
-
     left_values = [
-        (18, _fmt_money(0.0)),
-        (19, _fmt_money(0.0)),
-        (20, _fmt_money(advance_received)),
-        (24, _fmt_money(advance_received)),
-        (25, _fmt_money(total_spent)),
-        (26, _fmt_money(remainder)),
-        (27, _fmt_money(overrun)),
+        (18, _fmt_money(0.0)), (19, _fmt_money(0.0)), (20, _fmt_money(advance_received)),
+        (24, _fmt_money(advance_received)), (25, _fmt_money(total_spent)),
+        (26, _fmt_money(remainder)), (27, _fmt_money(overrun)),
     ]
     for ri, val_str in left_values:
         _set_cell_text(t0.rows[ri].cells[3], val_str, align=WD_ALIGN_PARAGRAPH.RIGHT, size_pt=10)
-
     _fill_buh_table(t0, items)
 
     p_app = _find_paragraph_by_prefix(doc, "Приложение", 2)
@@ -394,10 +419,8 @@ def build_advance_report_ao1_docx(
     p_chk = _find_paragraph_by_prefix(doc, "Отчет проверен", 4)
     if p_chk is not None:
         _set_paragraph_text(
-            p_chk,
-            f" Отчет проверен. К утверждению в сумме {rub_str} руб. {kop:02d} коп. ({words_str})",
-            align=WD_ALIGN_PARAGRAPH.LEFT,
-            size_pt=10,
+            p_chk, f" Отчет проверен. К утверждению в сумме {rub_str} руб. {kop:02d} коп. ({words_str})",
+            align=WD_ALIGN_PARAGRAPH.LEFT, size_pt=10,
         )
 
     p_cb = _find_paragraph_by_prefix(doc, "Главный бухгалтер", 7)
@@ -411,34 +434,27 @@ def build_advance_report_ao1_docx(
     if p_rec1 is not None:
         acc_str = (accountable_fio or "").strip() or "____________________"
         _set_paragraph_text(
-            p_rec1,
-            f"Расписка. Принят к проверке от {acc_str} авансовый отчет № {doc_num} от {doc_date_ru}",
-            align=WD_ALIGN_PARAGRAPH.LEFT,
-            size_pt=10,
+            p_rec1, f"Расписка. Принят к проверке от {acc_str} авансовый отчет № {doc_num} от {doc_date_ru}",
+            align=WD_ALIGN_PARAGRAPH.LEFT, size_pt=10,
         )
 
     p_rec2 = _find_paragraph_by_prefix(doc, "на сумму", 15)
     if p_rec2 is not None:
         _set_paragraph_text(
-            p_rec2,
-            f"                  на сумму {rub_str} руб. {kop:02d} коп., количество документов {len(receipt_list)} на ________ листах",
-            align=WD_ALIGN_PARAGRAPH.LEFT,
-            size_pt=10,
+            p_rec2, f"                  на сумму {rub_str} руб. {kop:02d} коп., количество документов {len(receipt_list)} на ________ листах",
+            align=WD_ALIGN_PARAGRAPH.LEFT, size_pt=10,
         )
 
     p_sign = _find_paragraph_by_prefix(doc, "Подотчетное лицо", 22)
     if p_sign is not None:
         acc_init = _fio_to_initials(accountable_fio) if accountable_fio else ""
         _set_paragraph_text(
-            p_sign,
-            f"Подотчетное лицо __________________________________     {acc_init or '______________________________________________'}",
+            p_sign, f"Подотчетное лицо __________________________________     {acc_init or '______________________________________________'}",
             size_pt=11,
         )
 
     rev_rows = build_reverse_rows(items, receipt_list, p, event_names or {}, contractor_names or {})
     _fill_reverse_table(doc.tables[3], rev_rows, total_spent)
-
-    from io import BytesIO
 
     buf = BytesIO()
     doc.save(buf)

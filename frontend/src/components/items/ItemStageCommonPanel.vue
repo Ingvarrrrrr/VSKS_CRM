@@ -131,12 +131,13 @@
 
     <!-- Строка 1: Контрагент (1.5fr) | Мероприятие (1fr) -->
     <div class="stage-common-grid-row1 mb-3">
-      <div>
+      <div class="ref-field-group">
+        <div class="ref-field-label">Контрагент (организация)</div>
         <v-autocomplete
           v-if="showContractorColumn"
           :model-value="selectedContractor" :items="contractors" item-title="name" item-value="id" return-object
           variant="outlined" density="compact" clearable auto-select-first hide-details
-          label="Контрагент (организация)" placeholder="Поставщик. Поиск по названию или ИНН..."
+          placeholder="Поставщик. Поиск по названию или ИНН..."
           :class="['full-wrap-autocomplete', { 'has-selection': !!selectedContractor }]"
           :custom-filter="contractorFilter" :loading="contractorLookupLoading"
           :menu-props="{ maxWidth: 640 }" :disabled="readonly"
@@ -165,7 +166,6 @@
           </template>
         </v-autocomplete>
         <div v-else class="event-empty-box d-flex align-center ga-2 flex-wrap px-3">
-          <span class="stage-common-muted text-caption">Контрагент:</span>
           <v-chip v-if="item.contractor_id && contractorNameById(item.contractor_id)" size="small" color="info" variant="tonal"
             prepend-icon="mdi-store" style="white-space:normal;height:auto;padding:4px 8px">
             {{ contractorNameById(item.contractor_id) }}
@@ -174,7 +174,8 @@
         </div>
       </div>
 
-      <div>
+      <div class="ref-field-group">
+        <div class="ref-field-label">Мероприятие</div>
         <div v-if="!(events && events.length)" class="event-empty-box d-flex align-center ga-2 px-3">
           <v-icon size="16" color="info" class="flex-shrink-0">mdi-calendar-blank-outline</v-icon>
           <span class="stage-common-muted text-caption text-truncate">Для текущей субсидии разделение на мероприятия не предусмотрено</span>
@@ -190,7 +191,6 @@
           >
             <template #activator="{ props: tip }">
               <div v-bind="tip" class="event-inherited-text text-caption">
-                <span class="stage-common-muted">Мероприятие: </span>
                 <span class="font-weight-medium">
                   {{ defaultEventName ? `как в шапке (${defaultEventName})` : 'как в шапке (не выбрано)' }}
                 </span>
@@ -213,7 +213,7 @@
         <v-autocomplete
           v-else
           :model-value="item.event_id ?? null" :items="events || []" item-title="name" item-value="id"
-          variant="outlined" density="compact" clearable hide-details label="Мероприятие"
+          variant="outlined" density="compact" clearable hide-details
           :placeholder="defaultEventName ? `По умолчанию: ${defaultEventName}` : 'Не выбрано'"
           :class="['full-wrap-autocomplete', { 'has-selection': item.event_id != null }]"
           :disabled="readonly" no-data-text="У субсидии нет мероприятий"
@@ -228,23 +228,26 @@
 
     <!-- Строка 2: Тип (150px) | Страна (150px) | Характеристики ТЗ (1fr) -->
     <div class="stage-common-grid-row2">
-      <div>
+      <div class="ref-field-group">
+        <div class="ref-field-label">Тип</div>
         <v-select
           v-model="item.item_type"
           :items="allowedItemTypes.map(t => ({ value: t, title: t.charAt(0).toUpperCase() + t.slice(1) }))"
-          item-title="title" item-value="value" density="compact" variant="outlined" label="Тип" hide-details
+          item-title="title" item-value="value" density="compact" variant="outlined" hide-details
           :disabled="readonly || !!itemForm || !!(rowItemFormChoices && rowItemFormChoices.length)"
           @update:model-value="(v: string) => emit('item-type-change', v)"
         />
       </div>
-      <div>
-        <v-text-field v-model="item.country_origin" density="compact" variant="outlined" hide-details label="Страна" placeholder="РФ" :disabled="readonly" />
+      <div class="ref-field-group">
+        <div class="ref-field-label">Страна</div>
+        <v-text-field v-model="item.country_origin" density="compact" variant="outlined" hide-details placeholder="РФ" :disabled="readonly" />
       </div>
-      <div>
+      <div class="ref-field-group">
+        <div class="ref-field-label">Характеристики (ТЗ) этой позиции</div>
         <v-textarea
           v-model="item.tz_description" density="compact" variant="outlined" hide-details rows="1" max-rows="5" auto-grow
           class="tz-compact-textarea"
-          label="Характеристики (ТЗ) этой позиции" :placeholder="item._description || 'Характеристики не заданы'" :disabled="readonly"
+          :placeholder="item._description || 'Характеристики не заданы'" :disabled="readonly"
         />
         <div
           v-if="isTzFromCatalog(item) || ((item.tz_description || '').trim() && item._description) || (item.product_id && item.id && tzTextsDiffer(item.tz_description, item._description))"
@@ -419,13 +422,22 @@ const categoryExcessLabel = computed(() => {
 @media (max-width: 959.98px) {
   .stage-common-grid-row1, .stage-common-grid-row2 { grid-template-columns: 1fr; }
 }
-.event-empty-box, .event-inherited-box { min-height: 40px; height: 40px; padding: 0 10px 0 12px; border-radius: 4px; background: rgba(var(--v-theme-on-surface), 0.03); border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); color: rgba(var(--v-theme-on-surface), 0.87); }
+.ref-field-label { font-size: 11px; line-height: 1.2; margin-bottom: 4px; color: rgba(var(--v-theme-on-surface), 0.62); }
+.v-theme--dark .ref-field-label { color: #94a3b8; }
+.ref-field-group :deep(.v-input:not(.v-textarea)) { --v-input-control-height: 36px; --v-field-padding-top: 0px; --v-field-padding-bottom: 0px; }
+.ref-field-group :deep(.v-input:not(.v-textarea) .v-field) { min-height: 36px !important; }
+.ref-field-group :deep(.v-input:not(.v-textarea):not(.full-wrap-autocomplete) .v-field) { height: 36px !important; }
+.ref-field-group :deep(.v-input:not(.v-textarea):not(.full-wrap-autocomplete) .v-field__input) { min-height: 36px !important; height: 36px !important; padding-top: 0 !important; padding-bottom: 0 !important; align-items: center; font-size: 13px; }
+.ref-field-group :deep(.v-select .v-select__selection-text), .ref-field-group :deep(.v-input:not(.v-textarea) input) { font-size: 13px; }
+.event-empty-box, .event-inherited-box { min-height: 36px; height: 36px; padding: 0 10px 0 12px; border-radius: 4px; background: rgba(var(--v-theme-on-surface), 0.03); border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); color: rgba(var(--v-theme-on-surface), 0.87); }
 .v-theme--dark .event-empty-box, .v-theme--dark .event-inherited-box { background: #0f131a; border-color: rgba(255, 255, 255, 0.12); color: #e5e7eb; }
 .event-inherited-text { min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .event-inherited-btn { flex-shrink: 0; border-radius: 3px !important; }
-.tz-compact-textarea :deep(.v-field__input) { min-height: 40px !important; padding-top: 8px !important; padding-bottom: 8px !important; line-height: 1.4; }
-.tz-compact-textarea :deep(textarea) { overflow: hidden !important; resize: none !important; }
-.full-wrap-autocomplete :deep(.v-field__input) { flex-wrap: wrap; height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+.tz-compact-textarea { --v-input-padding-top: 0px; }
+.tz-compact-textarea :deep(.v-field) { --v-input-control-height: 36px; --v-field-padding-top: 8px; --v-field-padding-bottom: 8px; --v-field-padding-start: 10px; --v-field-padding-end: 10px; --v-field-input-padding-top: 0; --v-field-input-padding-bottom: 0; min-height: 36px !important; }
+.tz-compact-textarea :deep(.v-field__input) { min-height: 36px !important; padding: 8px 10px !important; font-size: 13px !important; line-height: 1.35 !important; -webkit-mask-image: none; mask-image: none; }
+.tz-compact-textarea :deep(textarea) { min-height: 36px !important; padding: 8px 10px !important; font-size: 13px !important; line-height: 1.35 !important; overflow: hidden !important; resize: none !important; }
+.full-wrap-autocomplete :deep(.v-field__input) { flex-wrap: wrap; height: auto; min-height: 36px !important; padding-top: 4px !important; padding-bottom: 4px !important; align-items: center; font-size: 13px; }
 .full-wrap-autocomplete.has-selection :deep(.v-field:not(.v-field--focused) input) { flex: 0 0 2px; width: 2px; min-width: 2px; opacity: 0; padding: 0; }
 .full-wrap-autocomplete :deep(.v-autocomplete__selection) { max-width: 100%; margin: 2px 0; }
 .full-wrap-selection { white-space: normal; word-break: break-word; line-height: 1.3; font-size: 12px; }

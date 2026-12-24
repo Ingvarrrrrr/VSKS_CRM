@@ -584,8 +584,15 @@
                         </div>
                       </td>
                       </template>
-                      <td v-if="showVatColumnsInExpandRow" class="text-caption stage-readonly-cell">
-                        {{ effectiveVatRate(idx, 'delivery') ?? '—' }} · <span class="mono-num">{{ fmtRub(vatAmountForStage(idx, 'delivery')) }}</span>
+                      <td v-if="showVatColumnsInExpandRow" class="stage-readonly-cell">
+                        <div class="d-flex align-center ga-2">
+                          <div class="stage-readonly-box" style="min-width:118px;max-width:140px;flex:0 1 128px">{{ deliveryVatRateLabel(idx) }}</div>
+                          <span class="text-caption text-no-wrap text-medium-emphasis mono-num flex-shrink-0">{{ fmtRub(vatAmountForStage(idx, 'delivery')) }}</span>
+                        </div>
+                        <div v-if="(vatMode || 'uniform') === 'per_item'" class="vat-tri-toggle vat-tri-readonly mt-1">
+                          <span v-for="opt in vatTriOptions" :key="opt.value" class="vat-tri-readonly__item"
+                            :class="{ 'is-active': deliveryVatTriState(idx) === opt.value }">{{ opt.label }}</span>
+                        </div>
                       </td>
                       <td class="stage-col-total text-caption stage-readonly-cell font-weight-semibold mono-num">
                         {{ fmtRub(totalWithVatForStage(idx, 'delivery')) }}
@@ -615,8 +622,15 @@
                         </div>
                       </td>
                       </template>
-                      <td v-if="showVatColumnsInExpandRow" class="text-caption stage-readonly-cell">
-                        {{ (items[idx] as any)?.vat_rate ?? '—' }} · <span class="mono-num">{{ fmtRub(vatAmount((items[idx] as any) ?? {})) }}</span>
+                      <td v-if="showVatColumnsInExpandRow" class="stage-readonly-cell">
+                        <div class="d-flex align-center ga-2">
+                          <div class="stage-readonly-box" style="min-width:118px;max-width:140px;flex:0 1 128px">{{ deliveryVatRateLabel(idx) }}</div>
+                          <span class="text-caption text-no-wrap text-medium-emphasis mono-num flex-shrink-0">{{ fmtRub(vatAmount((items[idx] as any) ?? {})) }}</span>
+                        </div>
+                        <div v-if="(vatMode || 'uniform') === 'per_item'" class="vat-tri-toggle vat-tri-readonly mt-1">
+                          <span v-for="opt in vatTriOptions" :key="opt.value" class="vat-tri-readonly__item"
+                            :class="{ 'is-active': deliveryVatTriState(idx) === opt.value }">{{ opt.label }}</span>
+                        </div>
                       </td>
                       <td class="stage-col-total text-caption stage-readonly-cell font-weight-semibold mono-num">{{ fmtRub(Number((items[idx] as any)?.total_price ?? 0)) }}</td>
                     </template>
@@ -1067,6 +1081,28 @@ function effectiveCategoryId(item: EditorItem): number | null {
   return item.feo_node_id ?? item.feo_category_id ?? props.defaultFeoCategoryId ?? null
 }
 
+const vatTriOptions = [
+  { value: 'default', label: 'как у закупки' },
+  { value: 'included', label: 'с НДС' },
+  { value: 'on_top', label: 'сверху' },
+] as const
+
+function deliveryVatRateLabel(idx: number): string {
+  const raw = props.isDelivered(idx)
+    ? props.effectiveVatRate(idx, 'delivery')
+    : ((props.items[idx] as any)?.vat_rate ?? props.effectiveVatRate(idx, 'delivery'))
+  if (!raw) return '—'
+  const opt = (props.vatRateOptions || []).find((o: any) => o?.value === raw)
+  return opt?.title || String(raw)
+}
+
+function deliveryVatTriState(idx: number) {
+  const raw = props.isDelivered(idx)
+    ? (props.getContractItemFor(idx)?.vat_on_top ?? props.items[idx]?.vat_on_top)
+    : props.items[idx]?.vat_on_top
+  return vatOnTopToTriState(raw)
+}
+
 const emit = defineEmits<{
   'toggle-select-all': [val: boolean | null]
   'toggle-item-select': [idx: number, val: boolean | null]
@@ -1108,14 +1144,14 @@ const emit = defineEmits<{
 .feo-name-display {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: 4px;
-  padding: 6px 10px;
+  padding: 8px 10px !important;
   min-width: 220px;
   cursor: pointer;
   white-space: normal;
   word-break: break-word;
-  line-height: 1.3;
-  font-size: 12px;
-  min-height: 34px;
+  line-height: 1.35;
+  font-size: 13px;
+  min-height: 40px;
   display: flex;
   align-items: center;
   background: rgb(var(--v-theme-surface));
@@ -1302,6 +1338,12 @@ const emit = defineEmits<{
   --v-field-padding-start: 12px;
   --v-field-padding-end: 12px;
 }
+.stage-price-input :deep(input) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-family: inherit;
+  font-size: 13px !important;
+}
 .stage-readonly-box {
   height: 34px;
   padding: 0 12px;
@@ -1311,23 +1353,43 @@ const emit = defineEmits<{
   align-items: center;
   font-size: 12px;
 }
+.stage-readonly-box.stage-price-input {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+  font-family: inherit;
+  font-size: 13px;
+}
 .v-theme--dark .stage-readonly-box {
   border-color: rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.02);
 }
 
+.stage-name-textarea {
+  --v-input-padding-top: 0px;
+}
 .stage-name-textarea :deep(.v-field) {
-  --v-input-control-height: 34px;
-  min-height: 34px !important;
+  --v-input-control-height: 40px;
+  --v-field-padding-top: 8px;
+  --v-field-padding-bottom: 8px;
+  --v-field-padding-start: 10px;
+  --v-field-padding-end: 10px;
+  --v-field-input-padding-top: 0;
+  --v-field-input-padding-bottom: 0;
+  min-height: 40px !important;
 }
 .stage-name-textarea :deep(.v-field__input) {
-  min-height: 34px !important;
-  padding-top: 6px !important;
-  padding-bottom: 6px !important;
-  font-size: 12px !important;
-  line-height: 1.35;
+  min-height: 40px !important;
+  padding: 8px 10px !important;
+  font-size: 13px !important;
+  line-height: 1.35 !important;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 .stage-name-textarea :deep(textarea) {
+  min-height: 40px !important;
+  padding: 8px 10px !important;
+  font-size: 13px !important;
+  line-height: 1.35 !important;
   overflow: hidden !important;
   resize: none !important;
 }
@@ -1458,6 +1520,38 @@ const emit = defineEmits<{
 .v-theme--dark .vat-tri-toggle :deep(.v-btn.v-btn--active) {
   background: #38bdf8 !important;
   color: #0b1120 !important;
+  font-weight: 700;
+}
+.vat-tri-readonly {
+  display: inline-flex;
+  align-items: stretch;
+  pointer-events: none;
+}
+.vat-tri-readonly__item {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  padding: 0 7px;
+  height: 22px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.v-theme--dark .vat-tri-readonly__item {
+  background: #0f131a;
+  color: #94a3b8;
+}
+.vat-tri-readonly__item.is-active {
+  background: #0284c7;
+  color: #ffffff;
+  font-weight: 600;
+  border-radius: 2px;
+}
+.v-theme--dark .vat-tri-readonly__item.is-active {
+  background: #38bdf8;
+  color: #0b1120;
   font-weight: 700;
 }
 

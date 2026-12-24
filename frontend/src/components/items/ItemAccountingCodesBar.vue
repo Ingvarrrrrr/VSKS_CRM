@@ -38,7 +38,8 @@
     </div>
 
     <div class="accounting-codes-grid">
-      <div>
+      <div class="ref-field-group">
+        <div class="ref-field-label">ОКПД2</div>
         <v-autocomplete
           :model-value="item.okpd2_code ?? null"
           :items="okpd2SelectItems"
@@ -47,7 +48,6 @@
           :item-props="groupedItemProps"
           :no-filter="true"
           :loading="okpd2Loading"
-          label="ОКПД2"
           placeholder="Код или название ОКПД2..."
           variant="outlined"
           density="compact"
@@ -83,7 +83,8 @@
         </v-autocomplete>
       </div>
 
-      <div>
+      <div class="ref-field-group">
+        <div class="ref-field-label">КОСГУ</div>
         <v-autocomplete
           :model-value="item.kosgu_code ?? null"
           :items="kosguSelectItems"
@@ -92,7 +93,6 @@
           :item-props="groupedItemProps"
           :no-filter="true"
           :loading="catalogLoading"
-          label="КОСГУ"
           placeholder="Выберите КОСГУ..."
           variant="outlined"
           density="compact"
@@ -120,7 +120,8 @@
         </v-autocomplete>
       </div>
 
-      <div>
+      <div class="ref-field-group">
+        <div class="ref-field-label">Счёт дебета (АО-1)</div>
         <v-combobox
           :model-value="item.debit_account ?? null"
           :items="debitSelectItems"
@@ -130,7 +131,6 @@
           :no-filter="true"
           :return-object="false"
           :loading="catalogLoading"
-          label="Счёт дебета (АО-1)"
           placeholder="Счёт или введите свой..."
           variant="outlined"
           density="compact"
@@ -442,43 +442,24 @@ onScopeDispose(() => {
 </script>
 
 <style scoped>
-.accounting-codes-bar {
-  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.v-theme--dark .accounting-codes-bar {
-  border-top-color: rgba(255, 255, 255, 0.12);
-}
-.accounting-codes-bar :deep(.v-field) { border-radius: 4px !important; }
+.accounting-codes-bar { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.v-theme--dark .accounting-codes-bar { border-top-color: rgba(255, 255, 255, 0.12); }
+.accounting-codes-bar :deep(.v-field) { border-radius: 4px !important; height: 36px !important; min-height: 36px !important; }
 .accounting-codes-bar :deep(.v-field__outline__start) { border-radius: 4px 0 0 4px !important; }
 .accounting-codes-bar :deep(.v-field__outline__end) { border-radius: 0 4px 4px 0 !important; }
 .v-theme--dark .accounting-codes-bar :deep(.v-field) { background: #0f131a; }
-.v-theme--dark .accounting-codes-bar :deep(.v-field:not(.v-field--focused):not(.v-field--error) .v-field__outline) {
-  color: rgba(255, 255, 255, 0.12);
-  --v-field-border-opacity: 1;
-}
-.accounting-codes-title {
-  color: rgba(var(--v-theme-on-surface), 0.72);
-}
-.v-theme--dark .accounting-codes-title {
-  color: #94a3b8;
-}
-.accounting-codes-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-}
-@media (max-width: 959.98px) {
-  .accounting-codes-grid {
-    grid-template-columns: 1fr;
-  }
-}
+.v-theme--dark .accounting-codes-bar :deep(.v-field:not(.v-field--focused):not(.v-field--error) .v-field__outline) { color: rgba(255, 255, 255, 0.12); --v-field-border-opacity: 1; }
+.accounting-codes-bar :deep(.v-input) { --v-input-control-height: 36px; --v-field-padding-top: 0px; --v-field-padding-bottom: 0px; }
+.accounting-codes-bar :deep(.v-field__input) { min-height: 36px !important; height: 36px !important; padding-top: 0 !important; padding-bottom: 0 !important; flex-wrap: nowrap; overflow: hidden; align-items: center; font-size: 13px; }
+.accounting-codes-bar :deep(.v-autocomplete__selection) { max-width: 100%; min-width: 0; overflow: hidden; }
+.accounting-codes-bar :deep(.v-autocomplete__selection-text) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.accounting-codes-bar :deep(input) { font-size: 13px; }
+.ref-field-label { font-size: 11px; line-height: 1.2; margin-bottom: 4px; color: rgba(var(--v-theme-on-surface), 0.62); }
+.v-theme--dark .ref-field-label { color: #94a3b8; }
+.accounting-codes-title { color: rgba(var(--v-theme-on-surface), 0.72); }
+.v-theme--dark .accounting-codes-title { color: #94a3b8; }
+.accounting-codes-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 959.98px) { .accounting-codes-grid { grid-template-columns: 1fr; } }
 .codes-wrap-text { white-space: normal; word-break: break-word; line-height: 1.35; font-size: 13px; }
-.codes-group-header {
-  min-height: 28px !important;
-  padding-top: 4px;
-  padding-bottom: 2px;
-  background: rgba(var(--v-theme-surface), 0.96);
-  letter-spacing: 0.01em;
-}
+.codes-group-header { min-height: 28px !important; padding-top: 4px; padding-bottom: 2px; background: rgba(var(--v-theme-surface), 0.96); letter-spacing: 0.01em; }
 </style>

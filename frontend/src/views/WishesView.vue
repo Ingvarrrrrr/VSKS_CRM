@@ -501,6 +501,7 @@ function advanceToPseudoWish(a: any): Wish {
         recipientName: a.reimbursement_user_name,
         amount: a.total_amount ?? a.planned_total_price ?? a.amount,
         subject: a.subject,
+        number: a.registry_number || a.purchase_number || a.id,
       }) ||
       (a.registry_number ? `Авансовый отчёт ${a.registry_number}` : 'Авансовый отчёт'),
     status: 'advance' as any,

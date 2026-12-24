@@ -1841,7 +1841,12 @@ async def update_purchase(
             _wish.estimated_price = items_sum or p.planned_total_price
             _wish.justification = p.service_note_text
             from app.services.advance_title import build_advance_wish_title
-            _wish.title = await build_advance_wish_title(db, p, amount=_wish.estimated_price)
+            _wish.title = await build_advance_wish_title(
+                db,
+                p,
+                amount=_wish.estimated_price,
+                number=p.registry_number or p.purchase_number or p.id,
+            )
             sync_wish_header_from_purchase(_wish, p)
             # Владелец (жалоба по заявке №88, РЕЕ-2026-00962, 2026-09-30): та же
             # синхронизация contract_form/контрагента, что при создании
@@ -2504,7 +2509,11 @@ async def patch_purchase(
         _wish_hdr_patch = await db.get(_WishHdrPatch, p.wish_id)
         if _wish_hdr_patch and getattr(_wish_hdr_patch, "source", None) == "advance_report":
             _wish_header_synced = sync_wish_header_from_purchase(_wish_hdr_patch, p)
-            _wish_hdr_patch.title = await build_advance_wish_title(db, p)
+            _wish_hdr_patch.title = await build_advance_wish_title(
+                db,
+                p,
+                number=p.registry_number or p.purchase_number or p.id,
+            )
 
     # Владелец (2026-09-30): PATCH больше не отбрасывает непатчабельные поля
     # молча — раньше subsidy_id пропадал без следа именно так. Всё, что

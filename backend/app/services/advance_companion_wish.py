@@ -80,7 +80,16 @@ async def create_advance_companion_wish(
     purchase_items = list(purchase_items)
 
     estimated_price = purchase.total_nmck if purchase.total_nmck is not None else purchase.contract_price
-    wish_title = await build_advance_wish_title(db, purchase, amount=estimated_price)
+    wish_title = await build_advance_wish_title(
+        db,
+        purchase,
+        amount=estimated_price,
+        number=(
+            getattr(purchase, "registry_number", None)
+            or getattr(purchase, "purchase_number", None)
+            or getattr(purchase, "id", None)
+        ),
+    )
 
     # Прод-баг (заявка №209, 22.10.2026): org_id компаньона = org_id субсидии
     # закупки, если она задана — тот же источник правила, что и

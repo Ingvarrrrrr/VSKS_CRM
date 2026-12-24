@@ -1,23 +1,39 @@
 import { describe, expect, it } from 'vitest'
-import { formatAdvanceAmount, formatAdvanceTitle } from '../advanceTitle'
+import { extractShortAdvanceNumber, formatAdvanceAmount, formatAdvanceTitle } from '../advanceTitle'
 
 describe('advanceTitle', () => {
-  it('formats full advance title in strict order: Subsidy -> Recipient -> Amount -> Subject', () => {
+  it('extracts short advance number from registry/purchase numbers without duplicate №', () => {
+    expect(extractShortAdvanceNumber('2026-ФАДМ-04970')).toBe('№04970')
+    expect(extractShortAdvanceNumber('АВ-1861')).toBe('№1861')
+    expect(extractShortAdvanceNumber('04970')).toBe('№04970')
+    expect(extractShortAdvanceNumber('№04970')).toBe('№04970')
+    expect(extractShortAdvanceNumber('№№1861')).toBe('№1861')
+    expect(extractShortAdvanceNumber(1861)).toBe('№1861')
+    expect(extractShortAdvanceNumber('б/н')).toBe('№б/н')
+    expect(extractShortAdvanceNumber('№б/н')).toBe('№б/н')
+    expect(extractShortAdvanceNumber(null, '', '  ', 'РЕЕ-2026-00999')).toBe('№00999')
+    expect(extractShortAdvanceNumber(null, '', '   ')).toBe('')
+  })
+
+  it('formats full advance title in strict order: Subsidy -> Recipient -> Amount -> Subject -> Number', () => {
     const title = formatAdvanceTitle({
       subsidyName: 'ФАДМ 2026',
       recipientName: 'Иванов Иван Иванович',
       amount: 12559,
       subject: 'Канцтовары для офиса',
+      number: '2026-ФАДМ-04970',
     })
-    expect(title).toBe('ФАДМ 2026 — Иванов Иван Иванович — 12 559,00 ₽ — Канцтовары для офиса')
+    expect(title).toBe('ФАДМ 2026 — Иванов Иван Иванович — 12 559,00 ₽ — Канцтовары для офиса — №04970')
 
     const idxSub = title.indexOf('ФАДМ 2026')
     const idxRec = title.indexOf('Иванов Иван Иванович')
     const idxAmt = title.indexOf('12 559,00 ₽')
     const idxSubj = title.indexOf('Канцтовары для офиса')
+    const idxNum = title.indexOf('№04970')
     expect(idxSub).toBeLessThan(idxRec)
     expect(idxRec).toBeLessThan(idxAmt)
     expect(idxAmt).toBeLessThan(idxSubj)
+    expect(idxSubj).toBeLessThan(idxNum)
   })
 
   it('skips empty, null, undefined and whitespace-only parts without dangling separators', () => {
@@ -39,6 +55,7 @@ describe('advanceTitle', () => {
       }),
     ).toBe('Субсидия А — Доставка')
 
+    expect(formatAdvanceTitle({ number: '2026-ФАДМ-04970' })).toBe('№04970')
     expect(formatAdvanceTitle({})).toBe('')
   })
 
@@ -56,7 +73,8 @@ describe('advanceTitle', () => {
         recipientName: 'Сидоров С.С.',
         amount: 0,
         subject: 'Расходники',
+        number: 'АВ-1861',
       }),
-    ).toBe('ФАДМ — Сидоров С.С. — Расходники')
+    ).toBe('ФАДМ — Сидоров С.С. — Расходники — №1861')
   })
 })

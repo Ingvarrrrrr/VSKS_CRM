@@ -36,8 +36,10 @@ def finalize_response(
     buf = BytesIO(strip_template_legend(buf.read()))
 
     adv_part = ""
+    adv_budget = 100
     if getattr(p, "purchase_method", None) == "advance":
         from app.services.advance_title import (
+            _sanitize_filename_segment,
             format_advance_filename_part,
             resolve_purchase_advance_amount,
         )
@@ -52,21 +54,25 @@ def finalize_response(
             if ru is not None
             else getattr(p, "reimbursement_user_name", None)
         )
+        base_clean = _sanitize_filename_segment(filename_base) or "Документ"
+        adv_budget = max(30, 145 - len(base_clean) - 1)
+        num_val = getattr(p, "registry_number", None) or getattr(p, "purchase_number", None) or pid
         adv_part = format_advance_filename_part(
             sub_name,
             rec_name,
             resolve_purchase_advance_amount(p),
             getattr(p, "subject", None),
-            max_len=100,
+            number=num_val,
+            max_len=adv_budget,
         )
 
     if adv_part:
         safe_name = build_safe_docx_filename(
             filename_base,
             adv_part,
-            str(p.registry_number or pid),
+            "",
             max_len=150,
-            subject_max_len=100,
+            subject_max_len=adv_budget,
         )
     else:
         safe_name = build_safe_docx_filename(

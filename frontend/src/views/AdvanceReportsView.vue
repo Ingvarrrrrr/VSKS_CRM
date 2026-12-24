@@ -791,6 +791,7 @@ const enrichedItems = computed(() => items.value.map(p => {
       recipientName: p.reimbursement_user_name,
       amount: p.total_nmck ?? p.planned_total_price ?? (p as any).final_total_amount,
       subject: p.subject || p.item_name,
+      number: p.registry_number || p.purchase_number || p.id,
     }) || '—',
     executionDate: pickDate(p.last_receipt_date, p.acceptance_doc_date, p.delivery_date),
     _seller_display: (p as any).multi_contractor_label ?? null,

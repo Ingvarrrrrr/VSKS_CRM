@@ -2638,18 +2638,22 @@ const pageTitle = computed(() => {
   if (formMode.value === 'advance_report') {
     const recUser = reimbursementUserOptions.value.find(u => u.id === form.reimbursement_user_id)
     const advanceAmt = displayNmck.value || form.planned_total_price || form.contract_price || null
+    const advanceNum = isEdit.value
+      ? ((form as any).registry_number || form.purchase_number || (route.params.id as string | undefined) || null)
+      : null
     const formatted = formatAdvanceTitle({
       subsidyName: selectedSubsidyName.value,
       recipientName: recUser?.full_name || null,
       amount: advanceAmt,
       subject: form.subject,
+      number: advanceNum,
     })
     if (isEdit.value) {
       return formatted
-        ? `Авансовый отчёт ${purchaseTitleLabel.value} · ${formatted}`
+        ? `Авансовый отчёт: ${formatted}`
         : `Авансовый отчёт ${purchaseTitleLabel.value}`
     }
-    return formatted ? `Новый авансовый отчёт · ${formatted}` : 'Новый авансовый отчёт'
+    return formatted ? `Новый авансовый отчёт: ${formatted}` : 'Новый авансовый отчёт'
   }
   return isEdit.value ? `Закупка ${purchaseTitleLabel.value}` : 'Новая закупка'
 })

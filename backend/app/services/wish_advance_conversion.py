@@ -153,7 +153,15 @@ async def convert_wish_to_advance_report(wish, db: AsyncSession, current_user):
     # заявок выглядит РОВНО как остальные ~20 таких же компаньонов, а не как
     # зависшая копия исходной заявки.
     from app.services.advance_title import build_advance_wish_title
-    wish.title = await build_advance_wish_title(db, purchase)
+    wish.title = await build_advance_wish_title(
+        db,
+        purchase,
+        number=(
+            getattr(purchase, "registry_number", None)
+            or getattr(purchase, "purchase_number", None)
+            or getattr(purchase, "id", None)
+        ),
+    )
 
     # Диагностическая метка для роутера (не персистится) — что именно отменили,
     # чтобы вернуть это фронту в ответе (владелец: «отказ/результат всегда

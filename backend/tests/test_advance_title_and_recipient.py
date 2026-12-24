@@ -16,6 +16,7 @@ from fastapi import HTTPException
 
 from app.services.advance_title import (
     build_advance_wish_title,
+    extract_short_advance_number,
     format_advance_filename_part,
     format_advance_title,
 )
@@ -41,10 +42,23 @@ class _FakeScalarResult:
         return self._rows[0] if self._rows else None
 
 
+def test_extract_short_advance_number_formats_and_avoids_duplicates():
+    assert extract_short_advance_number("2026-ФАДМ-04970") == "№04970"
+    assert extract_short_advance_number("АВ-1861") == "№1861"
+    assert extract_short_advance_number("04970") == "№04970"
+    assert extract_short_advance_number("№04970") == "№04970"
+    assert extract_short_advance_number("№№1861") == "№1861"
+    assert extract_short_advance_number(1861) == "№1861"
+    assert extract_short_advance_number("б/н") == "№б/н"
+    assert extract_short_advance_number("№б/н") == "№б/н"
+    assert extract_short_advance_number(None, "", "  ", "РЕЕ-2026-00999") == "№00999"
+    assert extract_short_advance_number(None, "", "   ") == ""
+
+
 def test_format_advance_title_order_and_edge_cases():
-    """Строгий порядок: Субсидия -> Имя -> Сумма -> Предмет; пустые/0/None без висячих разделителей."""
-    full = format_advance_title("ФАДМ 2026", "Иванов Иван Иванович", Decimal("12559"), "Канцтовары")
-    assert full == "ФАДМ 2026 — Иванов Иван Иванович — 12 559,00 ₽ — Канцтовары"
+    """Строгий порядок: Субсидия -> Имя -> Сумма -> Предмет -> №Номер; пустые/0/None без висячих разделителей."""
+    full = format_advance_title("ФАДМ 2026", "Иванов Иван Иванович", Decimal("12559"), "Канцтовары", "2026-ФАДМ-04970")
+    assert full == "ФАДМ 2026 — Иванов Иван Иванович — 12 559,00 ₽ — Канцтовары — №04970"
 
     # Проверка порядка позиций в строке
     assert (
@@ -52,9 +66,13 @@ def test_format_advance_title_order_and_edge_cases():
         < full.index("Иванов Иван Иванович")
         < full.index("12 559,00 ₽")
         < full.index("Канцтовары")
+        < full.index("№04970")
     )
 
-    # Копейки и float/int
+    # Только номер — без висячих разделителей
+    assert format_advance_title(None, None, None, None, "2026-ФАДМ-04970") == "№04970"
+
+    # Копейки и float/int без номера
     assert format_advance_title("Субсидия", "Петров П.П.", 1000.5, "Топливо") == (
         "Субсидия — Петров П.П. — 1 000,50 ₽ — Топливо"
     )
@@ -76,6 +94,7 @@ def test_format_advance_filename_part_sanitizes_and_preserves_order():
         "Иванов И.И.",
         Decimal("12559"),
         "Канцтовары: бумага*?",
+        "2026-ФАДМ-04970",
         max_len=120,
     )
     for bad in ('\\', '/', ':', '*', '?', '"', '<', '>', '|'):
@@ -84,7 +103,23 @@ def test_format_advance_filename_part_sanitizes_and_preserves_order():
     assert "Иванов" in part
     assert "12_559,00" in part
     assert "Канцтовары" in part
-    assert part.index("ФАДМ") < part.index("Иванов") < part.index("12_559,00") < part.index("Канцтовары")
+    assert part.endswith("№04970")
+    assert part.index("ФАДМ") < part.index("Иванов") < part.index("12_559,00") < part.index("Канцтовары") < part.index("№04970")
+
+
+def test_format_advance_filename_part_never_truncates_short_number_on_long_subject():
+    long_subject = "Очень длинное наименование предмета закупки " * 6
+    part = format_advance_filename_part(
+        "ФАДМ 2026",
+        "Иванов Иван Иванович",
+        Decimal("12559"),
+        long_subject,
+        "2026-ФАДМ-04970",
+        max_len=80,
+    )
+    assert len(part) <= 80
+    assert part.endswith("№04970")
+    assert "№№" not in part
 
 
 @pytest.mark.asyncio
@@ -108,7 +143,7 @@ async def test_build_advance_wish_title_from_db_and_fallback():
             return _FakeScalarResult([])
 
     title = await build_advance_wish_title(_FakeDb(), purchase)
-    assert title == "ФАДМ 2026 — Иванов Иван — 12 559,00 ₽ — Хозяйственные товары"
+    assert title == "ФАДМ 2026 — Иванов Иван — 12 559,00 ₽ — Хозяйственные товары — №00077"
 
     empty_purchase = SimpleNamespace(
         id=88,
@@ -196,12 +231,30 @@ def test_ao1_content_disposition_includes_subsidy_name_amount_subject():
     assert "Иванов_Иван_Иванович" in decoded
     assert "12_559,00" in decoded
     assert "Канцтовары_для_офиса" in decoded
+    assert "№312" in decoded
     assert (
         decoded.index("ФАДМ_2026")
         < decoded.index("Иванов_Иван_Иванович")
         < decoded.index("12_559,00")
         < decoded.index("Канцтовары_для_офиса")
+        < decoded.index("№312")
     )
+
+    # Длинный предмет не обрезает короткий номер
+    long_purchase = SimpleNamespace(
+        id=16,
+        registry_number="2026-ФАДМ-04970",
+        purchase_number=999,
+        purchase_method="advance",
+        subject="Очень длинный предмет авансового отчёта " * 6,
+        total_nmck=Decimal("12559.00"),
+        subsidy=SimpleNamespace(name="ФАДМ 2026"),
+        reimbursement_user=SimpleNamespace(full_name="Иванов Иван Иванович", username="ivanov"),
+    )
+    long_headers = ac_router._ao1_content_disposition(long_purchase, "docx", meta=meta)
+    long_decoded = unquote(long_headers["Content-Disposition"].split("filename*=UTF-8''", 1)[1])
+    assert "№04970" in long_decoded
+    assert long_decoded.endswith(".docx")
 
 
 def test_finalize_response_advance_filename_includes_all_four_parts():
@@ -238,9 +291,32 @@ def test_finalize_response_advance_filename_includes_all_four_parts():
     assert "Смирнова_Анна_Сергеевна" in decoded
     assert "3_400,00" in decoded
     assert "Расходные_материалы" in decoded
+    assert "№00044" in decoded
     assert (
         decoded.index("Субсидия_Грант")
         < decoded.index("Смирнова_Анна_Сергеевна")
         < decoded.index("3_400,00")
         < decoded.index("Расходные_материалы")
+        < decoded.index("№00044")
     )
+
+    # При длинном предмете короткий номер гарантированно сохраняется в имени файла
+    long_purchase = SimpleNamespace(
+        id=45,
+        registry_number="2026-ФАДМ-04970",
+        purchase_method="advance",
+        subject="Длинный предмет закупки для проверки сохранения короткого номера " * 5,
+        total_nmck=Decimal("3400.00"),
+        reimbursement_user=SimpleNamespace(full_name="Смирнова Анна Сергеевна", username="smirnova"),
+    )
+    _, _, long_headers = finalize_response(
+        BytesIO(buf.getvalue()),
+        long_purchase,
+        45,
+        "Служебная_записка_аванс",
+        None,
+        subsidy=subsidy,
+    )
+    long_decoded = unquote(long_headers["Content-Disposition"].split("filename*=UTF-8''", 1)[1])
+    assert len(long_decoded) <= 150
+    assert long_decoded.endswith("№04970.docx")

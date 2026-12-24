@@ -3,7 +3,7 @@
 и безопасных фрагментов имени файла.
 
 Строгий порядок компонентов (требование владельца, CL-54):
-  1) Субсидия -> 2) Имя (кому возмещается) -> 3) Сумма -> 4) Предмет авансового
+  1) Субсидия -> 2) Имя (кому возмещается) -> 3) Сумма -> 4) Предмет авансового -> 5) Короткий номер (№...)
 """
 from __future__ import annotations
 
@@ -19,6 +19,41 @@ def _clean_text_part(value: Optional[str]) -> str:
     if not value:
         return ""
     return " ".join(str(value).strip().split())
+
+
+def extract_short_advance_number(
+    value: str | int | None = None,
+    *fallbacks: str | int | None,
+) -> str:
+    """Извлекает короткий номер авансового отчёта в формате `№<последняя группа цифр>`.
+
+    Примеры:
+      - `2026-ФАДМ-04970` -> `№04970`
+      - `АВ-1861` -> `№1861`
+      - `№04970` / `04970` -> `№04970` (без дублирования `№№`)
+      - `б/н` / `№б/н` -> `№б/н`
+    """
+    for candidate in (value, *fallbacks):
+        if candidate is None or isinstance(candidate, bool):
+            continue
+        raw = _clean_text_part(str(candidate))
+        if not raw:
+            continue
+        digit_groups = re.findall(r"\d+", raw)
+        if digit_groups:
+            return f"№{digit_groups[-1]}"
+        stripped = raw.lstrip("№").strip()
+        if stripped:
+            return f"№{stripped}"
+    return ""
+
+
+def _sanitize_filename_segment(text: str) -> str:
+    cleaned = text.replace("/", "-")
+    cleaned = re.sub(r"[\x00-\x1f]+", "", cleaned)
+    cleaned = re.sub(r'[\\/:*?"<>|]+', "", cleaned)
+    cleaned = re.sub(r"\s+", "_", cleaned.strip())
+    return cleaned.strip("._-")
 
 
 def format_advance_amount(amount: Decimal | float | int | str | None) -> str:
@@ -39,15 +74,17 @@ def format_advance_title(
     recipient_name: Optional[str],
     amount: Decimal | float | int | str | None,
     subject: Optional[str],
+    number: str | int | None = None,
 ) -> str:
     """Собирает название авансового отчёта в строгом порядке:
-    Субсидия — Имя — Сумма — Предмет. Пустые части пропускаются.
+    Субсидия — Имя — Сумма — Предмет — №Номер. Пустые части пропускаются.
     """
     parts = [
         _clean_text_part(subsidy_name),
         _clean_text_part(recipient_name),
         format_advance_amount(amount),
         _clean_text_part(subject),
+        extract_short_advance_number(number),
     ]
     return " — ".join(p for p in parts if p)
 
@@ -57,18 +94,35 @@ def format_advance_filename_part(
     recipient_name: Optional[str],
     amount: Decimal | float | int | str | None,
     subject: Optional[str],
+    number: str | int | None = None,
     *,
     max_len: int = 100,
 ) -> str:
-    """Безопасная обрезанная строка для имени файла документа авансового отчёта."""
-    title = format_advance_title(subsidy_name, recipient_name, amount, subject)
-    if not title:
+    """Безопасная обрезанная строка для имени файла документа авансового отчёта.
+
+    Гарантирует, что при обрезке длинного предмета короткий номер (`№04970`)
+    никогда не обрезается и всегда сохраняется в конце строки.
+    """
+    head_title = format_advance_title(subsidy_name, recipient_name, amount, subject)
+    short_num = _sanitize_filename_segment(extract_short_advance_number(number))
+    if not head_title and not short_num:
         return ""
-    cleaned = title.replace("/", "-")
-    cleaned = re.sub(r"[\x00-\x1f]+", "", cleaned)
-    cleaned = re.sub(r'[\\/:*?"<>|]+', "", cleaned)
-    cleaned = re.sub(r"\s+", "_", cleaned.strip())
-    return cleaned[:max_len].strip("._-")
+    if not short_num:
+        return _sanitize_filename_segment(head_title)[:max_len].strip("._-")
+    if not head_title:
+        return short_num
+
+    head_clean = _sanitize_filename_segment(head_title)
+    sep = "_—_"
+    full = f"{head_clean}{sep}{short_num}"
+    if len(full) <= max_len:
+        return full
+
+    budget_for_head = max_len - len(sep) - len(short_num)
+    if budget_for_head <= 0:
+        return short_num
+    trimmed_head = head_clean[:budget_for_head].strip("._-—")
+    return f"{trimmed_head}{sep}{short_num}" if trimmed_head else short_num
 
 
 def resolve_purchase_advance_amount(
@@ -112,6 +166,7 @@ async def build_advance_wish_title(
     amount: Decimal | float | int | None = None,
     subsidy_name: Optional[str] = None,
     recipient_name: Optional[str] = None,
+    number: str | int | None = None,
 ) -> str:
     """Собирает `title` для заявки-компаньона авансового отчёта из БД/Purchase.
 
@@ -143,13 +198,31 @@ async def build_advance_wish_title(
                     recipient_name = row[0] or row[1]
 
     resolved_amount = resolve_purchase_advance_amount(purchase, items_sum=amount)
-    title = format_advance_title(
-        subsidy_name,
-        recipient_name,
-        resolved_amount,
-        getattr(purchase, "subject", None),
-    )
-    if not title:
+    subj = getattr(purchase, "subject", None)
+    has_content = any([
+        _clean_text_part(subsidy_name),
+        _clean_text_part(recipient_name),
+        format_advance_amount(resolved_amount),
+        _clean_text_part(subj),
+    ])
+    if has_content:
+        resolved_number = (
+            number
+            if number is not None
+            else (
+                getattr(purchase, "registry_number", None)
+                or getattr(purchase, "purchase_number", None)
+                or getattr(purchase, "id", None)
+            )
+        )
+        title = format_advance_title(
+            subsidy_name,
+            recipient_name,
+            resolved_amount,
+            subj,
+            number=resolved_number,
+        )
+    else:
         reg = getattr(purchase, "registry_number", None)
         pid = getattr(purchase, "id", "")
         title = f"Возмещение по авансовому отчёту {reg or f'#{pid}'}"

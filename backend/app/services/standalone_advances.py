@@ -43,6 +43,7 @@ from app.services.advance_title import format_advance_title
 class StandaloneAdvanceRow:
     id: int
     registry_number: Optional[str]
+    purchase_number: Optional[int]
     subsidy_id: Optional[int]
     subsidy_name: Optional[str]
     org_id: Optional[int]
@@ -202,6 +203,7 @@ async def list_standalone_advances(
             StandaloneAdvanceRow(
                 id=p.id,
                 registry_number=p.registry_number,
+                purchase_number=getattr(p, "purchase_number", None),
                 subsidy_id=p.subsidy_id,
                 subsidy_name=sub_name,
                 org_id=subsidy_orgs.get(p.subsidy_id) if p.subsidy_id else None,
@@ -212,7 +214,13 @@ async def list_standalone_advances(
                 status=p.status,
                 amount=eff_amount,
                 subject=subj,
-                advance_title=format_advance_title(sub_name, ru_name, eff_amount, subj),
+                advance_title=format_advance_title(
+                    sub_name,
+                    ru_name,
+                    eff_amount,
+                    subj,
+                    number=p.registry_number or getattr(p, "purchase_number", None) or p.id,
+                ),
             )
         )
     return out

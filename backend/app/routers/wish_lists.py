@@ -201,6 +201,7 @@ async def list_standalone_advances_endpoint(
             "purchase_id": r.id,
             "is_advance": True,
             "registry_number": r.registry_number,
+            "purchase_number": r.purchase_number,
             "subsidy_id": r.subsidy_id,
             "subsidy_name": r.subsidy_name,
             "org_id": r.org_id,

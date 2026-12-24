@@ -357,7 +357,7 @@ def _ao1_content_disposition(p: Purchase, ext: str, *, meta: Optional[dict] = No
         resolve_purchase_advance_amount,
     )
 
-    num_label = p.purchase_number or p.id
+    num_label = getattr(p, "registry_number", None) or getattr(p, "purchase_number", None) or p.id
     date_tag = datetime.now().strftime("%Y%m%d")
     sub_name = (
         (meta or {}).get("subsidy_name")
@@ -375,10 +375,11 @@ def _ao1_content_disposition(p: Purchase, ext: str, *, meta: Optional[dict] = No
         rec_name,
         resolve_purchase_advance_amount(p),
         getattr(p, "subject", None),
+        number=num_label,
         max_len=110,
     )
     if adv_part:
-        filename = f"АО-1_{adv_part}_{num_label}_{date_tag}.{ext}"
+        filename = f"АО-1_{adv_part}_{date_tag}.{ext}"
     else:
         filename = f"АО-1_отчет_{num_label}_{date_tag}.{ext}"
     ascii_num = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(num_label)).strip("_") or str(p.id)

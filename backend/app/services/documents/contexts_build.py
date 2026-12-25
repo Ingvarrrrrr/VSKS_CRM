@@ -159,6 +159,7 @@ def build_base_context_part1(
             lambda _adv: {
                 "advance_event_groups": _adv["advance_event_groups"],
                 "advance_items_by_events_text": _adv["advance_items_by_events_text"],
+                "advance_items_by_events_and_kind_text": _adv["advance_items_by_events_and_kind_text"],
                 "items_description": _adv["advance_items_by_events_text"],
             }
         )(build_advance_events_context(p)),

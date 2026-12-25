@@ -53,46 +53,18 @@ def test_purchase_item_model_and_schema_have_event_id():
 def test_item_serializer_outputs_event_id_and_event_name():
     """_item_to_out отдаёт event_id и event_name как через карту, так и через relationship."""
     item_ns = SimpleNamespace(
-        id=10,
-        wish_item_id=None,
-        from_plan=False,
-        product_id=None,
-        product=None,
-        item_name="Маркер",
-        item_type="товар",
-        quantity=Decimal("2"),
-        unit="шт.",
-        unit_price=Decimal("100.00"),
-        total_price=Decimal("200.00"),
-        final_unit_price=None,
-        final_total=None,
-        planned_quantity=None,
-        planned_unit_price=None,
-        planned_total=None,
-        country_origin=None,
-        contractor_id=None,
-        contractor_inn=None,
-        contractor_name=None,
-        contractor=None,
-        match_confirmed=True,
-        receipt_id=None,
-        vat_rate=None,
-        vat_amount=None,
-        total_with_vat=None,
-        vat_on_top=None,
-        feo_planned_item_id=None,
-        feo_category_id=None,
-        over_plan=False,
-        needed_date=None,
-        accepted_name=None,
-        accepted_quantity=None,
-        accepted_unit=None,
-        tz_description=None,
-        extra_attrs={},
-        item_form=None,
-        split_column_key=None,
-        event_id=7,
-        event=SimpleNamespace(id=7, name="Слёт добровольцев"),
+        id=10, wish_item_id=None, from_plan=False, product_id=None, product=None,
+        item_name="Маркер", item_type="товар", quantity=Decimal("2"), unit="шт.",
+        unit_price=Decimal("100.00"), total_price=Decimal("200.00"),
+        final_unit_price=None, final_total=None, planned_quantity=None,
+        planned_unit_price=None, planned_total=None, country_origin=None,
+        contractor_id=None, contractor_inn=None, contractor_name=None, contractor=None,
+        match_confirmed=True, receipt_id=None, vat_rate=None, vat_amount=None,
+        total_with_vat=None, vat_on_top=None, feo_planned_item_id=None,
+        feo_category_id=None, over_plan=False, needed_date=None,
+        accepted_name=None, accepted_quantity=None, accepted_unit=None,
+        tz_description=None, extra_attrs={}, item_form=None, split_column_key=None,
+        event_id=7, event=SimpleNamespace(id=7, name="Слёт добровольцев"),
     )
     out_from_rel = _item_to_out(item_ns)
     assert out_from_rel.event_id == 7
@@ -105,7 +77,7 @@ def test_item_serializer_outputs_event_id_and_event_name():
 
 def test_advance_events_grouping_types_contractors_and_subtotals():
     """Группировка по 2 мероприятиям + «Без мероприятия» в конце, [Товар]/[Услуга],
-    полное наименование контрагента, подытоги и совпадение общего итога."""
+    разбивка goods/services, полное наименование контрагента и совпадение итогов."""
     assert resolve_advance_item_kind_label(None) == "Товар"
     assert resolve_advance_item_kind_label("товар") == "Товар"
     assert resolve_advance_item_kind_label("Услуга") == "Услуга"
@@ -113,117 +85,75 @@ def test_advance_events_grouping_types_contractors_and_subtotals():
 
     ev_a = SimpleNamespace(id=10, name="Всероссийский форум «Территория»")
     ev_b = SimpleNamespace(id=20, name="Региональный слёт")
-
-    ctr_a = SimpleNamespace(
-        id=1,
-        name="ООО «Комус»",
-        full_name="Общество с ограниченной ответственностью «Комус»",
-    )
-    ctr_b = SimpleNamespace(
-        id=2,
-        name="ИП Петров П.П.",
-        full_name="",  # фолбэк на name
-    )
+    ctr_a = SimpleNamespace(id=1, name="ООО «Комус»", full_name="Общество с ограниченной ответственностью «Комус»")
+    ctr_b = SimpleNamespace(id=2, name="ИП Петров П.П.", full_name="")
 
     items = [
-        # Без мероприятия — идёт первой в списке, но в группах должна оказаться В КОНЦЕ
         SimpleNamespace(
-            id=1,
-            item_name="Вода питьевая",
-            item_type=None,  # дефолт -> Товар
-            quantity=Decimal("10"),
-            unit="шт.",
-            unit_price=Decimal("50.00"),
-            total_price=Decimal("500.00"),
-            event_id=None,
-            event=None,
-            contractor_id=None,
-            contractor=None,
-            contractor_name="ООО «Аква-Сервис»",
-            product=None,
+            id=1, item_name="Вода питьевая", item_type=None,
+            quantity=Decimal("10"), unit="шт.", unit_price=Decimal("50.00"), total_price=Decimal("500.00"),
+            event_id=None, event=None, contractor_id=None, contractor=None,
+            contractor_name="ООО «Аква-Сервис»", product=None,
         ),
-        # Мероприятие А
         SimpleNamespace(
-            id=2,
-            item_name="Бумага офисная",
-            item_type="товар",
-            quantity=Decimal("5"),
-            unit="уп.",
-            unit_price=Decimal("400.00"),
-            total_price=Decimal("2000.00"),
-            event_id=10,
-            event=ev_a,
-            contractor_id=1,
-            contractor=ctr_a,
-            contractor_name=None,
-            product=None,
+            id=2, item_name="Бумага офисная", item_type="товар",
+            quantity=Decimal("5"), unit="уп.", unit_price=Decimal("400.00"), total_price=Decimal("2000.00"),
+            event_id=10, event=ev_a, contractor_id=1, contractor=ctr_a, contractor_name=None, product=None,
         ),
-        # Мероприятие Б
         SimpleNamespace(
-            id=3,
-            item_name="Аренда проектора",
-            item_type="услуга",
-            quantity=Decimal("1"),
-            unit="усл.",
-            unit_price=Decimal("3500.00"),
-            total_price=Decimal("3500.00"),
-            event_id=20,
-            event=ev_b,
-            contractor_id=2,
-            contractor=ctr_b,
-            contractor_name=None,
-            product=None,
+            id=3, item_name="Аренда проектора", item_type="услуга",
+            quantity=Decimal("1"), unit="усл.", unit_price=Decimal("3500.00"), total_price=Decimal("3500.00"),
+            event_id=20, event=ev_b, contractor_id=2, contractor=ctr_b, contractor_name=None, product=None,
         ),
-        # Ещё одна позиция в Мероприятие А
         SimpleNamespace(
-            id=4,
-            item_name="Трансфер участников",
-            item_type="услуга",
-            quantity=Decimal("2"),
-            unit="рейс",
-            unit_price=Decimal("1250.00"),
-            total_price=Decimal("2500.00"),
-            event_id=10,
-            event=ev_a,
-            contractor_id=None,
-            contractor=None,
-            contractor_name="Индивидуальный предприниматель Сидоров С.С.",
-            product=None,
+            id=4, item_name="Трансфер участников", item_type="услуга",
+            quantity=Decimal("2"), unit="рейс", unit_price=Decimal("1250.00"), total_price=Decimal("2500.00"),
+            event_id=10, event=ev_a, contractor_id=None, contractor=None,
+            contractor_name="Индивидуальный предприниматель Сидоров С.С.", product=None,
         ),
     ]
 
-    p = SimpleNamespace(
-        id=99,
-        purchase_method="advance",
-        event_id=None,
-        event=None,
-        items=items,
-    )
-
+    p = SimpleNamespace(id=99, purchase_method="advance", event_id=None, event=None, items=items)
     ctx = build_advance_events_context(p)
     groups = ctx["advance_event_groups"]
     assert len(groups) == 3
 
-    # Порядок: Мероприятие А, Мероприятие Б, «Без мероприятия» (в конце!)
     assert groups[0]["event_name"] == "Всероссийский форум «Территория»"
     assert groups[0]["is_no_event"] is False
     assert groups[0]["items_count"] == 2
     assert groups[0]["subtotal_numeric"] == 4500.0
     assert groups[0]["subtotal"] == "4 500,00"
+    assert len(groups[0]["goods"]) == 1
+    assert groups[0]["goods"][0]["num"] == 1
+    assert groups[0]["goods"][0]["name"] == "Бумага офисная"
+    assert groups[0]["goods_subtotal"] == "2 000,00"
+    assert "две тысячи" in groups[0]["goods_subtotal_words"]
+    assert len(groups[0]["services"]) == 1
+    assert groups[0]["services"][0]["num"] == 1
+    assert groups[0]["services"][0]["name"] == "Трансфер участников"
+    assert groups[0]["services_subtotal"] == "2 500,00"
+    assert "две тысячи пятьсот" in groups[0]["services_subtotal_words"]
 
     assert groups[1]["event_name"] == "Региональный слёт"
     assert groups[1]["is_no_event"] is False
     assert groups[1]["items_count"] == 1
     assert groups[1]["subtotal_numeric"] == 3500.0
     assert groups[1]["subtotal"] == "3 500,00"
+    assert groups[1]["goods"] == []
+    assert groups[1]["goods_subtotal"] == "0,00"
+    assert len(groups[1]["services"]) == 1
+    assert groups[1]["services_subtotal"] == "3 500,00"
 
     assert groups[2]["event_name"] == NO_EVENT_LABEL
     assert groups[2]["is_no_event"] is True
     assert groups[2]["items_count"] == 1
     assert groups[2]["subtotal_numeric"] == 500.0
     assert groups[2]["subtotal"] == "500,00"
+    assert len(groups[2]["goods"]) == 1
+    assert groups[2]["goods_subtotal"] == "500,00"
+    assert groups[2]["services"] == []
+    assert groups[2]["services_subtotal"] == "0,00"
 
-    # Проверка типов и полных имён контрагентов внутри групп
     assert groups[0]["items"][0]["type"] == "Товар"
     assert groups[0]["items"][0]["contractor_full_name"] == "Общество с ограниченной ответственностью «Комус»"
     assert groups[0]["items"][1]["type"] == "Услуга"
@@ -233,14 +163,12 @@ def test_advance_events_grouping_types_contractors_and_subtotals():
     assert groups[2]["items"][0]["type"] == "Товар"
     assert groups[2]["items"][0]["contractor_full_name"] == "ООО «Аква-Сервис»"
 
-    # Общий итог совпадает с суммой всех позиций
     expected_total = resolve_advance_items_total(p)
     assert expected_total == 8500.0
     assert sum(g["subtotal_numeric"] for g in groups) == expected_total
     assert ctx["advance_items_total_numeric"] == expected_total
     assert ctx["advance_items_total"] == "8 500,00"
 
-    # Текстовый блок
     text = ctx["advance_items_by_events_text"]
     assert "Мероприятие: Всероссийский форум «Территория»" in text
     assert "Мероприятие: Региональный слёт" in text
@@ -254,86 +182,44 @@ def test_advance_events_grouping_types_contractors_and_subtotals():
     assert "Итого по мероприятию «Региональный слёт»: 3 500,00 руб." in text
     assert "Общий итог: 8 500,00 руб." in text
 
+    kind_text = ctx["advance_items_by_events_and_kind_text"]
+    assert "Мероприятие: Всероссийский форум «Территория»" in kind_text
+    assert "  Товары:\n    1. Бумага офисная" in kind_text
+    assert "  Итого товары: 2 000,00 руб." in kind_text
+    assert "  Услуги:\n    1. Трансфер участников" in kind_text
+    assert "  Итого услуги: 2 500,00 руб." in kind_text
+    assert "Итого по мероприятию «Всероссийский форум «Территория»»: 4 500,00 руб." in kind_text
+    assert "Мероприятие: Региональный слёт" in kind_text
+    assert "  Итого услуги: 3 500,00 руб." in kind_text
+    assert NO_EVENT_LABEL in kind_text
+    assert "Общий итог: 8 500,00 руб." in kind_text
+
 
 def test_advance_context_fallback_to_purchase_event_and_db_batch_enrichment():
     """Фолбэк item.event_id or p.event_id + загрузка Event/Contractor в build_contract_items_and_receipts_context."""
     items = [
         SimpleNamespace(
-            id=11,
-            item_name="Флаг ВСКС",
-            item_type="товар",
-            quantity=Decimal("3"),
-            unit="шт.",
-            unit_price=Decimal("1000.00"),
-            total_price=Decimal("3000.00"),
-            event_id=None,  # берёт p.event_id=100
-            contractor_id=55,
-            contractor_name=None,
-            vat_on_top=None,
-            vat_rate=None,
-            item_form=None,
-            extra_attrs={},
-            product=None,
-            tz_description=None,
+            id=11, item_name="Флаг ВСКС", item_type="товар", quantity=Decimal("3"), unit="шт.",
+            unit_price=Decimal("1000.00"), total_price=Decimal("3000.00"), event_id=None, contractor_id=55,
+            contractor_name=None, vat_on_top=None, vat_rate=None, item_form=None, extra_attrs={}, product=None, tz_description=None,
         ),
         SimpleNamespace(
-            id=12,
-            item_name="Печать баннера",
-            item_type="услуга",
-            quantity=Decimal("1"),
-            unit="усл.",
-            unit_price=Decimal("2000.00"),
-            total_price=Decimal("2000.00"),
-            event_id=200,  # своё мероприятие
-            contractor_id=None,
-            contractor_name="ООО «Принт Про»",
-            vat_on_top=None,
-            vat_rate=None,
-            item_form=None,
-            extra_attrs={},
-            product=None,
-            tz_description=None,
+            id=12, item_name="Печать баннера", item_type="услуга", quantity=Decimal("1"), unit="усл.",
+            unit_price=Decimal("2000.00"), total_price=Decimal("2000.00"), event_id=200, contractor_id=None,
+            contractor_name="ООО «Принт Про»", vat_on_top=None, vat_rate=None, item_form=None, extra_attrs={}, product=None, tz_description=None,
         ),
     ]
     p = SimpleNamespace(
-        id=501,
-        purchase_number=501,
-        registry_number="РЕЕ-2026-00501",
-        purchase_method="advance",
-        subject="Авансовый отчёт",
-        status="draft",
-        purchase_basis="single_supplier",
-        purchase_contract_type="single",
-        contract_number=None,
-        contract_date=None,
-        execution_term=None,
-        execution_term_changed=None,
-        delivery_date=None,
-        country_origin=None,
-        payment_doc_number=None,
-        payment_doc_date=None,
-        payment_amount=None,
-        payment_federal=None,
-        acceptance_docs=[],
-        acceptance_doc_name=None,
-        acceptance_doc_number=None,
-        acceptance_doc_date=None,
-        acceptance_doc_amount=None,
-        contract_price=Decimal("5000.00"),
-        planned_total_price=Decimal("5000.00"),
-        total_nmck=Decimal("5000.00"),
-        price_increase=None,
-        feo_category=None,
-        contractor=None,
-        event_id=100,
-        vat_mode="uniform",
-        tz_vat_on_top=False,
-        contract_vat_on_top=False,
-        tz_duplicate_decisions=None,
-        description_mode="exact",
-        contract_form=None,
-        items=items,
-        contract_items=[],
+        id=501, purchase_number=501, registry_number="РЕЕ-2026-00501", purchase_method="advance",
+        subject="Авансовый отчёт", status="draft", purchase_basis="single_supplier", purchase_contract_type="single",
+        contract_number=None, contract_date=None, execution_term=None, execution_term_changed=None,
+        delivery_date=None, country_origin=None, payment_doc_number=None, payment_doc_date=None,
+        payment_amount=None, payment_federal=None, acceptance_docs=[], acceptance_doc_name=None,
+        acceptance_doc_number=None, acceptance_doc_date=None, acceptance_doc_amount=None,
+        contract_price=Decimal("5000.00"), planned_total_price=Decimal("5000.00"), total_nmck=Decimal("5000.00"),
+        price_increase=None, feo_category=None, contractor=None, event_id=100, vat_mode="uniform",
+        tz_vat_on_top=False, contract_vat_on_top=False, tz_duplicate_decisions=None,
+        description_mode="exact", contract_form=None, items=items, contract_items=[],
     )
 
     items_list = _build_items_list_from_purchase_items(p)
@@ -396,6 +282,9 @@ def test_advance_context_fallback_to_purchase_event_and_db_batch_enrichment():
     assert ctx["contract_items"][0]["event_name"] == "Мероприятие шапки"
     assert ctx["contract_items"][0]["contractor_full_name"] == "Общество с ограниченной ответственностью «Флагман»"
     assert ctx["items_description"] == ctx["advance_items_by_events_text"]
+    assert "Мероприятие: Мероприятие шапки" in ctx["advance_items_by_events_and_kind_text"]
+    assert "Итого товары: 3 000,00 руб." in ctx["advance_items_by_events_and_kind_text"]
+    assert "Итого услуги: 2 000,00 руб." in ctx["advance_items_by_events_and_kind_text"]
     assert "Мероприятие: Мероприятие шапки" in ctx["items_description"]
     assert "Общество с ограниченной ответственностью «Флагман»" in ctx["items_description"]
 
@@ -408,10 +297,12 @@ def test_advance_context_fallback_to_purchase_event_and_db_batch_enrichment():
     blanked = apply_blank_placeholders({
         "items_description": "",
         "advance_items_by_events_text": "",
+        "advance_items_by_events_and_kind_text": "",
         "items": [{"num": 1, "name": "Позиция", "event_name": "", "contractor_full_name": ""}],
     })
     assert blanked["items_description"] == ""
     assert blanked["advance_items_by_events_text"] == ""
+    assert blanked["advance_items_by_events_and_kind_text"] == ""
     assert blanked["items"][0]["event_name"] == ""
     assert blanked["items"][0]["contractor_full_name"] == ""
 
@@ -522,3 +413,43 @@ def test_service_note_advance_docx_renders_event_groups_types_and_full_contracto
     assert "Общество с ограниченной ответственностью «Интернет Решения»" in text_no_ev
     assert "Мероприятие:" not in text_no_ev
     assert "Без мероприятия" not in text_no_ev
+
+
+def test_advance_events_by_kind_no_events_and_template_metadata():
+    """Все позиции без мероприятия -> Товары/Услуги без заголовка мероприятия + наличие в TEMPLATE_VARIABLES и demo."""
+    from app.services.documents.template_preview_demo import build_demo_context
+    from app.services.documents.template_variables import TEMPLATE_VARIABLES
+
+    p = SimpleNamespace(
+        id=101, purchase_method="advance", event_id=None, event=None,
+        items=[
+            SimpleNamespace(id=1, item_name="Маркер", item_type="товар", quantity=Decimal("2"), unit="шт.",
+                            unit_price=Decimal("100.00"), total_price=Decimal("200.00"),
+                            event_id=None, event=None, contractor_id=None, contractor=None, contractor_name="ООО «А»", product=None),
+            SimpleNamespace(id=2, item_name="Доставка", item_type="услуга", quantity=Decimal("1"), unit="усл.",
+                            unit_price=Decimal("300.00"), total_price=Decimal("300.00"),
+                            event_id=None, event=None, contractor_id=None, contractor=None, contractor_name="ООО «Б»", product=None),
+        ],
+    )
+    adv = build_advance_events_context(p)
+    txt = adv["advance_items_by_events_and_kind_text"]
+    assert txt.startswith("Товары:\n  1. Маркер")
+    assert "Итого товары: 200,00 руб." in txt
+    assert "Услуги:\n  1. Доставка" in txt
+    assert "Итого услуги: 300,00 руб." in txt
+    assert "Итого по мероприятию" not in txt
+    assert "Общий итог: 500,00 руб." in txt
+
+    non_adv = build_advance_events_context(SimpleNamespace(id=102, purchase_method="single", items=[]))
+    assert non_adv["advance_items_by_events_and_kind_text"] == ""
+
+    vars_map = {v: desc for (v, desc, _, _) in TEMPLATE_VARIABLES if v}
+    assert "{{advance_items_by_events_and_kind_text}}" in vars_map
+    grp_desc = vars_map["{% for g in advance_event_groups %} ... {% endfor %}"]
+    for key in ("g.goods", "g.goods_subtotal", "g.services", "g.services_subtotal"):
+        assert key in grp_desc
+
+    demo_adv = build_demo_context("service_note_advance")
+    assert demo_adv["advance_items_by_events_and_kind_text"]
+    assert demo_adv["advance_event_groups"][0]["goods"] and demo_adv["advance_event_groups"][0]["services"]
+    assert build_demo_context("service_note_delivery")["advance_items_by_events_and_kind_text"] == ""

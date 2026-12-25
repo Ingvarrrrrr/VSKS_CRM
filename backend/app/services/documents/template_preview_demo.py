@@ -168,25 +168,56 @@ def build_demo_context(doc_type: str) -> dict[str, Any]:
         ctx["receipts_table"] = RECEIPTS_TABLE_MARKER
         ctx["receipts_list"] = RECEIPTS_LIST_MARKER
         ctx.setdefault("contractors_list", "ООО «Интернет Решения», ИП Иванов И.И.")
+        demo_goods = [
+            {
+                **demo_items[1],
+                "num": 1,
+                "name": "Оборудование для мероприятия",
+                "description": "Проектор и экран",
+                "type": "Товар",
+                "item_kind": "Товар",
+                "unit": "компл.",
+            }
+        ]
+        demo_services = [{**demo_items[0], "num": 1}]
         ctx["advance_event_groups"] = [
             {
                 "num": 1,
                 "event_id": 1,
                 "event_name": "Всероссийский слёт",
                 "is_no_event": False,
-                "items": demo_items,
-                "items_count": len(demo_items),
+                "items": [demo_services[0], {**demo_goods[0], "num": 2}],
+                "items_count": 2,
                 "subtotal": "130 000,00",
                 "subtotal_numeric": 130000.0,
                 "subtotal_words": "сто тридцать тысяч рублей 00 копеек",
+                "goods": demo_goods,
+                "goods_subtotal": "30 000,00",
+                "goods_subtotal_words": "тридцать тысяч рублей 00 копеек",
+                "services": demo_services,
+                "services_subtotal": "100 000,00",
+                "services_subtotal_words": "сто тысяч рублей 00 копеек",
             }
         ]
         ctx["advance_items_by_events_text"] = (
             "Мероприятие: Всероссийский слёт\n"
             "  1. [Услуга] Услуги мобильной связи — 10 шт. × 10 000,00 руб. = 100 000,00 руб. "
             "(Контрагент: Общество с ограниченной ответственностью «Интернет Решения»)\n"
-            "  2. [Услуга] Доступ к сети Интернет — 1 усл. × 30 000,00 руб. = 30 000,00 руб. "
+            "  2. [Товар] Оборудование для мероприятия — 1 компл. × 30 000,00 руб. = 30 000,00 руб. "
             "(Контрагент: Индивидуальный предприниматель Иванов Иван Иванович)\n"
+            "  Итого по мероприятию «Всероссийский слёт»: 130 000,00 руб.\n\n"
+            "Общий итог: 130 000,00 руб."
+        )
+        ctx["advance_items_by_events_and_kind_text"] = (
+            "Мероприятие: Всероссийский слёт\n"
+            "  Товары:\n"
+            "    1. Оборудование для мероприятия — 1 компл. × 30 000,00 руб. = 30 000,00 руб. "
+            "(Контрагент: Индивидуальный предприниматель Иванов Иван Иванович)\n"
+            "  Итого товары: 30 000,00 руб.\n"
+            "  Услуги:\n"
+            "    1. Услуги мобильной связи — 10 шт. × 10 000,00 руб. = 100 000,00 руб. "
+            "(Контрагент: Общество с ограниченной ответственностью «Интернет Решения»)\n"
+            "  Итого услуги: 100 000,00 руб.\n"
             "  Итого по мероприятию «Всероссийский слёт»: 130 000,00 руб.\n\n"
             "Общий итог: 130 000,00 руб."
         )
@@ -196,6 +227,7 @@ def build_demo_context(doc_type: str) -> dict[str, Any]:
         ctx["receipts_list"] = ""
         ctx["advance_event_groups"] = []
         ctx["advance_items_by_events_text"] = ""
+        ctx["advance_items_by_events_and_kind_text"] = ""
         ctx.setdefault("items_description", "")
 
     for key in ("receipts", "receipt_images", "receipts_small", "receipts_full", "receipt_pairs", "left_receipts", "right_receipts"):

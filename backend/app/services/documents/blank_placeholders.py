@@ -74,6 +74,7 @@ _NEVER_BLANK: frozenset[str] = frozenset({
     "receipts_list",
     "advance_event_groups",
     "advance_items_by_events_text",
+    "advance_items_by_events_and_kind_text",
     "items_description",
 })
 

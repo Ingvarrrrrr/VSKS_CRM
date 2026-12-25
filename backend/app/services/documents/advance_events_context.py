@@ -1,6 +1,7 @@
 """SSOT группировки позиций авансового отчёта по мероприятиям для документов (.docx).
 
-Формирует `advance_event_groups`, `advance_items_by_events_text` / `items_description`
+Формирует `advance_event_groups` (с разбивкой на `goods` и `services`),
+`advance_items_by_events_text`, `advance_items_by_events_and_kind_text` / `items_description`
 и обогащает `items` / `contract_items` полями `type`, `item_kind`, `event_id`,
 `event_name`, `contractor_name`, `contractor_full_name` при `purchase_method == 'advance'`.
 """
@@ -95,7 +96,13 @@ def enrich_advance_item_dict(
     return entry
 
 
-def _format_advance_item_line(idx: int, it: dict) -> str:
+def _format_advance_item_line(
+    idx: int,
+    it: dict,
+    *,
+    include_type: bool = True,
+    indent: str = "  ",
+) -> str:
     qty_str = (it.get("quantity") or "").strip()
     unit_str = (it.get("unit") or "").strip()
     unit_price_str = (it.get("unit_price") or "").strip()
@@ -109,15 +116,58 @@ def _format_advance_item_line(idx: int, it: dict) -> str:
         calc_part = f"{total_str} руб."
     contractor = (it.get("contractor_full_name") or "").strip()
     ctr_suffix = f" (Контрагент: {contractor})" if contractor else ""
-    return f"  {idx}. [{it['type']}] {it['name']} — {calc_part}{ctr_suffix}"
+    type_prefix = f"[{it['type']}] " if include_type else ""
+    return f"{indent}{idx}. {type_prefix}{it['name']} — {calc_part}{ctr_suffix}"
+
+
+def _format_event_kind_block(
+    ev_name: str,
+    is_no_event: bool,
+    goods: list[dict],
+    goods_subtotal: str,
+    services: list[dict],
+    services_subtotal: str,
+    subtotal_str: str,
+    *,
+    with_event_header: bool,
+) -> str:
+    """Форматирует блок одного мероприятия с разбивкой на «Товары» и «Услуги»."""
+    sub_indent = "  " if with_event_header else ""
+    item_indent = "    " if with_event_header else "  "
+    lines: list[str] = []
+    if with_event_header:
+        lines.append(NO_EVENT_LABEL if is_no_event else f"Мероприятие: {ev_name}")
+    for section_title, section_items, sec_subtotal, total_label in (
+        ("Товары:", goods, goods_subtotal, "Итого товары"),
+        ("Услуги:", services, services_subtotal, "Итого услуги"),
+    ):
+        if not section_items:
+            continue
+        lines.append(f"{sub_indent}{section_title}")
+        lines.extend(
+            _format_advance_item_line(idx, it, include_type=False, indent=item_indent)
+            for idx, it in enumerate(section_items, start=1)
+        )
+        lines.append(f"{sub_indent}{total_label}: {sec_subtotal} руб.")
+    if with_event_header:
+        lines.append(
+            f"  Итого ({NO_EVENT_LABEL}): {subtotal_str} руб."
+            if is_no_event
+            else f"  Итого по мероприятию «{ev_name}»: {subtotal_str} руб."
+        )
+    return "\n".join(lines)
 
 
 def build_advance_events_context(
     p: Any, *, event_names: Optional[dict[int, str]] = None, contractor_names: Optional[dict[int, str]] = None,
 ) -> dict[str, Any]:
-    """Чистая сборка `advance_event_groups` и `advance_items_by_events_text`."""
+    """Чистая сборка `advance_event_groups`, `advance_items_by_events_text` и `advance_items_by_events_and_kind_text`."""
     if getattr(p, "purchase_method", None) != "advance":
-        return {"advance_event_groups": [], "advance_items_by_events_text": ""}
+        return {
+            "advance_event_groups": [],
+            "advance_items_by_events_text": "",
+            "advance_items_by_events_and_kind_text": "",
+        }
 
     grouped_order: list[Any] = []
     grouped_meta: dict[Any, tuple[Optional[int], str, bool]] = {}
@@ -151,8 +201,12 @@ def build_advance_events_context(
     if None in grouped_items:
         grouped_order.append(None)
 
+    has_event_header = len(grouped_order) > 1 or (
+        len(grouped_order) == 1 and not grouped_meta[grouped_order[0]][2]
+    )
     groups: list[dict[str, Any]] = []
     text_blocks: list[str] = []
+    kind_text_blocks: list[str] = []
     total_val = 0.0
     for g_idx, g_key in enumerate(grouped_order, start=1):
         ev_id, ev_name, is_no_event = grouped_meta[g_key]
@@ -160,10 +214,24 @@ def build_advance_events_context(
         subtotal_val = sum(it["total_numeric"] for it in g_items)
         total_val += subtotal_val
         subtotal_str = _fmt_money(subtotal_val)
+
+        goods = [{**it, "num": idx} for idx, it in enumerate((it for it in g_items if it["type"] == "Товар"), start=1)]
+        services = [{**it, "num": idx} for idx, it in enumerate((it for it in g_items if it["type"] == "Услуга"), start=1)]
+        goods_subtotal_val = sum(it["total_numeric"] for it in goods)
+        services_subtotal_val = sum(it["total_numeric"] for it in services)
+        goods_subtotal_str = _fmt_money(goods_subtotal_val)
+        services_subtotal_str = _fmt_money(services_subtotal_val)
+
         groups.append({
             "num": g_idx, "event_id": ev_id, "event_name": ev_name, "is_no_event": is_no_event,
             "items": g_items, "items_count": len(g_items),
             "subtotal": subtotal_str, "subtotal_numeric": subtotal_val, "subtotal_words": _rubles_to_words(subtotal_val),
+            "goods": goods,
+            "goods_subtotal": goods_subtotal_str,
+            "goods_subtotal_words": _rubles_to_words(goods_subtotal_val),
+            "services": services,
+            "services_subtotal": services_subtotal_str,
+            "services_subtotal_words": _rubles_to_words(services_subtotal_val),
         })
         header = NO_EVENT_LABEL if is_no_event else f"Мероприятие: {ev_name}"
         lines = [header] + [_format_advance_item_line(idx, it) for idx, it in enumerate(g_items, start=1)]
@@ -173,12 +241,22 @@ def build_advance_events_context(
             else f"  Итого по мероприятию «{ev_name}»: {subtotal_str} руб."
         )
         text_blocks.append("\n".join(lines))
+        kind_text_blocks.append(_format_event_kind_block(
+            ev_name, is_no_event,
+            goods, goods_subtotal_str,
+            services, services_subtotal_str,
+            subtotal_str,
+            with_event_header=has_event_header,
+        ))
 
     if text_blocks:
-        text_blocks.append(f"Общий итог: {_fmt_money(total_val)} руб.")
+        total_line = f"Общий итог: {_fmt_money(total_val)} руб."
+        text_blocks.append(total_line)
+        kind_text_blocks.append(total_line)
     return {
         "advance_event_groups": groups,
         "advance_items_by_events_text": "\n\n".join(text_blocks),
+        "advance_items_by_events_and_kind_text": "\n\n".join(kind_text_blocks),
         "advance_items_total_numeric": total_val,
         "advance_items_total": _fmt_money(total_val),
     }
@@ -216,13 +294,19 @@ async def apply_advance_events_context(context: dict, p: Any, db: Any) -> dict[s
     if getattr(p, "purchase_method", None) != "advance":
         context["advance_event_groups"] = []
         context["advance_items_by_events_text"] = ""
+        context["advance_items_by_events_and_kind_text"] = ""
         context.setdefault("items_description", "")
-        return {"advance_event_groups": [], "advance_items_by_events_text": ""}
+        return {
+            "advance_event_groups": [],
+            "advance_items_by_events_text": "",
+            "advance_items_by_events_and_kind_text": "",
+        }
 
     event_names, contractor_names = await load_advance_event_and_contractor_maps(p, db)
     adv_ctx = build_advance_events_context(p, event_names=event_names, contractor_names=contractor_names)
     context["advance_event_groups"] = adv_ctx["advance_event_groups"]
     context["advance_items_by_events_text"] = adv_ctx["advance_items_by_events_text"]
+    context["advance_items_by_events_and_kind_text"] = adv_ctx["advance_items_by_events_and_kind_text"]
     context["items_description"] = adv_ctx["advance_items_by_events_text"]
 
     p_items = list(getattr(p, "items", None) or [])

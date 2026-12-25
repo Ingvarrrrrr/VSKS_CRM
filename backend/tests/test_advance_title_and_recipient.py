@@ -320,3 +320,63 @@ def test_finalize_response_advance_filename_includes_all_four_parts():
     long_decoded = unquote(long_headers["Content-Disposition"].split("filename*=UTF-8''", 1)[1])
     assert len(long_decoded) <= 150
     assert long_decoded.endswith("№04970.docx")
+
+
+@pytest.mark.asyncio
+async def test_unloaded_orm_purchase_does_not_trigger_missing_greenlet(monkeypatch):
+    """ORM Purchase с unloaded связью `items` (имитация AsyncSession) не падает MissingGreenlet."""
+    from sqlalchemy.exc import MissingGreenlet
+    from app.models.purchase import Purchase
+    from app.services.advance_companion_wish import create_advance_companion_wish
+    from app.services.advance_title import resolve_purchase_advance_amount
+    from app.services.documents.advance_amount import resolve_advance_items_total
+
+    p = Purchase(purchase_method="advance", subsidy_id=1)
+
+    def _boom(*_args, **_kwargs):
+        raise MissingGreenlet("greenlet_spawn has not been called; can't call await_only() here")
+
+    # Имитируем поведение AsyncSession при обращении к незагруженному Purchase.items
+    monkeypatch.setattr(Purchase, "items", property(_boom))
+
+    assert resolve_advance_items_total(p) is None
+    assert resolve_purchase_advance_amount(p) is None
+
+    # С заданным total_nmck сумма берётся из колонки, не трогая items
+    p_with_nmck = Purchase(purchase_method="advance", subsidy_id=1, total_nmck=Decimal("2500.00"))
+    assert resolve_purchase_advance_amount(p_with_nmck) == Decimal("2500.00")
+
+    # create_advance_companion_wish при estimated_price=None и непустых/пустых purchase_items не падает
+    class _FakeDb:
+        def __init__(self):
+            self._id = 100
+
+        async def execute(self, stmt):
+            sql = str(stmt).lower()
+            if "from subsidies" in sql:
+                return _FakeScalarResult(["ФАДМ 2026"])
+            if "from organizations" in sql:
+                return _FakeScalarResult([])
+            return _FakeScalarResult([])
+
+        async def get(self, model, pk):
+            if getattr(model, "__name__", "") == "Subsidy":
+                return SimpleNamespace(id=pk, org_id=1)
+            return SimpleNamespace(id=pk, full_name="Иванов Иван", username="ivanov", role="employee")
+
+        def add(self, obj):
+            return None
+
+        async def flush(self):
+            self._id += 1
+            return None
+
+    fake_db = _FakeDb()
+    p_fresh = Purchase(id=501, purchase_method="advance", subsidy_id=1, status="wishes", subject="Хозтовары")
+    items = [SimpleNamespace(id=1, item_name="Бумага", item_type="товар", quantity=2, unit="шт", unit_price=Decimal("150.00"), total_price=Decimal("300.00"), country_origin=None, product_id=None, feo_category_id=None, feo_planned_item_id=None, match_confirmed=False, over_plan=False, extra_attrs={})]
+    wish_with_items = await create_advance_companion_wish(fake_db, p_fresh, items, created_by=1, org_id=1)
+    assert "300,00 ₽" in wish_with_items.title
+
+    p_empty = Purchase(id=502, purchase_method="advance", subsidy_id=1, status="wishes", subject="Без позиций")
+    wish_empty = await create_advance_companion_wish(fake_db, p_empty, [], created_by=1, org_id=1)
+    assert "Без позиций" in wish_empty.title

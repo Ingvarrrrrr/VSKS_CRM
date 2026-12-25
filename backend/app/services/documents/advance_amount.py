@@ -34,11 +34,26 @@ def sum_advance_items(items) -> float:
     return sum(item_amount(it) for it in (items or []))
 
 
+def _get_loaded_items(p):
+    """Возвращает `p.items`, не вызывая lazy-load на незагруженной ORM-модели."""
+    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy.exc import NoInspectionAvailable
+    from sqlalchemy.orm.state import InstanceState
+
+    try:
+        state = sa_inspect(p)
+    except NoInspectionAvailable:
+        return getattr(p, "items", None)
+    if isinstance(state, InstanceState) and "items" in state.unloaded:
+        return None
+    return getattr(p, "items", None)
+
+
 def resolve_advance_items_total(p) -> Optional[float]:
     """Фактическая сумма оставшихся `p.items` для авансового отчёта (None если не-аванс или пусто)."""
     if getattr(p, "purchase_method", None) != "advance":
         return None
-    items = list(getattr(p, "items", None) or [])
+    items = list(_get_loaded_items(p) or [])
     if not items:
         return None
     return sum_advance_items(items)
@@ -75,7 +90,7 @@ def resolve_advance_acceptance_amount(
     if getattr(p, "purchase_method", None) != "advance":
         return None
 
-    items = list(getattr(p, "items", None) or [])
+    items = list(_get_loaded_items(p) or [])
     if not items:
         return None
 

@@ -393,79 +393,39 @@ async def test_recompute_regenerates_stale_receipt_png_without_duplicates(monkey
         content_hash="stale-hash",
     )
 
+    class _Res:
+        def __init__(self, rows): self._rows = rows
+        def scalar_one(self): return self._rows[0] if self._rows else 0
+        def scalar_one_or_none(self): return self._rows[0] if self._rows else None
+        def scalars(self): return self
+        def all(self): return list(self._rows)
+
     class _FakeDB:
         def __init__(self):
-            self.files = {700: old_pf}
-            self.deleted_files = []
-            self.next_id = 701
-            self.committed = False
-
+            self.files, self.deleted_files, self.next_id, self.committed = {700: old_pf}, [], 701, False
         async def get(self, model, pk):
-            if model is Purchase and pk == p.id:
-                return p
-            if model is PurchaseFile:
-                return self.files.get(pk)
-            return None
-
+            return p if (model is Purchase and pk == p.id) else (self.files.get(pk) if model is PurchaseFile else None)
         def add(self, obj):
             if isinstance(obj, PurchaseFile):
-                obj.id = self.next_id
-                self.next_id += 1
-                self.files[obj.id] = obj
-
+                obj.id = self.next_id; self.next_id += 1; self.files[obj.id] = obj
         async def delete(self, obj):
             if isinstance(obj, PurchaseFile):
-                self.files.pop(obj.id, None)
-                self.deleted_files.append(obj.id)
-
-        async def flush(self):
-            return None
-
-        async def commit(self):
-            self.committed = True
-
+                self.files.pop(obj.id, None); self.deleted_files.append(obj.id)
+        async def flush(self): return None
+        async def commit(self): self.committed = True
         async def execute(self, stmt):
             sql = str(stmt)
-
-            class _Res:
-                def __init__(self, rows):
-                    self._rows = rows
-
-                def scalar_one(self):
-                    return self._rows[0] if self._rows else 0
-
-                def scalar_one_or_none(self):
-                    return self._rows[0] if self._rows else None
-
-                def scalars(self):
-                    return self
-
-                def all(self):
-                    return list(self._rows)
-
-            if "count(" in sql.lower():
-                return _Res([1])
-            if "FROM purchase_receipts" in sql:
-                return _Res([rcpt])
+            if "count(" in sql.lower(): return _Res([1])
+            if "FROM purchase_receipts" in sql: return _Res([rcpt])
             if "FROM purchase_files" in sql:
-                params = stmt.compile().params
-                hash_param = next((v for k, v in params.items() if "content_hash" in k), None)
-                if hash_param is not None:
-                    return _Res([f for f in self.files.values() if f.content_hash == hash_param])
-                return _Res(list(self.files.values()))
+                hp = next((v for k, v in stmt.compile().params.items() if "content_hash" in k), None)
+                return _Res([f for f in self.files.values() if f.content_hash == hp] if hp is not None else list(self.files.values()))
             return _Res([])
 
-    async def _fake_hash(pid, db):
-        return "new-hash"
-
-    async def _fake_dedup(pid, db):
-        return {"deduplicated": 0}
-
-    async def _fake_sync_ci(pid, purchase, db):
-        return 0
-
-    async def _fake_recalc(db, purchase, **kwargs):
-        return None
+    async def _fake_hash(pid, db): return "new-hash"
+    async def _fake_dedup(pid, db): return {"deduplicated": 0}
+    async def _fake_sync_ci(pid, purchase, db): return 0
+    async def _fake_recalc(db, purchase, **kwargs): return None
 
     monkeypatch.setattr(rr_mod, "_compute_purchase_snapshot_hash", _fake_hash)
     monkeypatch.setattr(rr_mod, "_dedup_purchase_items_core", _fake_dedup)
@@ -475,15 +435,47 @@ async def test_recompute_regenerates_stale_receipt_png_without_duplicates(monkey
 
     db = _FakeDB()
     res = await rr_mod._recompute_from_receipts_core(p.id, db, force=True)
-
-    assert res["ok"] is True
-    assert res["acceptance_docs_added"] == 0
-    assert res["files_attached"] == 1
-    assert len(p.acceptance_docs) == 1
-    assert p.acceptance_docs[0]["file_id"] == 701
-    assert 700 in db.deleted_files
-    assert old_path.exists()
-    decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(
-        np.array(Image.open(old_path).convert("RGB"))[:, :, ::-1].copy()
-    )
+    assert res["ok"] is True and res["acceptance_docs_added"] == 0 and res["files_attached"] == 1
+    assert len(p.acceptance_docs) == 1 and p.acceptance_docs[0]["file_id"] == 701
+    assert 700 in db.deleted_files and old_path.exists()
+    decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(np.array(Image.open(old_path).convert("RGB"))[:, :, ::-1].copy())
     assert decoded == _build_qr_string(rcpt)
+
+
+def test_amounts_receipt_nds_2026_and_item_name_cr_cleanup():
+    """Поддержка блока ФФД 2026 `amountsReceiptNds.amountsNds` (nds=11/7/12) и очистка \\r/\\n в названиях."""
+    from app.services.receipts_parsing import _extract_items
+
+    payload = {
+        "ticket": {"document": {"receipt": {
+            "user": "АО «РТК»", "userInn": "7709356049", "operationType": 1, "fiscalDocumentFormatVer": 4,
+            "dateTime": "2026-09-23T18:44:00", "fiscalDriveNumber": "7380440801462129",
+            "fiscalDocumentNumber": 2454, "fiscalSign": 258211342, "totalSum": 180000, "ecashTotalSum": 180000, "nds0": 0,
+            "amountsReceiptNds": {"amountsNds": [{"nds": 11, "ndsSum": 27897}, {"nds": 7, "ndsSum": 411}, {"nds": 12, "ndsSum": 30180}]},
+            "items": [
+                {"name": "\rSIM МТС /РФ", "nds": 11, "price": 0, "quantity": 1, "sum": 0},
+                {"name": "\rТариф МТС\r\n\"Для ноутбука\"\n", "nds": 7, "price": 10000, "quantity": 1, "sum": 10000},
+            ],
+        }}}
+    }
+
+    parsed = _parse_fns_json_receipt(payload)
+    assert parsed["nds_sum"] == Decimal("584.88")
+    assert parsed["items"][0]["name"] == "SIM МТС /РФ" and parsed["items"][1]["name"] == 'Тариф МТС "Для ноутбука"'
+    extracted_items = _extract_items(payload)
+    assert extracted_items[0]["name"] == "SIM МТС /РФ" and extracted_items[1]["name"] == 'Тариф МТС "Для ноутбука"'
+
+    r = SimpleNamespace(id=777, raw_json=payload, **{k: v for k, v in parsed.items() if k != "items"})
+    ffd = extract_receipt_ffd_data(r)
+    assert ffd["vat_breakdown"] == [("Сумма НДС 22%", 278.97), ("Сумма НДС 5%", 4.11), ("Сумма НДС 22/122", 301.80)]
+    assert ffd["items"][0]["name"] == "SIM МТС /РФ" and ffd["items"][1]["name"] == 'Тариф МТС "Для ноутбука"'
+
+    png_bytes = _render_receipt_png(r)
+    assert len(png_bytes) > 1000
+    decoded_png, _, _ = cv2.QRCodeDetector().detectAndDecode(np.array(Image.open(BytesIO(png_bytes)).convert("RGB"))[:, :, ::-1].copy())
+    assert decoded_png == _build_qr_string(r)
+
+    pdf_text = fitz.open(stream=_render_receipt_pdf(r), filetype="pdf")[0].get_text()
+    assert "\r" not in pdf_text
+    for expected in ("SIM МТС /РФ", 'Тариф МТС "Для ноутбука"', "Сумма НДС 22%", "278.97", "Сумма НДС 5%", "4.11", "Сумма НДС 22/122", "301.80"):
+        assert expected in pdf_text

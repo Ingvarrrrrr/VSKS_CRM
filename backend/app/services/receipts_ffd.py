@@ -10,6 +10,7 @@ from app.services.receipts_ffd_constants import (  # noqa: F401
     FFD_VERSION_MAP,
     MEASURE_UNIT_RU,
     NDS_CODE_TO_RATE_STR,
+    NDS_CODE_TO_VAT_TOTAL_LABEL,
     NDS_LABEL_RU,
     OPERATION_TYPE_RU,
     PAYMENT_TYPE_RU,
@@ -19,10 +20,7 @@ from app.services.receipts_ffd_constants import (  # noqa: F401
     VAT_TAX_SUM_KEYS,
     VAT_TOTAL_FIELDS,
 )
-from app.services.receipts_qr import (
-    _build_qr_string_with_helpers,
-    _parse_qr_string_with_helpers,
-)
+from app.services.receipts_qr import _build_qr_string_with_helpers, _parse_qr_string_with_helpers
 
 
 def _clean_str(val: Any, max_len: int) -> str | None:
@@ -30,6 +28,37 @@ def _clean_str(val: Any, max_len: int) -> str | None:
         return None
     s = str(val).strip()
     return s[:max_len] if s else None
+
+
+def _clean_item_name(val: Any) -> str:
+    """Очищает наименование позиции чека от \\r/\\n/\\t по краям и внутри."""
+    if val is None:
+        return ""
+    s = re.sub(r"[\r\n\t]+", " ", str(val))
+    return re.sub(r" {2,}", " ", s).strip()
+
+
+def _extract_amounts_nds_entries(raw: dict) -> list[tuple[int | None, str, Decimal]]:
+    """Извлекает суммы НДС из блока ФФД 2026 `amountsReceiptNds.amountsNds`."""
+    if not isinstance(raw, dict):
+        return []
+    arn = raw.get("amountsReceiptNds")
+    entries = arn.get("amountsNds") if isinstance(arn, dict) else raw.get("amountsNds")
+    if not isinstance(entries, list):
+        return []
+    out: list[tuple[int | None, str, Decimal]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        code = _parse_int(entry.get("nds"))
+        amt = _smart_sum_to_rub(entry.get("ndsSum"))
+        if amt is None:
+            continue
+        label = NDS_CODE_TO_VAT_TOTAL_LABEL.get(code) or (
+            f"Сумма НДС (код {code})" if code is not None else "Сумма НДС"
+        )
+        out.append((code, label, amt))
+    return out
 
 
 def _clean_int_str(val: Any, max_len: int = 64, *, strip_spaces: bool = False) -> str | None:
@@ -315,7 +344,7 @@ def _items_for_render(r: Any) -> list[dict]:
             pay_type = _parse_int(it.get("paymentType"))
             out.append({
                 **it,
-                "name": str(it.get("name") or "").strip(),
+                "name": _clean_item_name(it.get("name")),
                 "quantity": float(it.get("quantity") or 1),
                 "price_rub": float(_smart_sum_to_rub(it.get("price")) or 0),
                 "sum_rub": float(_smart_sum_to_rub(it.get("sum")) or 0),
@@ -336,13 +365,11 @@ def _items_for_render(r: Any) -> list[dict]:
             vr = it.get("vat_rate")
             out.append({
                 **it,
-                "price_rub": float(it.get("price") or 0),
-                "sum_rub": float(it.get("sum") or 0),
-                "nds_sum_rub": None,
+                "name": _clean_item_name(it.get("name")),
+                "price_rub": float(it.get("price") or 0), "sum_rub": float(it.get("sum") or 0),
+                "nds_sum_rub": None, "unit": "",
                 "nds_label": f"НДС {vr}" if vr and vr != "Без НДС" else "НДС не облагается",
-                "product_type_label": "",
-                "payment_type_label": "",
-                "unit": "",
+                "product_type_label": "", "payment_type_label": "",
             })
     return out
 
@@ -383,12 +410,9 @@ def extract_receipt_ffd_data(r: Any) -> dict[str, Any]:
 
     ver_raw = raw.get("fiscalDocumentFormatVer")
     ver_int = _parse_int(ver_raw)
-    if ver_int in FFD_VERSION_MAP:
-        ffd_version = FFD_VERSION_MAP[ver_int]
-    elif isinstance(ver_raw, str) and ver_raw.strip() in ("1.0", "1.05", "1.1", "1.2"):
-        ffd_version = ver_raw.strip()
-    else:
-        ffd_version = None
+    ffd_version = FFD_VERSION_MAP.get(ver_int) or (
+        ver_raw.strip() if isinstance(ver_raw, str) and ver_raw.strip() in ("1.0", "1.05", "1.1", "1.2") else None
+    )
 
     dt = getattr(r, "receipt_datetime", None) or _parse_dt(raw.get("dateTime") or raw.get("receiptDateTime")) or qr_parsed.get("receipt_datetime")
     total_sum = _col_or_raw("total_sum", "totalSum", is_sum=True)
@@ -403,12 +427,19 @@ def extract_receipt_ffd_data(r: Any) -> dict[str, Any]:
             if amt is not None and amt > 0:
                 vat_breakdown.append((label, float(amt)))
 
+    amounts_nds_by_label: dict[str, Decimal] = {}
+    for _code, label, amt in _extract_amounts_nds_entries(raw):
+        if amt > 0:
+            amounts_nds_by_label[label] = amounts_nds_by_label.get(label, Decimal("0.00")) + amt
+    existing_vat_labels = {lbl for lbl, _ in vat_breakdown}
+    for label, amt in amounts_nds_by_label.items():
+        if label not in existing_vat_labels:
+            vat_breakdown.append((label, float(amt.quantize(Decimal("0.01")))))
+
     if not vat_breakdown:
         nds_sum_val = _col_or_raw("nds_sum", "ndsSum", is_sum=True)
         if nds_sum_val is not None:
-            vat_breakdown.append(
-                ("Сумма НДС", nds_sum_val) if nds_sum_val > 0 else ("НДС не облагается", float(total_sum or 0.0))
-            )
+            vat_breakdown.append(("Сумма НДС", nds_sum_val) if nds_sum_val > 0 else ("НДС не облагается", float(total_sum or 0.0)))
 
     tax_raw = getattr(r, "taxation_type", None)
     if tax_raw is None:
@@ -421,6 +452,9 @@ def extract_receipt_ffd_data(r: Any) -> dict[str, Any]:
     credit_dec = _smart_sum_to_rub(raw.get("creditSum"))
     provision_dec = _smart_sum_to_rub(raw.get("provisionSum"))
     internet_raw = raw.get("internetSign")
+
+    fn_raw = getattr(r, "fiscal_drive_number", None) or raw.get("fiscalDriveNumber") or raw.get("fn") or qr_parsed.get("fiscal_drive_number")
+    fp_raw = getattr(r, "fiscal_sign", None) or raw.get("fiscalSign") or raw.get("fiscalDocumentSign") or raw.get("fpd") or qr_parsed.get("fiscal_sign")
 
     return {
         "operation_type": op_code,
@@ -436,17 +470,9 @@ def extract_receipt_ffd_data(r: Any) -> dict[str, Any]:
         "vat_breakdown": vat_breakdown,
         "taxation_label": _format_taxation(_parse_int(tax_raw)),
         "kkt_reg_id": _clean_str(_col_or_raw("kkt_reg_id", "kktRegId", "kktNumber"), 64),
-        "fiscal_drive_number": _clean_int_str(
-            getattr(r, "fiscal_drive_number", None) or raw.get("fiscalDriveNumber") or raw.get("fn") or qr_parsed.get("fiscal_drive_number"),
-            64,
-            strip_spaces=True,
-        ),
+        "fiscal_drive_number": _clean_int_str(fn_raw, 64, strip_spaces=True),
         "fiscal_document_number": _parse_int(fd),
-        "fiscal_sign": _clean_int_str(
-            getattr(r, "fiscal_sign", None) or raw.get("fiscalSign") or raw.get("fiscalDocumentSign") or raw.get("fpd") or qr_parsed.get("fiscal_sign"),
-            32,
-            strip_spaces=True,
-        ),
+        "fiscal_sign": _clean_int_str(fp_raw, 32, strip_spaces=True),
         "seller_name": _clean_str(_col_or_raw("seller_name", "user", "sellerName"), 500),
         "seller_inn": _clean_str(_col_or_raw("seller_inn", "userInn", "sellerInn"), 20),
         "retail_place": _clean_str(_col_or_raw("retail_place", "retailPlace"), 500),

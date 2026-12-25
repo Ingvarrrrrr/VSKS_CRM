@@ -79,11 +79,18 @@ async def create_advance_companion_wish(
     """
     purchase_items = list(purchase_items)
 
+    from app.services.documents.advance_amount import sum_advance_items
+
     estimated_price = purchase.total_nmck if purchase.total_nmck is not None else purchase.contract_price
+    title_amount = (
+        estimated_price
+        if estimated_price is not None
+        else (sum_advance_items(purchase_items) if purchase_items else None)
+    )
     wish_title = await build_advance_wish_title(
         db,
         purchase,
-        amount=estimated_price,
+        amount=title_amount,
         number=(
             getattr(purchase, "registry_number", None)
             or getattr(purchase, "purchase_number", None)

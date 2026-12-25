@@ -14,7 +14,9 @@ from app.services.receipts_ffd import (  # noqa: F401
     VAT_TAX_SUM_KEYS,
     _build_qr_string,
     _clean_int_str,
+    _clean_item_name,
     _clean_str,
+    _extract_amounts_nds_entries,
     _extract_metadata,
     _extract_raw_qr_string,
     _get_raw_receipt,
@@ -47,6 +49,15 @@ def _compute_total_vat_from_receipt(r: dict, qr_total: Decimal | None = None) ->
             amt = _smart_sum_to_rub(val)
             if amt is not None:
                 vat_acc += amt
+    if has_any_vat_tag and vat_acc > Decimal("0.00"):
+        return vat_acc.quantize(Decimal("0.01"))
+    nds_entries = _extract_amounts_nds_entries(r)
+    if nds_entries:
+        nds_acc = sum(
+            (amt for code, _label, amt in nds_entries if code != 6),
+            Decimal("0.00"),
+        )
+        return nds_acc.quantize(Decimal("0.01"))
     if has_any_vat_tag:
         return vat_acc.quantize(Decimal("0.01"))
     if r.get("nds0") is not None or r.get("ndsNo") is not None:
@@ -71,7 +82,7 @@ def _parse_fns_json_receipt(raw: dict) -> dict:
         except Exception:
             qty = Decimal("1")
         items.append({
-            "name": str(it.get("name") or "").strip(),
+            "name": _clean_item_name(it.get("name")),
             "quantity": qty,
             "price": _smart_sum_to_rub(it.get("price")),
             "sum": _smart_sum_to_rub(it.get("sum")),
@@ -202,7 +213,7 @@ def _extract_items(raw) -> list:
             price_dec = _smart_sum_to_rub(it.get("price"))
             sum_dec = _smart_sum_to_rub(it.get("sum"))
             out.append({
-                "name": str(it.get("name") or "").strip(),
+                "name": _clean_item_name(it.get("name")),
                 "quantity": qty,
                 "qty": qty,
                 "price": float(price_dec) if price_dec is not None else 0.0,

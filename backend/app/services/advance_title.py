@@ -125,6 +125,52 @@ def format_advance_filename_part(
     return f"{trimmed_head}{sep}{short_num}" if trimmed_head else short_num
 
 
+_PURCHASE_AMOUNTS_ATTRS = (
+    "planned_total_price",
+    "contract_price",
+    "acceptance_docs",
+    "acceptance_doc_amount",
+    "payment_amount",
+    "purchase_contract_type",
+    "parent_purchase_id",
+    "status",
+    "payment_amount_declared",
+)
+
+
+def _safe_loaded_attr(obj: Any, attr: str) -> Any:
+    """Читает атрибут без триггера lazy-load на незагруженном/expired ORM-объекте."""
+    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy.exc import NoInspectionAvailable
+    from sqlalchemy.orm.state import InstanceState
+
+    try:
+        state = sa_inspect(obj)
+    except NoInspectionAvailable:
+        return getattr(obj, attr, None)
+    if isinstance(state, InstanceState) and attr in state.unloaded:
+        return None
+    return getattr(obj, attr, None)
+
+
+def _purchase_snapshot_for_amounts(purchase: Any) -> Any:
+    """Готовит безопасный объект для `purchase_amounts`, если среди колонок ORM есть unloaded."""
+    from types import SimpleNamespace
+    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy.exc import NoInspectionAvailable
+    from sqlalchemy.orm.state import InstanceState
+
+    try:
+        state = sa_inspect(purchase)
+    except NoInspectionAvailable:
+        return purchase
+    if not isinstance(state, InstanceState):
+        return purchase
+    if not any(attr in state.unloaded for attr in _PURCHASE_AMOUNTS_ATTRS):
+        return purchase
+    return SimpleNamespace(**{attr: _safe_loaded_attr(purchase, attr) for attr in _PURCHASE_AMOUNTS_ATTRS})
+
+
 def resolve_purchase_advance_amount(
     purchase: Any,
     *,
@@ -141,7 +187,7 @@ def resolve_purchase_advance_amount(
         return items_total
 
     for attr in ("total_nmck", "planned_total_price", "contract_price", "nmck"):
-        val = getattr(purchase, attr, None)
+        val = _safe_loaded_attr(purchase, attr)
         if val is not None:
             try:
                 if Decimal(str(val)) > 0:
@@ -151,7 +197,7 @@ def resolve_purchase_advance_amount(
 
     try:
         from app.services.purchase_amounts import purchase_amounts
-        eff = purchase_amounts(purchase).effective
+        eff = purchase_amounts(_purchase_snapshot_for_amounts(purchase)).effective
         if eff is not None and eff > 0:
             return eff
     except Exception:

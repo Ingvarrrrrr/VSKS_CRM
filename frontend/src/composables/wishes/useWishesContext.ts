@@ -93,8 +93,8 @@ export function wishRecipients(w: { assigned_to_name?: string | null; approver_n
   return (w.approver_names || []).map(shortName).join(' → ')
 }
 
-export function formatPrice(price: number) {
-  return price.toLocaleString('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 })
+export function formatPrice(price: number | string | null | undefined): string {
+  return formatMoney(price)
 }
 
 // Владелец, 2026-08-13: столбец «сумма заявки» на /wishes. Бэк батчем считает

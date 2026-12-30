@@ -67,6 +67,12 @@ export function codeCheckMeta(status: string | null | undefined): {
   if (status === 'code_mismatch') {
     return { color: 'warning', icon: 'mdi-alert', label: 'Код не совпадает' }
   }
+  if (status === 'plan_code_missing') {
+    return { color: 'amber-darken-2', icon: 'mdi-help-circle-outline', label: 'Без кода в плане' }
+  }
+  if (status === 'suspect_non_reconciled') {
+    return { color: 'error', icon: 'mdi-alert-octagram', label: 'Несверяемая статья!' }
+  }
   if (status === 'missing_in_statement') {
     return { color: 'info', icon: 'mdi-file-question-outline', label: 'Нет в выписке' }
   }

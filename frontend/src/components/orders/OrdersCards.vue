@@ -59,6 +59,7 @@
               >
                 <v-icon icon="mdi-alert-octagon" size="12" class="mr-1" />{{ ceilingBlockedChip(ceilingBadges.get(item.id)).text }}
               </v-chip>
+              <StatementArticleMismatchChip :mismatch="item.statement_article_mismatch" />
             </div>
             <div class="text-caption text-medium-emphasis">Контрагент</div>
             <div class="text-body-2 mb-1" style="overflow-wrap:anywhere">{{ item.contractor_name || '—' }}</div>
@@ -131,6 +132,7 @@ import {
 } from '@/composables/orders/ordersLabels'
 import type { Purchase } from '@/composables/orders/ordersTypes'
 import PurchaseStoppedBanner from '@/components/orders/PurchaseStoppedBanner.vue'
+import StatementArticleMismatchChip from '@/components/orders/StatementArticleMismatchChip.vue'
 import { useFundingSources } from '@/composables/subsidies/useFundingSources'
 
 const funding = useFundingSources()

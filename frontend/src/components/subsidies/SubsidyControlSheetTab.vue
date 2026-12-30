@@ -23,6 +23,14 @@
             Ошибки кода / 200↔300: {{ summary.code_mismatch_count }}
           </v-chip>
           <v-chip
+            v-if="(summary.plan_code_missing_count ?? 0) > 0"
+            size="small"
+            color="amber-darken-2"
+            variant="tonal"
+          >
+            Без кода в плане: {{ summary.plan_code_missing_count }}
+          </v-chip>
+          <v-chip
             size="small"
             :color="summary.missing_in_plan_count > 0 ? 'error' : 'grey'"
             variant="tonal"
@@ -145,6 +153,9 @@
                   <div class="text-caption text-truncate" style="max-width: 270px" :title="r.plan.contractor_name || r.plan.subject || ''">
                     {{ r.plan.contractor_name || r.plan.subject || '—' }}
                   </div>
+                  <div v-if="r.plan.feo_name" class="text-caption text-indigo-darken-2 font-weight-medium text-truncate" style="max-width: 270px" :title="r.plan.feo_name">
+                    {{ r.plan.feo_name }}
+                  </div>
                   <div class="d-flex align-center flex-wrap gap-1 mt-1">
                     <span class="font-weight-bold">{{ formatCurrency(r.plan.amount) }}</span>
                     <v-chip
@@ -227,18 +238,25 @@ import type { ControlSheetData, ControlSheetRow, ControlSheetRowStatus } from '@
 import { formatCurrency } from '@/composables/subsidies/format'
 import { codeCheckMeta, comparePaymentNumbers, fmtControlDate } from '@/utils/paymentNumberSort'
 
-type FilterKey = 'all' | 'discrepancies' | 'missing_in_plan' | 'missing_in_statement' | 'code_errors'
+type FilterKey = 'all' | 'discrepancies' | 'missing_in_plan' | 'missing_in_statement' | 'code_errors' | 'plan_code_missing'
 
 const props = defineProps<{
   controlSheet: ControlSheetData | null | undefined
+  initialFilter?: FilterKey
 }>()
 
 const emit = defineEmits<{
   (e: 'match', bankPaymentId: number): void
 }>()
 
-const activeFilter = ref<FilterKey>('all')
+const activeFilter = ref<FilterKey>(props.initialFilter ?? 'all')
 const search = ref('')
+
+function setFilter(key: FilterKey) {
+  activeFilter.value = key
+}
+
+defineExpose({ setFilter })
 
 const summary = computed(() => props.controlSheet?.summary ?? {
   statement_count: 0,
@@ -283,8 +301,20 @@ const filterOptions = computed(() => {
       key: 'code_errors' as FilterKey,
       label: 'Ошибки кода / 200↔300',
       color: 'deep-orange',
-      count: rows.filter(r => r.code_check_status === 'code_mismatch' || r.code_check_status === 'kind_mismatch').length,
+      count: rows.filter(r =>
+        r.code_check_status === 'code_mismatch'
+        || r.code_check_status === 'kind_mismatch'
+        || r.code_check_status === 'suspect_non_reconciled',
+      ).length,
     },
+    ...(((summary.value.plan_code_missing_count ?? 0) > 0 || rows.some(r => r.code_check_status === 'plan_code_missing'))
+      ? [{
+          key: 'plan_code_missing' as FilterKey,
+          label: 'Без кода в плане',
+          color: 'amber-darken-2',
+          count: rows.filter(r => r.code_check_status === 'plan_code_missing').length,
+        }]
+      : []),
   ]
 })
 
@@ -297,7 +327,13 @@ const filteredRows = computed(() => {
   } else if (activeFilter.value === 'missing_in_statement') {
     list = list.filter(r => r.status === 'missing_in_statement')
   } else if (activeFilter.value === 'code_errors') {
-    list = list.filter(r => r.code_check_status === 'code_mismatch' || r.code_check_status === 'kind_mismatch')
+    list = list.filter(r =>
+      r.code_check_status === 'code_mismatch'
+      || r.code_check_status === 'kind_mismatch'
+      || r.code_check_status === 'suspect_non_reconciled',
+    )
+  } else if (activeFilter.value === 'plan_code_missing') {
+    list = list.filter(r => r.code_check_status === 'plan_code_missing')
   }
 
   const q = search.value?.trim().toLowerCase()
@@ -314,6 +350,7 @@ const filteredRows = computed(() => {
         r.plan?.contractor_name || '',
         r.plan?.subject || '',
         r.plan?.code || '',
+        r.plan?.feo_name || '',
         r.code_check_message || '',
         ...(r.issues || []),
       ].join(' ').toLowerCase()

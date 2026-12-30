@@ -188,6 +188,7 @@
               <li v-for="mi in (item.feo_mismatch_items || [])" :key="mi.item_id">{{ mi.message }}</li>
             </ul>
           </v-tooltip>
+          <StatementArticleMismatchChip :mismatch="item.statement_article_mismatch" />
         </div>
       </template>
 
@@ -376,6 +377,7 @@ import {
 import type { Purchase } from '@/composables/orders/ordersTypes'
 import type { FilterValue } from '@/composables/useColumnConfig'
 import PurchaseStoppedBanner from '@/components/orders/PurchaseStoppedBanner.vue'
+import StatementArticleMismatchChip from '@/components/orders/StatementArticleMismatchChip.vue'
 import OrdersExpandedItems from '@/components/orders/OrdersExpandedItems.vue'
 import { useFundingSources } from '@/composables/subsidies/useFundingSources'
 import { useOrdersTableMarks } from '@/components/orders/useOrdersTableMarks'

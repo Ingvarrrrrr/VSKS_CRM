@@ -153,7 +153,10 @@ export function useWishColumnMenu(options: {
       w.registry_number, ...((w.purchases || []).map(p => p.registry_number)),
     ]
     const sum = wishItemsTotal(w)
-    if (sum != null) parts.push(String(Math.round(sum)))
+    if (sum != null) {
+      const fixed = sum.toFixed(2)
+      parts.push(fixed, fixed.replace('.', ','), String(Math.round(sum)))
+    }
     return normalizeSearchText(parts.filter(Boolean).join(' '))
   }
   function applySearch(rows: Wish[]): Wish[] {

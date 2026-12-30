@@ -6066,6 +6066,26 @@ const doSave = async (adminOverride: boolean): Promise<boolean> => {
       if (updated.contract_number) form.contract_number = updated.contract_number
       if (updated.purchase_number) form.purchase_number = updated.purchase_number
       if (updated.framework_seq != null) form.framework_seq = updated.framework_seq
+      // Если сервер удалил чеки с полностью обнулёнными позициями в авансовом —
+      // убираем их позиции и связанные строки договора из локального состояния
+      // ДО синхронизации id и replaceAllContractItems, чтобы не воскресить их.
+      const deletedReceiptIds: number[] = Array.isArray(updated.deleted_receipt_ids)
+        ? updated.deleted_receipt_ids
+        : []
+      if (deletedReceiptIds.length > 0) {
+        const deletedReceiptSet = new Set<number>(deletedReceiptIds)
+        const removedItemIds = new Set<number>()
+        for (const it of items.value) {
+          if (it.receipt_id != null && deletedReceiptSet.has(it.receipt_id) && (it as any).id != null) {
+            removedItemIds.add((it as any).id)
+          }
+        }
+        items.value = items.value.filter(i => !(i.receipt_id != null && deletedReceiptSet.has(i.receipt_id)))
+        contractItemsState.value = contractItemsState.value.filter(
+          ci => !(ci.source_item_id != null && removedItemIds.has(ci.source_item_id)),
+        )
+        receipts.value = receipts.value.filter(r => !deletedReceiptSet.has(r.id))
+      }
       // Синхронизируем id созданных/пересозданных позиций ТЗ и обновляем снимок для
       // ensureItemsSavedForCopy, чтобы повторный перенос не считал позиции грязными.
       if (Array.isArray(updated.items)) {
@@ -6120,11 +6140,14 @@ const doSave = async (adminOverride: boolean): Promise<boolean> => {
           console.warn('[contract_items save]', ciErr)
         }
       }
+      const deletedReceiptsSuffix = deletedReceiptIds.length
+        ? ` (удалено чеков с нулевыми позициями: ${deletedReceiptIds.length})`
+        : ''
       if (form.vehicle_id) {
         const vOpt = vehicleOptions.value.find(v => v.id === form.vehicle_id)
-        showSnack(vOpt ? `Сохранено. Закупка связана с ${vOpt.label}` : 'Сохранено')
+        showSnack((vOpt ? `Сохранено. Закупка связана с ${vOpt.label}` : 'Сохранено') + deletedReceiptsSuffix)
       } else {
-        showSnack('Сохранено')
+        showSnack('Сохранено' + deletedReceiptsSuffix)
       }
       // Позиции сохранены (items — часть payload PUT выше) — перечитать
       // строки ТЗ с сервера, дубли/группы могли измениться.

@@ -46,7 +46,9 @@ from app.services.documents.stages_receipts import build_contract_items_and_rece
 from app.services.receipt_sync import (
     cleanup_orphaned_check_files,
     delete_receipt_cascade,
+    is_purchase_item_zeroed,
     prune_orphaned_receipts_after_items_change,
+    zeroed_receipt_ids_from_items,
 )
 
 
@@ -66,6 +68,8 @@ def _make_sqlite_sync_session(purchase: Purchase, receipts: list, files: list, i
             id INTEGER PRIMARY KEY,
             purchase_id INTEGER NOT NULL,
             item_name TEXT NOT NULL,
+            quantity NUMERIC,
+            unit_price NUMERIC,
             total_price NUMERIC,
             receipt_id INTEGER REFERENCES purchase_receipts(id) ON DELETE SET NULL,
             feo_planned_item_id INTEGER
@@ -103,8 +107,15 @@ def _make_sqlite_sync_session(purchase: Purchase, receipts: list, files: list, i
         ],
     )
     conn.executemany(
-        "INSERT INTO purchase_items (id, purchase_id, item_name, total_price, receipt_id, feo_planned_item_id) VALUES (?, ?, ?, ?, ?, ?)",
-        [(it["id"], purchase.id, it["item_name"], it["total_price"], it["receipt_id"], None) for it in items],
+        "INSERT INTO purchase_items (id, purchase_id, item_name, quantity, unit_price, total_price, receipt_id, feo_planned_item_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                it["id"], purchase.id, it["item_name"],
+                it.get("quantity"), it.get("unit_price"),
+                it["total_price"], it["receipt_id"], None,
+            )
+            for it in items
+        ],
     )
     conn.executemany(
         "INSERT INTO contract_items (id, purchase_id, source_item_id, total) VALUES (?, ?, ?, ?)",
@@ -512,4 +523,165 @@ def test_prune_orphaned_receipts_deletes_only_emptied_previously_linked_receipts
     assert [d["receipt_id"] for d in p.acceptance_docs] == [2, 3]
     assert p.planned_total_price == Decimal("1000.00")
     assert p.contract_price == Decimal("1000.00")
+    conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 5) Обнуление всех позиций чека в авансовом отчёте → удаление чека и позиций
+# ---------------------------------------------------------------------------
+
+def test_is_purchase_item_zeroed_and_zeroed_receipt_ids_from_items():
+    from app.schemas.purchases import PurchaseItemCreate
+
+    assert is_purchase_item_zeroed(PurchaseItemCreate(item_name="A", quantity=Decimal("0"), unit_price=Decimal("100"), total_price=Decimal("0"), receipt_id=1))
+    assert is_purchase_item_zeroed(PurchaseItemCreate(item_name="B", quantity=Decimal("2"), unit_price=Decimal("0"), total_price=Decimal("0"), receipt_id=1))
+    assert is_purchase_item_zeroed(PurchaseItemCreate(item_name="C", quantity=Decimal("2"), unit_price=Decimal("50"), total_price=Decimal("0"), receipt_id=1))
+    assert is_purchase_item_zeroed({"quantity": None, "unit_price": None, "total_price": None})
+    assert not is_purchase_item_zeroed(PurchaseItemCreate(item_name="D", quantity=Decimal("1"), unit_price=Decimal("100"), total_price=Decimal("100"), receipt_id=2))
+    assert not is_purchase_item_zeroed({"quantity": None, "unit_price": None, "total_price": Decimal("250.00")})
+
+    batch = [
+        PurchaseItemCreate(item_name="R1-A", quantity=Decimal("0"), unit_price=Decimal("100"), total_price=Decimal("0"), receipt_id=1),
+        PurchaseItemCreate(item_name="R1-B", quantity=Decimal("2"), unit_price=Decimal("0"), total_price=Decimal("0"), receipt_id=1),
+        PurchaseItemCreate(item_name="R2-A", quantity=Decimal("0"), unit_price=Decimal("100"), total_price=Decimal("0"), receipt_id=2),
+        PurchaseItemCreate(item_name="R2-B", quantity=Decimal("1"), unit_price=Decimal("500"), total_price=Decimal("500"), receipt_id=2),
+        PurchaseItemCreate(item_name="Manual", quantity=Decimal("0"), unit_price=Decimal("0"), total_price=Decimal("0"), receipt_id=None),
+    ]
+    assert zeroed_receipt_ids_from_items(batch) == {1}
+
+
+def test_prune_orphaned_receipts_deletes_zeroed_receipt_and_its_items_in_advance(tmp_path):
+    f1 = tmp_path / "check_201.png"
+    f2 = tmp_path / "check_202.png"
+    f3 = tmp_path / "check_203.png"
+    for fp in (f1, f2, f3):
+        fp.write_bytes(b"png")
+
+    p = Purchase(
+        id=5030,
+        status="wishes",
+        purchase_method="advance",
+        planned_total_price=Decimal("1300.00"),
+        total_nmck=Decimal("1300.00"),
+        nmck=Decimal("1300.00"),
+        contract_price=Decimal("1300.00"),
+        acceptance_docs=[
+            {"type": "Чек", "number": "201", "amount": 500.0, "receipt_id": 1, "file_id": 11},
+            {"type": "Чек", "number": "202", "amount": 500.0, "receipt_id": 2, "file_id": 12},
+            {"type": "Чек", "number": "203", "amount": 300.0, "receipt_id": 3, "file_id": 13},
+        ],
+    )
+    r1 = PurchaseReceipt(id=1, purchase_id=5030, fiscal_document_number=201, total_sum=Decimal("500.00"))
+    r2 = PurchaseReceipt(id=2, purchase_id=5030, fiscal_document_number=202, total_sum=Decimal("500.00"))
+    r3 = PurchaseReceipt(id=3, purchase_id=5030, fiscal_document_number=203, total_sum=Decimal("300.00"))
+    pf1 = PurchaseFile(id=11, purchase_id=5030, filename="check_201.png", filepath=str(f1), file_type="acceptance_doc")
+    pf2 = PurchaseFile(id=12, purchase_id=5030, filename="check_202.png", filepath=str(f2), file_type="acceptance_doc")
+    pf3 = PurchaseFile(id=13, purchase_id=5030, filename="check_203.png", filepath=str(f3), file_type="acceptance_doc")
+
+    # Чек 1: обе позиции приравнены к нулю (кол-во=0 и цена=0) → удалить и чек 1, и обе его позиции.
+    # Чек 2: одна позиция обнулена, вторая ненулевая (500 ₽) → чек 2 остаётся!
+    # Чек 3: ненулевая позиция (300 ₽) → чек 3 остаётся.
+    items = [
+        {"id": 101, "item_name": "Поз 1А", "quantity": 0, "unit_price": 300.0, "total_price": 0.0, "receipt_id": 1},
+        {"id": 102, "item_name": "Поз 1Б", "quantity": 2, "unit_price": 0.0, "total_price": 0.0, "receipt_id": 1},
+        {"id": 103, "item_name": "Поз 2А", "quantity": 0, "unit_price": 100.0, "total_price": 0.0, "receipt_id": 2},
+        {"id": 104, "item_name": "Поз 2Б", "quantity": 1, "unit_price": 500.0, "total_price": 500.0, "receipt_id": 2},
+        {"id": 105, "item_name": "Поз 3", "quantity": 1, "unit_price": 300.0, "total_price": 300.0, "receipt_id": 3},
+    ]
+    cis = [
+        {"id": 201, "source_item_id": 101, "total": 0.0},
+        {"id": 202, "source_item_id": 102, "total": 0.0},
+        {"id": 203, "source_item_id": 103, "total": 0.0},
+        {"id": 204, "source_item_id": 104, "total": 500.0},
+        {"id": 205, "source_item_id": 105, "total": 300.0},
+    ]
+    db, conn, receipts_by_id, _ = _make_sqlite_sync_session(p, [r1, r2, r3], [pf1, pf2, pf3], items, cis)
+
+    deleted_ids = asyncio.run(prune_orphaned_receipts_after_items_change(db, p, {1, 2, 3}))
+
+    assert deleted_ids == [1]
+    assert 1 not in receipts_by_id
+    assert 2 in receipts_by_id
+    assert 3 in receipts_by_id
+    assert conn.execute("SELECT id, receipt_id FROM purchase_items ORDER BY id").fetchall() == [
+        (103, 2), (104, 2), (105, 3),
+    ]
+    assert conn.execute("SELECT id, source_item_id FROM contract_items ORDER BY id").fetchall() == [
+        (203, 103), (204, 104), (205, 105),
+    ]
+    assert not f1.exists() and f2.exists() and f3.exists()
+    assert [d["receipt_id"] for d in p.acceptance_docs] == [2, 3]
+    assert p.planned_total_price == Decimal("800.00")
+    assert p.total_nmck == Decimal("800.00")
+    assert p.contract_price == Decimal("800.00")
+    conn.close()
+
+
+def test_prune_orphaned_receipts_deletes_last_zeroed_receipt_and_resets_advance_money(tmp_path):
+    f1 = tmp_path / "check_301.png"
+    f1.write_bytes(b"png")
+
+    p = Purchase(
+        id=5031,
+        status="wishes",
+        purchase_method="advance",
+        planned_total_price=Decimal("400.00"),
+        total_nmck=Decimal("400.00"),
+        nmck=Decimal("400.00"),
+        contract_price=Decimal("400.00"),
+        planned_quantity=2,
+        acceptance_docs=[
+            {"type": "Чек", "number": "301", "amount": 400.0, "receipt_id": 1, "file_id": 11},
+        ],
+    )
+    r1 = PurchaseReceipt(id=1, purchase_id=5031, fiscal_document_number=301, total_sum=Decimal("400.00"))
+    pf1 = PurchaseFile(id=11, purchase_id=5031, filename="check_301.png", filepath=str(f1), file_type="acceptance_doc")
+    items = [
+        {"id": 101, "item_name": "Поз 1", "quantity": 0, "unit_price": 200.0, "total_price": 0.0, "receipt_id": 1},
+    ]
+    cis = [
+        {"id": 201, "source_item_id": 101, "total": 0.0},
+    ]
+    db, conn, receipts_by_id, _ = _make_sqlite_sync_session(p, [r1], [pf1], items, cis)
+
+    deleted_ids = asyncio.run(prune_orphaned_receipts_after_items_change(db, p, {1}))
+
+    assert deleted_ids == [1]
+    assert receipts_by_id == {}
+    assert conn.execute("SELECT id FROM purchase_items").fetchall() == []
+    assert conn.execute("SELECT id FROM contract_items").fetchall() == []
+    assert not f1.exists()
+    assert p.acceptance_docs == []
+    assert p.planned_total_price == Decimal("0")
+    assert p.total_nmck == Decimal("0")
+    assert p.contract_price is None
+    assert p.planned_quantity == 0
+    conn.close()
+
+
+def test_prune_orphaned_receipts_keeps_zeroed_items_for_non_advance(tmp_path):
+    f1 = tmp_path / "check_401.png"
+    f1.write_bytes(b"png")
+
+    p = Purchase(
+        id=5032,
+        status="wishes",
+        purchase_method="single",
+        planned_total_price=Decimal("0"),
+        total_nmck=Decimal("0"),
+        nmck=Decimal("0"),
+    )
+    r1 = PurchaseReceipt(id=1, purchase_id=5032, fiscal_document_number=401, total_sum=Decimal("100.00"))
+    pf1 = PurchaseFile(id=11, purchase_id=5032, filename="check_401.png", filepath=str(f1), file_type="acceptance_doc")
+    items = [
+        {"id": 101, "item_name": "Поз 1", "quantity": 0, "unit_price": 100.0, "total_price": 0.0, "receipt_id": 1},
+    ]
+    db, conn, receipts_by_id, _ = _make_sqlite_sync_session(p, [r1], [pf1], items)
+
+    deleted_ids = asyncio.run(prune_orphaned_receipts_after_items_change(db, p, {1}))
+
+    assert deleted_ids == []
+    assert 1 in receipts_by_id
+    assert conn.execute("SELECT id FROM purchase_items").fetchall() == [(101,)]
+    assert f1.exists()
     conn.close()

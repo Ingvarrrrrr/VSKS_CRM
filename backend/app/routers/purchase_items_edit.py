@@ -736,43 +736,11 @@ async def patch_purchase_item(
                     wi.feo_category_id = it.feo_category_id
                     wi.feo_planned_item_id = it.feo_planned_item_id
     await db.flush()
-    await _recalc_purchase_totals(p, db)
-    if p and p.subsidy_id:
-        await _create_plan_graph_version(subsidy_id=p.subsidy_id, db=db, user=current_user, note=f"Авто-версия: изменение позиций закупки #{p.purchase_number or p.id}")
-    # Шаг 2 «план ≠ факт»: admin_override обошёл заморозку ТЗ на объявленной
-    # закупке — фиксируем в EntityChange, чтобы правка была видна в истории.
-    if body.admin_override and current_user.role in ADMIN_ROLES and p.status in TZ_FROZEN_STATUSES:
-        try:
-            from app.models.entity_change import EntityChange as _EC
-            if _old_qty is not None and str(_old_qty) != str(it.quantity):
-                db.add(_EC(
-                    entity_type='purchase_item', entity_id=it.id, field_name='quantity',
-                    old_value=str(_old_qty), new_value=str(it.quantity),
-                    changed_by_id=current_user.id,
-                    changed_by_name=getattr(current_user, 'full_name', None) or current_user.username,
-                ))
-            if _old_price is not None and str(_old_price) != str(it.unit_price):
-                db.add(_EC(
-                    entity_type='purchase_item', entity_id=it.id, field_name='unit_price',
-                    old_value=str(_old_price), new_value=str(it.unit_price),
-                    changed_by_id=current_user.id,
-                    changed_by_name=getattr(current_user, 'full_name', None) or current_user.username,
-                ))
-        except Exception as _exc:
-            import logging as _log
-            _log.getLogger(__name__).warning("entity_change record failed for purchase_item admin_override: %s", _exc)
-    # Владелец 09.11.2026, ложный 409 на закупке 4882: контроль жёсткого потолка
-    # субсидии по итогам изменения позиции закупки.
-    if _ceiling_before is not None and getattr(p, "subsidy_id", None):
-        from app.services.subsidy_ceiling import assert_ceiling_not_worsened
-        await assert_ceiling_not_worsened(db, p.subsidy_id, _ceiling_before)
-
-    await db.commit()
     _item_event_name = None
     if getattr(it, "event_id", None):
         _ev_out = await db.get(Event, it.event_id)
         _item_event_name = _ev_out.name if _ev_out else None
-    return {
+    _response_payload = {
         "ok": True, "item_id": it.id, "item_name": it.item_name,
         "tz_description": it.tz_description,
         "quantity": float(it.quantity or 0), "unit": it.unit,
@@ -799,6 +767,74 @@ async def patch_purchase_item(
         # см. assert_no_unapproved_excess (feo_plan.py) и комментарий у вызовов выше.
         "excess_warnings": _excess_warnings,
     }
+    _pruned_receipt_ids: list[int] = []
+    if (
+        _is_advance_item
+        and getattr(it, "receipt_id", None) is not None
+        and (_qty_set or _price_set or _vat_on_top_set or _extra_attrs_set or _item_form_set)
+    ):
+        _rcpt_id_for_prune = it.receipt_id
+        _rcpt_wish_item_ids: list[int] = []
+        if p.wish_id:
+            _rcpt_wish_item_ids = list((await db.execute(
+                select(PurchaseItem.wish_item_id).where(
+                    PurchaseItem.purchase_id == pid,
+                    PurchaseItem.receipt_id == _rcpt_id_for_prune,
+                    PurchaseItem.wish_item_id.is_not(None),
+                )
+            )).scalars().all())
+        from app.services.receipt_sync import prune_orphaned_receipts_after_items_change
+        _pruned_receipt_ids = await prune_orphaned_receipts_after_items_change(db, p, {_rcpt_id_for_prune})
+        if _pruned_receipt_ids:
+            _response_payload["deleted_receipt_ids"] = _pruned_receipt_ids
+            _response_payload["item_deleted"] = True
+            if p.wish_id and _rcpt_wish_item_ids:
+                from sqlalchemy import delete as _del_wi
+                from app.models.wish import Wish as _WishSyncDel
+                from app.models.wish_item import WishItem as _WishItemDel
+                await db.execute(
+                    _del_wi(_WishItemDel).where(
+                        _WishItemDel.wish_id == p.wish_id,
+                        _WishItemDel.id.in_(_rcpt_wish_item_ids),
+                    )
+                )
+                _wish_obj = await db.get(_WishSyncDel, p.wish_id)
+                if _wish_obj and getattr(_wish_obj, "source", None) == "advance_report":
+                    _wish_obj.estimated_price = p.planned_total_price
+    if not _pruned_receipt_ids:
+        await _recalc_purchase_totals(p, db)
+    if p and p.subsidy_id:
+        await _create_plan_graph_version(subsidy_id=p.subsidy_id, db=db, user=current_user, note=f"Авто-версия: изменение позиций закупки #{p.purchase_number or p.id}")
+    # Шаг 2 «план ≠ факт»: admin_override обошёл заморозку ТЗ на объявленной
+    # закупке — фиксируем в EntityChange, чтобы правка была видна в истории.
+    if body.admin_override and current_user.role in ADMIN_ROLES and p.status in TZ_FROZEN_STATUSES:
+        try:
+            from app.models.entity_change import EntityChange as _EC
+            if _old_qty is not None and str(_old_qty) != str(_response_payload["quantity"]):
+                db.add(_EC(
+                    entity_type='purchase_item', entity_id=_response_payload["item_id"], field_name='quantity',
+                    old_value=str(_old_qty), new_value=str(_response_payload["quantity"]),
+                    changed_by_id=current_user.id,
+                    changed_by_name=getattr(current_user, 'full_name', None) or current_user.username,
+                ))
+            if _old_price is not None and str(_old_price) != str(_response_payload["unit_price"]):
+                db.add(_EC(
+                    entity_type='purchase_item', entity_id=_response_payload["item_id"], field_name='unit_price',
+                    old_value=str(_old_price), new_value=str(_response_payload["unit_price"]),
+                    changed_by_id=current_user.id,
+                    changed_by_name=getattr(current_user, 'full_name', None) or current_user.username,
+                ))
+        except Exception as _exc:
+            import logging as _log
+            _log.getLogger(__name__).warning("entity_change record failed for purchase_item admin_override: %s", _exc)
+    # Владелец 09.11.2026, ложный 409 на закупке 4882: контроль жёсткого потолка
+    # субсидии по итогам изменения позиции закупки.
+    if _ceiling_before is not None and getattr(p, "subsidy_id", None):
+        from app.services.subsidy_ceiling import assert_ceiling_not_worsened
+        await assert_ceiling_not_worsened(db, p.subsidy_id, _ceiling_before)
+
+    await db.commit()
+    return _response_payload
 
 
 class _ItemSplitPart(BaseModel):

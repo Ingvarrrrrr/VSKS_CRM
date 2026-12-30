@@ -209,6 +209,14 @@ def test_check_statement_code_and_kind_all_statuses():
     assert "0200032" in res_code_err["code_check_message"]
     assert "0200099" in res_code_err["code_check_message"]
 
+    # plan_code_missing (statement has code 200/0200032, purchase has no treasury_code or FeoCategory.code)
+    feo_no_code = FeoCategory(id=9, subsidy_id=1, parent_id=None, level=1, name="Прочие услуги", code=None)
+    p_no_code = Purchase(id=5, subsidy_id=1, item_type="услуга", treasury_code=None, feo_category_id=9)
+    res_missing = check_statement_code_and_kind(bp_200, [p_no_code], feo_map={9: feo_no_code})
+    assert res_missing["code_check_status"] == "plan_code_missing"
+    assert res_missing["plan_feo_name"] == "Прочие услуги"
+    assert "200" in res_missing["code_check_message"]
+
 
 # ---------------------------------------------------------------------------
 # 3. Двусторонняя сверка build_control_sheet, build_statement_sheet и Excel

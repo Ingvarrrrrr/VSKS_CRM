@@ -221,6 +221,42 @@
       Где взять деньги
     </v-btn>
   </v-alert>
+  <!-- Несоответствие статьи расходов: план ФЭО vs выписка Scroller -->
+  <v-alert
+    v-if="isEdit && purchaseData?.statement_article_mismatch"
+    type="error"
+    variant="tonal"
+    density="compact"
+    class="mb-3"
+    icon="mdi-alert-decagram"
+  >
+    <div class="font-weight-bold mb-1">
+      Несоответствие статьи расходов ({{ purchaseData.statement_article_mismatch.status === 'kind_mismatch' ? '200 ↔ 300' : 'код статьи' }})
+      <template v-if="(purchaseData.statement_article_mismatch.mismatch_count ?? 0) > 1">
+        · {{ purchaseData.statement_article_mismatch.mismatch_count }} п/п
+      </template>
+    </div>
+    <div class="text-body-2">{{ purchaseData.statement_article_mismatch.message }}</div>
+    <div class="text-caption mt-1">
+      <b>План ФЭО:</b>
+      {{ purchaseData.statement_article_mismatch.plan_code || 'не указан' }}
+      <template v-if="purchaseData.statement_article_mismatch.plan_feo_name">
+        — {{ purchaseData.statement_article_mismatch.plan_feo_name }}
+      </template>
+      ·
+      <b>Выписка Scroller:</b>
+      {{ purchaseData.statement_article_mismatch.statement_code_short || purchaseData.statement_article_mismatch.statement_code || '—' }}
+      <template v-if="purchaseData.statement_article_mismatch.statement_expense_name">
+        — {{ purchaseData.statement_article_mismatch.statement_expense_name }}
+      </template>
+      <template v-if="purchaseData.statement_article_mismatch.payment_number">
+        · П/п №{{ purchaseData.statement_article_mismatch.payment_number }}
+        <template v-if="purchaseData.statement_article_mismatch.payment_date">
+          от {{ fmtControlDate(purchaseData.statement_article_mismatch.payment_date) }}
+        </template>
+      </template>
+    </div>
+  </v-alert>
   <div v-if="isEdit && purchaseData?.wish_id" class="text-caption text-medium-emphasis mb-3 d-flex align-center ga-1 flex-wrap">
     <v-icon size="14" icon="mdi-file-document-outline" />
     <span>Создана из заявки №{{ purchaseData.wish_id }}{{ purchaseData.wish_title ? ` «${purchaseData.wish_title}»` : '' }}</span>
@@ -255,6 +291,7 @@ import {
   stopButtonLabelFor, stopButtonIconFor, stopButtonTooltipFor,
 } from '@/composables/orders/ordersLabels'
 import { formatMoney } from '@/utils/formatMoney'
+import { fmtControlDate } from '@/utils/paymentNumberSort'
 import { useFundingSources } from '@/composables/subsidies/useFundingSources'
 
 interface Props {

@@ -617,6 +617,7 @@ class PurchaseOut(PurchaseCreate):
     # app.services.purchase_ceiling_block.
     ceiling_blocked: bool = False
     ceiling_over_amount: Optional[Decimal] = None
+    statement_article_mismatch: Optional[dict] = None
     model_config = {"from_attributes": True}
 
     @model_validator(mode='after')

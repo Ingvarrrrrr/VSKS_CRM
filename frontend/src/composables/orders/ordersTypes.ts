@@ -17,6 +17,19 @@ export interface PurchaseItem {
 export interface Subsidy { id: number; name: string; year: number }
 export interface Contractor { id: number; name: string; inn?: string }
 
+export interface StatementArticleMismatch {
+  status: 'code_mismatch' | 'kind_mismatch'
+  statement_code: string | null
+  statement_code_short: string | null
+  statement_expense_name?: string | null
+  plan_code: string | null
+  plan_feo_name: string | null
+  payment_number?: string | null
+  payment_date?: string | null
+  message: string
+  mismatch_count?: number
+}
+
 export interface Purchase {
   id: number
   purchase_number?: number
@@ -112,6 +125,7 @@ export interface Purchase {
   // feo_excess) — см. app.routers.purchases._compute_purchase_feo_mismatch.
   feo_mismatch?: boolean
   feo_mismatch_items?: { item_id: number; item_name: string; message: string; reason: string }[]
+  statement_article_mismatch?: StatementArticleMismatch | null
   // ПРАВИЛО №6 (2026-09-05/06): единый расчёт суммы закупки — см.
   // backend/app/services/purchase_amounts.py. Optional/null — защита на
   // случай, если конкретный ответ бэкенда его не проставил.

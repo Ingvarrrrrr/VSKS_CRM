@@ -502,6 +502,8 @@ async def list_purchases(
     # (app.services.purchase_economy, batch на всю страницу, без N+1).
     from app.services.purchase_economy import purchase_economy_bulk as _purchase_economy_bulk_list
     _economy_map_list = await _purchase_economy_bulk_list(db, purchase_ids) if purchase_ids else {}
+    from app.services.article_mismatch_check import build_purchase_statement_mismatches as _build_stmt_mismatches
+    _statement_mismatch_map = await _build_stmt_mismatches(db, purchases) if purchases else {}
 
     result_rows = []
     for p in purchases:
@@ -511,6 +513,7 @@ async def list_purchases(
             feo_mismatch_map=_feo_mismatch_map, amounts_map=_amounts_map, contract=p.contract,
             tz_waived_by_map=tz_waived_by_map, sn_map=sn_map,
             economy_map=_economy_map_list, subsidy_sandbox_map=subsidy_sandbox_map,
+            statement_article_mismatch_map=_statement_mismatch_map,
             # Перф (21.10.2026, п.3): реестр не показывает описание позиции —
             # не сериализуем тяжёлые текстовые поля (product_description/
             # product_description_44fz/effective_tz_description). Карточка
@@ -832,6 +835,9 @@ async def get_purchase(pid: int, db: AsyncSession = Depends(get_db), current_use
         from app.services.purchase_file_receipts import load_receipt_meta_for_purchase
         _receipt_file_meta_map = await load_receipt_meta_for_purchase(db, p.id, p.files, purchase=p)
 
+    from app.services.article_mismatch_check import build_purchase_statement_mismatches as _build_stmt_mismatches
+    _single_statement_mismatch_map = await _build_stmt_mismatches(db, [p])
+
     out = _purchase_to_full(
         p, contractors, subsidies, allocations=allocations, contractor_inns=contractor_inns_single,
         ru_map=single_ru_map, su_map=single_su_map,
@@ -843,6 +849,7 @@ async def get_purchase(pid: int, db: AsyncSession = Depends(get_db), current_use
         subsidy_sandbox_map=subsidy_sandbox_map_single,
         economy_map=_single_economy_map,
         receipt_file_meta_map=_receipt_file_meta_map,
+        statement_article_mismatch_map=_single_statement_mismatch_map,
     )
     # phase26-m: populate framework_contract_total for single purchase view
     if p.contract_id and p.purchase_contract_type in ('framework_cumulative', 'framework_with_amount'):
@@ -1194,6 +1201,19 @@ async def update_purchase(
         await assert_subsidy_approved_for_binding(db, _alloc.subsidy_id)
 
     items_data = data.items or []
+    _is_adv_for_zero = (
+        data.purchase_method == "advance"
+        or getattr(p, "purchase_method", None) == "advance"
+    )
+    _zeroed_receipt_ids: set[int] = set()
+    if _is_adv_for_zero and items_data:
+        from app.services.receipt_sync import zeroed_receipt_ids_from_items
+        _zeroed_receipt_ids = zeroed_receipt_ids_from_items(items_data)
+        if _zeroed_receipt_ids:
+            items_data = [
+                it for it in items_data
+                if getattr(it, "receipt_id", None) not in _zeroed_receipt_ids
+            ]
 
     # Владелец (2026-09-20, добивка): PUT заменяет ВСЕ позиции закупки —
     # тот же замок «категория позиции берётся из плана», что и в точечном
@@ -1205,7 +1225,10 @@ async def update_purchase(
     from app.routers.purchase_items_edit import assert_items_feo_category_matches_planned_items
     await assert_items_feo_category_matches_planned_items(items_data, db)
 
-    items_sum = sum((i.total_price or Decimal("0")) for i in items_data) or data.nmck
+    if _zeroed_receipt_ids and not items_data:
+        items_sum = Decimal("0")
+    else:
+        items_sum = sum((i.total_price or Decimal("0")) for i in items_data) or data.nmck
 
     # Phase 28 B4: validate assigned_user_id on PUT
     if data.assigned_user_id is not None and data.assigned_user_id != 0:
@@ -1554,9 +1577,14 @@ async def update_purchase(
     # рвёт ContractItem.source_item_id (FK ON DELETE SET NULL). Снимок
     # нужен, чтобы после вставки сопоставить старые/новые id и восстановить
     # связь через relink_contract_items(id_map=...) ниже.
+    _removed_receipt_old_pi_ids = {
+        it.id for it in p.items
+        if getattr(it, "receipt_id", None) in _zeroed_receipt_ids and getattr(it, "id", None) is not None
+    }
     _old_items_snapshot = [
         (it.id, it.item_name, it.quantity, it.unit_price)
         for it in sorted(p.items, key=lambda x: x.id)
+        if it.id not in _removed_receipt_old_pi_ids
     ]
     # Владелец (14.10.2026): from_plan — НЕ патчится с фронта (ПРАВИЛО памяти
     # «новое поле — три места»), PUT восстанавливает его из СТАРОЙ строки по
@@ -1583,6 +1611,14 @@ async def update_purchase(
     # ниже (по КАЖДОЙ строке) видит НОВУЮ форму — см. комментарий у create_purchase.
 
     # Replace items (auto-link to catalog via fuzzy match if product_id missing)
+    if _removed_receipt_old_pi_ids:
+        from app.models.contract_item import ContractItem as _ContractItemDel
+        await db.execute(
+            delete(_ContractItemDel).where(
+                _ContractItemDel.purchase_id == pid,
+                _ContractItemDel.source_item_id.in_(_removed_receipt_old_pi_ids),
+            )
+        )
     await db.execute(delete(PurchaseItem).where(PurchaseItem.purchase_id == pid))
     # ПРАВИЛО №6 (группа D5, QA-находка): см. комментарий у create_purchase —
     # тот же обход set_item_contractor через PurchaseItem(**d) есть и на PUT.
@@ -1719,9 +1755,11 @@ async def update_purchase(
             "relink_contract_items: восстановлено %d связей source_item_id для закупки #%s (update_purchase)",
             _relinked_count, pid,
         )
-    if _old_linked_receipt_ids:
+    _pruned_receipt_ids_put: list[int] = []
+    _receipt_ids_to_prune = _old_linked_receipt_ids | _zeroed_receipt_ids
+    if _receipt_ids_to_prune:
         from app.services.receipt_sync import prune_orphaned_receipts_after_items_change
-        await prune_orphaned_receipts_after_items_change(db, p, _old_linked_receipt_ids)
+        _pruned_receipt_ids_put = await prune_orphaned_receipts_after_items_change(db, p, _receipt_ids_to_prune)
     # Владелец (14.10.2026): from_plan СТАРОЙ строки побеждает то, что пришло
     # с клиентом (см. _old_from_plan_by_id выше) — тот же id_map, второй
     # матчер не заводим. Несопоставленные (действительно новые) позиции
@@ -2004,6 +2042,8 @@ async def update_purchase(
         base["excess_warnings"] = _excess_warnings
     if _contract_fields_ignored:
         base["contract_fields_ignored"] = _contract_fields_ignored
+    if _pruned_receipt_ids_put:
+        base["deleted_receipt_ids"] = _pruned_receipt_ids_put
     # Контракт API (PLAN.md шаг 3, п. D, ревью 02.10.2026): `economy` — расчёт
     # (app.services.purchase_economy), не голая колонка БД (та больше не пишется).
     from app.services.purchase_economy import purchase_economy_bulk as _economy_bulk_update

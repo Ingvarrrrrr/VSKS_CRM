@@ -13,7 +13,7 @@ import logging
 import os
 import re
 from decimal import Decimal
-from typing import Iterable, Optional, Sequence, Set
+from typing import Any, Iterable, Optional, Sequence, Set
 
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -221,22 +221,99 @@ async def delete_receipt_cascade(
     return filepaths
 
 
+def _item_field(item: object, name: str) -> Any:
+    return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
+
+
+def is_purchase_item_zeroed(item: object) -> bool:
+    """Возвращает True, если позиция приравнена к нулю
+    (quantity <= 0, или unit_price <= 0, или total_price <= 0,
+    или все три числовых поля не заданы).
+    """
+    qty = _item_field(item, "quantity")
+    price = _item_field(item, "unit_price")
+    total = _item_field(item, "total_price")
+    if total is None:
+        total = _item_field(item, "total")
+
+    qty_d = Decimal(str(qty)) if qty is not None else None
+    price_d = Decimal(str(price)) if price is not None else None
+    total_d = Decimal(str(total)) if total is not None else None
+
+    if qty_d is not None and qty_d <= Decimal("0"):
+        return True
+    if price_d is not None and price_d <= Decimal("0"):
+        return True
+    if total_d is not None and total_d <= Decimal("0"):
+        return True
+    if qty_d is None and price_d is None and total_d is None:
+        return True
+    return False
+
+
+def zeroed_receipt_ids_from_items(items: Iterable[object]) -> Set[int]:
+    """Возвращает receipt_id, у которых все позиции в `items` приравнены к нулю."""
+    by_receipt: dict[int, list[object]] = {}
+    for it in (items or ()):
+        rid = _item_field(it, "receipt_id")
+        if rid is None:
+            continue
+        try:
+            rid_int = int(rid)
+        except (TypeError, ValueError):
+            continue
+        by_receipt.setdefault(rid_int, []).append(it)
+    return {
+        rid
+        for rid, grp in by_receipt.items()
+        if grp and all(is_purchase_item_zeroed(it) for it in grp)
+    }
+
+
 async def prune_orphaned_receipts_after_items_change(
     db: AsyncSession,
     purchase: Optional[Purchase],
     previously_linked_receipt_ids: Iterable[Optional[int]],
 ) -> list[int]:
-    """Удаляет чеки из `previously_linked_receipt_ids`, у которых в закупке не осталось позиций."""
+    """Удаляет чеки из `previously_linked_receipt_ids`, у которых в закупке не
+    осталось позиций (или в авансовом отчёте все их позиции приравнены к нулю).
+    """
     pid = getattr(purchase, "id", None)
     prev_ids = {int(rid) for rid in (previously_linked_receipt_ids or ()) if rid is not None}
     if not pid or not prev_ids:
         return []
-    still_linked = set(
-        int(r) for r in (await db.execute(
-            select(PurchaseItem.receipt_id).where(PurchaseItem.purchase_id == pid, PurchaseItem.receipt_id.in_(prev_ids)).distinct()
-        )).scalars().all() if r is not None
-    )
-    orphaned_ids = sorted(prev_ids - still_linked)
+    is_advance = getattr(purchase, "purchase_method", None) == "advance"
+    if is_advance:
+        rows = (await db.execute(
+            select(
+                PurchaseItem.receipt_id,
+                PurchaseItem.quantity,
+                PurchaseItem.unit_price,
+                PurchaseItem.total_price,
+            ).where(PurchaseItem.purchase_id == pid, PurchaseItem.receipt_id.in_(prev_ids))
+        )).all()
+        items_by_receipt: dict[int, list[dict]] = {}
+        for rid, qty, price, total in rows:
+            if rid is None:
+                continue
+            items_by_receipt.setdefault(int(rid), []).append({
+                "quantity": qty,
+                "unit_price": price,
+                "total_price": total,
+            })
+        orphaned_ids = sorted(
+            rid
+            for rid in prev_ids
+            if rid not in items_by_receipt
+            or (items_by_receipt[rid] and all(is_purchase_item_zeroed(it) for it in items_by_receipt[rid]))
+        )
+    else:
+        still_linked = set(
+            int(r) for r in (await db.execute(
+                select(PurchaseItem.receipt_id).where(PurchaseItem.purchase_id == pid, PurchaseItem.receipt_id.in_(prev_ids)).distinct()
+            )).scalars().all() if r is not None
+        )
+        orphaned_ids = sorted(prev_ids - still_linked)
     if not orphaned_ids:
         return []
     orphaned_receipts = (await db.execute(

@@ -162,6 +162,7 @@ def _purchase_to_full(
     ceiling_map: dict | None = None, light_items: bool = False,
     receipt_file_meta_map: dict | None = None,
     event_names: dict | None = None,
+    statement_article_mismatch_map: dict | None = None,
 ) -> PurchaseOutFull:
     # Ленивый импорт — избежать цикла на уровне модуля: purchases.py (ядро)
     # импортирует _purchase_to_full ОТСЮДА, поэтому этот модуль не может
@@ -332,6 +333,7 @@ def _purchase_to_full(
         # дешевле проверять всегда, чем прятать за флагом.
         feo_mismatch=_mismatch.get("feo_mismatch", False),
         feo_mismatch_items=_mismatch.get("feo_mismatch_items", []),
+        statement_article_mismatch=(statement_article_mismatch_map or {}).get(p.id),
         # Владелец (2026-09-03): фронту нужно отличать рамочную ГОЛОВУ
         # (согласование необходимости договора — ApprovalPanel в спец-режиме)
         # от дочерних закупок внутри того же рамочного контракта (те

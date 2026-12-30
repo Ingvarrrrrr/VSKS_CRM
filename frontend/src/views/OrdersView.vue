@@ -112,7 +112,7 @@
       {{ hiddenStatusBanner }}
     </v-alert>
 
-    <!-- Table / Cards toggle -->
+    <!-- Table / Editorial / Cards toggle -->
     <OrdersTable
       v-if="effectiveView === 'table'"
       :headers="tableHeaders"
@@ -128,6 +128,29 @@
       :apply-sort="applySort"
       :set-filter="setFilter"
       :toggle-visible="toggleVisible"
+      :dup-group-for="dupGroupFor"
+      :is-admin="isAdmin"
+      :transitioning="transitioning"
+      :link-task-id="linkTaskId"
+      :status-items="statusItems"
+      @transition="doTransition"
+      @force-status="doForceStatus"
+      @link-task="doLinkTask"
+      @delete-one="confirmDeleteOne"
+      @open-files="item => filesViewerRef?.open(item)"
+      @stop-purchase="stopAction.openStop"
+      @resume-purchase="stopAction.openResume"
+    />
+
+    <!-- Editorial view -->
+    <OrdersEditorialTable
+      v-else-if="effectiveView === 'editorial'"
+      :items="filteredOrdersWithRowNum"
+      :ceiling-badges="ceilingBadges"
+      :loading="loading"
+      v-model:selected-orders="selectedOrders"
+      :get-sort-by="getSortBy"
+      :apply-sort="applySort"
       :dup-group-for="dupGroupFor"
       :is-admin="isAdmin"
       :transitioning="transitioning"
@@ -213,6 +236,7 @@ import ColumnConfigDialog from '@/components/ColumnConfigDialog.vue'
 import OrdersToolbar from '@/components/orders/OrdersToolbar.vue'
 import OrdersFilterBar from '@/components/orders/OrdersFilterBar.vue'
 import OrdersTable from '@/components/orders/OrdersTable.vue'
+import OrdersEditorialTable from '@/components/orders/OrdersEditorialTable.vue'
 import OrdersCards from '@/components/orders/OrdersCards.vue'
 import OrdersDeleteDialog from '@/components/orders/OrdersDeleteDialog.vue'
 import OrdersGuardDialog from '@/components/orders/OrdersGuardDialog.vue'
@@ -244,9 +268,13 @@ const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-// View mode toggle (table ↔ cards)
+// View mode toggle (table ↔ cards ↔ editorial)
 const { mobile } = useDisplay()
-const viewMode = ref<'table' | 'cards'>((localStorage.getItem('orders_view_mode') as 'table' | 'cards') || 'table')
+type OrdersViewMode = 'table' | 'cards' | 'editorial'
+const savedViewMode = localStorage.getItem('orders_view_mode')
+const viewMode = ref<OrdersViewMode>(
+  savedViewMode === 'cards' || savedViewMode === 'editorial' ? savedViewMode : 'table'
+)
 watch(viewMode, v => localStorage.setItem('orders_view_mode', v))
 const effectiveView = computed(() => (mobile.value ? 'cards' : viewMode.value))
 const userRole = computed(() => authStore.userRole || localStorage.getItem('user_role') || '')

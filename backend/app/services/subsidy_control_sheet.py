@@ -37,6 +37,7 @@ from app.services.subsidy_control_code_check import (  # noqa: F401
     extract_bp_expense_codes,
     normalize_payment_number,
     payment_number_sort_key,
+    resolve_purchase_feo_name,
     resolve_purchase_kind,
     resolve_purchase_plan_code,
 )
@@ -92,6 +93,7 @@ def _build_plan_payload(
         "contractor_inn": first_c.inn if first_c else None,
         "amount": float(plan_amount),
         "code": code_check.get("plan_code"),
+        "feo_name": code_check.get("plan_feo_name"),
         "kind": code_check.get("plan_kind"),
         "kind_label": code_check.get("plan_kind_label"),
         "purchases": [
@@ -268,7 +270,7 @@ async def build_control_sheet(db: AsyncSession, subsidy: Subsidy) -> dict[str, A
                 c_err = _contractors_conflict(bp.payee_inn, bp.payee_name, ctr)
                 if c_err and c_err not in issues:
                     issues.append(c_err)
-            if code_check["code_check_status"] in ("kind_mismatch", "code_mismatch"):
+            if code_check["code_check_status"] in ("kind_mismatch", "code_mismatch", "plan_code_missing"):
                 issues.append(code_check["code_check_message"])
 
             out_rows.append({
@@ -307,7 +309,7 @@ async def build_control_sheet(db: AsyncSession, subsidy: Subsidy) -> dict[str, A
             c_err = _contractors_conflict(bp.payee_inn, bp.payee_name, ctr)
             if c_err:
                 issues.append(c_err)
-            if code_check["code_check_status"] in ("kind_mismatch", "code_mismatch"):
+            if code_check["code_check_status"] in ("kind_mismatch", "code_mismatch", "plan_code_missing"):
                 issues.append(code_check["code_check_message"])
 
             out_rows.append({
@@ -348,6 +350,7 @@ async def build_control_sheet(db: AsyncSession, subsidy: Subsidy) -> dict[str, A
         pc = resolve_purchase_plan_code(p_obj, feo_map, code_map)
         stub_check = {
             "plan_code": pc,
+            "plan_feo_name": resolve_purchase_feo_name(p_obj, feo_map),
             "plan_kind": pk,
             "plan_kind_label": KIND_LABELS.get(pk) if pk else None,
         }
@@ -381,6 +384,9 @@ async def build_control_sheet(db: AsyncSession, subsidy: Subsidy) -> dict[str, A
             "matched_warn_count": sum(1 for r in out_rows if r["status"] == "matched_warn"),
             "code_mismatch_count": sum(
                 1 for r in out_rows if r["code_check_status"] in ("code_mismatch", "kind_mismatch")
+            ),
+            "plan_code_missing_count": sum(
+                1 for r in out_rows if r["code_check_status"] == "plan_code_missing"
             ),
             "missing_in_plan_count": sum(1 for r in out_rows if r["status"] == "missing_in_plan"),
             "missing_in_statement_count": sum(1 for r in out_rows if r["status"] == "missing_in_statement"),

@@ -59,6 +59,13 @@
             </div>
           </v-sheet>
 
+          <!-- Панель несоответствий статей расходов (Scroller ↔ План ФЭО) -->
+          <ArticleMismatchBanner
+            :summary="data.article_mismatches"
+            @go-control-sheet="onGoControlSheet"
+            @go-rows="onGoRows"
+          />
+
           <!-- Панель аудита соответствия реквизитов таблицы и банковской выписки -->
           <StatementTableAuditPanel
             :audit="data.table_audit"
@@ -226,8 +233,9 @@
               />
             </v-window-item>
 
-            <v-window-item value="rows">
+            <v-window-item value="rows" eager>
               <SubsidyPaymentControlRowsTab
+                ref="rowsTabRef"
                 :rows="data.rows"
                 :articles="data.articles"
                 :subsidy-id="props.subsidyId!"
@@ -246,8 +254,9 @@
               />
             </v-window-item>
 
-            <v-window-item value="control_sheet">
+            <v-window-item value="control_sheet" eager>
               <SubsidyControlSheetTab
+                ref="controlSheetTabRef"
                 :control-sheet="data.control_sheet"
                 @match="onMatchStatementBp"
               />
@@ -323,7 +332,7 @@
 // (SubsidyPaymentControlBanner.vue), который держит общий composable
 // useSubsidyPaymentControl.ts (ПРАВИЛО №6: один источник данных на баннер и
 // диалог, не отдельный fetch здесь). Полноэкранный на мобиле.
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useDisplay } from 'vuetify'
 import {
   useSubsidyPaymentControl,
@@ -339,6 +348,7 @@ import SubsidyPaymentControlCandidatesDialog from '@/components/subsidies/Subsid
 import SubsidyPaymentControlCreatePurchaseDialog from '@/components/subsidies/SubsidyPaymentControlCreatePurchaseDialog.vue'
 import SubsidyPaymentControlBatchComboDialog from '@/components/subsidies/SubsidyPaymentControlBatchComboDialog.vue'
 import StatementTableAuditPanel from '@/components/subsidies/StatementTableAuditPanel.vue'
+import ArticleMismatchBanner from '@/components/subsidies/ArticleMismatchBanner.vue'
 import SubsidyStatementTab from '@/components/subsidies/SubsidyStatementTab.vue'
 import SubsidyControlSheetTab from '@/components/subsidies/SubsidyControlSheetTab.vue'
 import PaymentPurposeCell from '@/components/subsidies/PaymentPurposeCell.vue'
@@ -427,6 +437,20 @@ async function onExport() {
 const candidatesDialog = ref(false)
 const candidatesBpId = ref<number | null>(null)
 const statementTabRef = ref<{ reload?: () => void } | null>(null)
+const controlSheetTabRef = ref<{ setFilter?: (key: 'all' | 'discrepancies' | 'missing_in_plan' | 'missing_in_statement' | 'code_errors' | 'plan_code_missing') => void } | null>(null)
+const rowsTabRef = ref<{ setFilter?: (key: 'all' | 'article_mismatch' | 'problem') => void } | null>(null)
+
+async function onGoControlSheet(filter: 'code_errors' | 'plan_code_missing') {
+  tab.value = 'control_sheet'
+  await nextTick()
+  controlSheetTabRef.value?.setFilter?.(filter)
+}
+
+async function onGoRows(filter: 'article_mismatch') {
+  tab.value = 'rows'
+  await nextTick()
+  rowsTabRef.value?.setFilter?.(filter)
+}
 
 function onFind(row: PaymentControlRow) {
   candidatesBpId.value = row.bank_payment_ids[0] ?? null

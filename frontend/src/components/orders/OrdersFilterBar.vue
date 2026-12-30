@@ -109,8 +109,9 @@
             style="min-width:fit-content"
           />
           <v-btn-toggle v-if="!mobile" :model-value="viewMode" @update:model-value="v => emit('update:viewMode', v)" mandatory density="compact" variant="outlined" divided class="ml-1">
-            <v-btn value="table" size="small" icon="mdi-table" />
-            <v-btn value="cards" size="small" icon="mdi-view-grid" />
+            <v-btn value="table" size="small" icon="mdi-table" title="Таблица" />
+            <v-btn value="cards" size="small" icon="mdi-view-grid" title="Карточки" />
+            <v-btn value="editorial" size="small" prepend-icon="mdi-newspaper-variant-outline" title="Редакционный вид">Редакционный</v-btn>
           </v-btn-toggle>
           <v-chip
             v-if="activeFilterCount > 0 || filters.periodFrom || filters.periodTo"
@@ -191,7 +192,7 @@ defineProps<{
   orderTypeOptions: { label: string; value: string }[]
   contractorsForFilter: any[]
   mobile: boolean
-  viewMode: 'table' | 'cards'
+  viewMode: 'table' | 'cards' | 'editorial'
   activeFilterCount: number
   filteredSum: number
   savedFilterPresets: FilterPreset[]
@@ -204,6 +205,6 @@ const emit = defineEmits<{
   'apply-preset': [p: FilterPreset]
   'remove-preset': [name: string]
   'clear-filters': []
-  'update:viewMode': [v: 'table' | 'cards']
+  'update:viewMode': [v: 'table' | 'cards' | 'editorial']
 }>()
 </script>

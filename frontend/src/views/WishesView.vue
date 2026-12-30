@@ -277,7 +277,7 @@
             При появлении экономии или корректировке плана переведите заявку в План закупок.
           </div>
           <div v-if="waitingFundsSummary.count > 0" class="text-body-2 font-weight-bold">
-            В очереди: {{ waitingFundsSummary.count }} на сумму {{ formatMoney(waitingFundsSummary.total) }} ₽
+            В очереди: {{ waitingFundsSummary.count }} на сумму {{ formatMoney(waitingFundsSummary.total) }}
           </div>
         </div>
       </v-alert>

@@ -90,6 +90,11 @@ class _Row:
     near_miss: list
     other_subsidy: Optional[dict] = None
     matched_kind: Optional[str] = None
+    code_check_status: Optional[str] = None
+    code_check_message: Optional[str] = None
+    plan_code: Optional[str] = None
+    plan_feo_name: Optional[str] = None
+    suspect_purchase: Optional[dict] = None
 
 
 def _purchase_brief(p: Purchase, amount: Decimal) -> dict:
@@ -468,6 +473,20 @@ async def build_payment_control(db: AsyncSession, subsidy: Subsidy) -> dict:
         or counts.get("duplicate", 0) > 0
     )
 
+    from app.services.article_mismatch_check import enrich_payment_control_mismatches
+
+    article_mismatches = await enrich_payment_control_mismatches(
+        db=db,
+        subsidy_id=subsidy.id,
+        rows=rows,
+        executed_bps=executed,
+        purchase_map=purchase_map,
+        all_subsidy_purchases=all_subsidy_purchases,
+        matched_purchase_ids=matched_purchase_ids,
+        code_map=code_map,
+        article_stat=article_stat,
+    )
+
     articles_out = []
     for key, b in article_stat.items():
         articles_out.append({
@@ -481,6 +500,8 @@ async def build_payment_control(db: AsyncSession, subsidy: Subsidy) -> dict:
             "statement_count": b["statement_count"],
             "matched_total": float(b["matched_total"]),
             "difference": float(b["statement_total"] - b["matched_total"]) if b["search_purchase"] else 0.0,
+            "mismatch_count": b.get("mismatch_count", 0),
+            "mismatch_total": float(b.get("mismatch_total", Decimal(0))),
         })
     articles_out.sort(key=lambda a: (a["code"] or "~"))
 
@@ -504,6 +525,11 @@ async def build_payment_control(db: AsyncSession, subsidy: Subsidy) -> dict:
             "near_miss": r.near_miss,
             "other_subsidy": r.other_subsidy,
             "matched_kind": r.matched_kind,
+            "code_check_status": r.code_check_status,
+            "code_check_message": r.code_check_message,
+            "plan_code": r.plan_code,
+            "plan_feo_name": r.plan_feo_name,
+            "suspect_purchase": r.suspect_purchase,
         }
 
     status_order = {
@@ -567,4 +593,5 @@ async def build_payment_control(db: AsyncSession, subsidy: Subsidy) -> dict:
             {"id": a["id"], "name": a["name"], "count": a["count"], "total": float(a["total"])}
             for a in sorted(other_subsidies_totals.values(), key=lambda a: a["name"] or "")
         ],
+        "article_mismatches": article_mismatches,
     }

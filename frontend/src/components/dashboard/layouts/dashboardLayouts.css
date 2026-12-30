@@ -1,0 +1,210 @@
+/* Research-visuals & adaptive Vuetify theme styles for Dashboard Layouts */
+.gl-shell {
+  background-color: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  padding-top: 14px;
+}
+
+.gl-tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-panel {
+  background-color: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+
+.gl-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.gl-panel-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: rgb(var(--v-theme-on-surface));
+  letter-spacing: -0.01em;
+}
+
+.gl-panel-sub {
+  font-size: 11.5px;
+  color: rgba(var(--v-theme-on-surface), 0.58);
+  margin-top: 2px;
+}
+
+.gl-focus-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(var(--v-theme-primary), 0.35);
+  background: rgba(var(--v-theme-primary), 0.06);
+  font-size: 12px;
+}
+
+/* Cross-focus (focus & dim) */
+.gl-dimmable {
+  transition: opacity 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gl-is-dimmed {
+  opacity: 0.28 !important;
+}
+
+.gl-is-focused {
+  background-color: rgba(var(--v-theme-primary), 0.07) !important;
+}
+
+.gl-row-focused {
+  background-color: rgba(var(--v-theme-primary), 0.08) !important;
+  box-shadow: inset 3px 0 0 rgb(var(--v-theme-primary));
+}
+
+.gl-card-focused {
+  border-color: rgb(var(--v-theme-primary)) !important;
+  box-shadow: 0 0 0 1px rgba(var(--v-theme-primary), 0.35);
+}
+
+/* Typography & tones */
+.gl-muted { color: rgba(var(--v-theme-on-surface), 0.58); }
+.gl-alert { color: #C23B22; }
+.gl-good  { color: #059669; }
+.gl-warn  { color: #D97706; }
+.gl-acc   { color: rgb(var(--v-theme-primary)); }
+
+.v-theme--dark .gl-good { color: #34D399; }
+.v-theme--dark .gl-warn { color: #FBBF24; }
+.v-theme--dark .gl-alert { color: #F87171; }
+
+/* Hairline KPI strip */
+.gl-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+  background: rgb(var(--v-theme-surface));
+  margin-bottom: 14px;
+}
+
+.gl-kpi-cell {
+  padding: 10px 14px;
+  border-right: 1px solid rgba(var(--v-theme-on-surface), 0.10);
+  cursor: pointer;
+}
+.gl-kpi-cell:last-child { border-right: none; }
+.gl-kpi-cell:hover { background: rgba(var(--v-theme-on-surface), 0.03); }
+.gl-kpi-lbl { font-size: 11px; font-weight: 600; color: rgba(var(--v-theme-on-surface), 0.62); }
+.gl-kpi-val { font-size: 17px; font-weight: 700; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gl-kpi-meta { font-size: 11px; color: rgba(var(--v-theme-on-surface), 0.56); margin-top: 2px; }
+
+/* Editorial table */
+.gl-tbl-scroll { width: 100%; overflow-x: auto; }
+table.gl-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.38;
+}
+table.gl-tbl th {
+  padding: 9px 10px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(var(--v-theme-on-surface), 0.60);
+  border-bottom: 1.5px solid rgba(var(--v-theme-on-surface), 0.72);
+  white-space: nowrap;
+  user-select: none;
+}
+table.gl-tbl th.num, table.gl-tbl td.num { text-align: right; }
+table.gl-tbl th.sortable { cursor: pointer; }
+table.gl-tbl th.sortable:hover { color: rgb(var(--v-theme-on-surface)); }
+table.gl-tbl td {
+  padding: 9px 10px;
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.09);
+  vertical-align: middle;
+}
+table.gl-tbl tbody tr { cursor: pointer; }
+table.gl-tbl tbody tr:hover { background: rgba(var(--v-theme-on-surface), 0.03); }
+table.gl-tbl tr.gl-total-row td {
+  border-top: 1.5px solid rgba(var(--v-theme-on-surface), 0.65);
+  border-bottom: none;
+  font-weight: 700;
+  padding-top: 10px;
+}
+
+/* Badges */
+.gl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.gl-badge-good { background: rgba(5, 150, 105, 0.12); color: #059669; }
+.gl-badge-warn { background: rgba(217, 119, 6, 0.13); color: #B45309; }
+.gl-badge-bad  { background: rgba(194, 59, 34, 0.13); color: #C23B22; }
+.gl-badge-info { background: rgba(var(--v-theme-primary), 0.12); color: rgb(var(--v-theme-primary)); }
+.gl-badge-mute { background: rgba(var(--v-theme-on-surface), 0.07); color: rgba(var(--v-theme-on-surface), 0.65); }
+
+.v-theme--dark .gl-badge-good { color: #34D399; }
+.v-theme--dark .gl-badge-warn { color: #FBBF24; }
+.v-theme--dark .gl-badge-bad  { color: #F87171; }
+
+/* Filter chips & search */
+.gl-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.gl-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.gl-chip {
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  background: transparent;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.gl-chip.active {
+  background: rgb(var(--v-theme-on-surface));
+  color: rgb(var(--v-theme-surface));
+  border-color: rgb(var(--v-theme-on-surface));
+}
+.gl-search {
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.20);
+  background: transparent;
+  color: rgb(var(--v-theme-on-surface));
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  min-width: 210px;
+  outline: none;
+}
+.gl-search:focus { border-color: rgb(var(--v-theme-primary)); }
+
+@media (max-width: 1100px) {
+  .gl-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .gl-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

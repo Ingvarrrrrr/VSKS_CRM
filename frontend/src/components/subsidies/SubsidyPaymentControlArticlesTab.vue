@@ -24,6 +24,14 @@
             <div class="d-flex align-center flex-wrap gap-2" style="width:100%">
               <span class="font-weight-medium text-capitalize">{{ group.kind }}</span>
               <v-chip size="x-small" variant="tonal">{{ group.articles.length }}</v-chip>
+              <v-chip
+                v-if="groupMismatchCount(group) > 0"
+                size="x-small"
+                color="error"
+                variant="tonal"
+              >
+                ⚠ {{ groupMismatchCount(group) }} несоотв.
+              </v-chip>
               <v-spacer />
               <span class="text-caption text-medium-emphasis mr-4">
                 по выписке {{ formatCurrency(groupStatementTotal(group)) }}
@@ -66,6 +74,15 @@
                   <td>
                     {{ a.name }}
                     <v-chip v-if="a.unknown" size="x-small" color="warning" variant="flat" class="ml-1">код не в справочнике</v-chip>
+                    <v-chip
+                      v-if="(a.mismatch_count ?? 0) > 0"
+                      size="x-small"
+                      color="error"
+                      variant="flat"
+                      class="ml-1"
+                    >
+                      ⚠ {{ a.mismatch_count }} несоотв. ({{ formatCurrency(a.mismatch_total ?? 0) }})
+                    </v-chip>
                   </td>
                   <td class="text-right text-no-wrap">{{ formatCurrency(a.statement_total) }}</td>
                   <td class="text-right">{{ a.statement_count }}</td>
@@ -126,6 +143,10 @@ const groups = computed<ArticleGroup[]>(() => {
 
 function groupStatementTotal(g: ArticleGroup): number {
   return g.articles.reduce((s, a) => s + (a.statement_total || 0), 0)
+}
+
+function groupMismatchCount(g: ArticleGroup): number {
+  return g.articles.reduce((s, a) => s + (a.mismatch_count || 0), 0)
 }
 
 function initSelectedFromArticles() {

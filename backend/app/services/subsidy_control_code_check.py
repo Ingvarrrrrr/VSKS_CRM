@@ -138,6 +138,23 @@ def resolve_purchase_kind(purchase: Optional[Purchase], items: Iterable[Purchase
     return None
 
 
+def resolve_purchase_feo_name(
+    purchase: Optional[Purchase],
+    feo_map: Optional[dict[int, FeoCategory]] = None,
+) -> Optional[str]:
+    """Возвращает название категории ФЭО для purchase.feo_category_id."""
+    if purchase is None:
+        return None
+    fid = getattr(purchase, "feo_category_id", None)
+    cat = feo_map.get(fid) if (feo_map and fid is not None) else None
+    if cat is None and hasattr(purchase, "__dict__"):
+        cat = purchase.__dict__.get("feo_category")
+    if cat is None:
+        return None
+    name = getattr(cat, "name", None)
+    return str(name).strip() if name else None
+
+
 def resolve_purchase_plan_code(
     purchase: Optional[Purchase],
     feo_map: Optional[dict[int, FeoCategory]] = None,
@@ -150,6 +167,11 @@ def resolve_purchase_plan_code(
     if tc:
         return tc
     if not feo_map:
+        cat_obj = purchase.__dict__.get("feo_category") if hasattr(purchase, "__dict__") else None
+        if cat_obj is not None:
+            cat_code = _clean_code_str(getattr(cat_obj, "code", None))
+            if cat_code and ((code_map and cat_code in code_map) or _NUMERIC_EXPENSE_CODE_RE.match(cat_code)):
+                return cat_code
         return None
     cur_id = getattr(purchase, "feo_category_id", None)
     seen: set[int] = set()
@@ -208,7 +230,7 @@ def check_statement_code_and_kind(
     a) привязана ли оплата к плану закупок;
     b) ожидаемый тип по коду расходов (200/2xx=Услуга, 300/3xx=Товар);
     c) совпадение кода расходов выписки и типа с привязанной закупкой;
-    d) возвращает статус ('ok'|'code_mismatch'|'kind_mismatch'|'unlinked') и пояснение.
+    d) возвращает статус ('ok'|'code_mismatch'|'kind_mismatch'|'plan_code_missing'|'unlinked') и пояснение.
     """
     short_code, full_code = extract_bp_expense_codes(bp)
     meta = code_map.get(full_code) if (code_map and full_code) else None
@@ -228,6 +250,7 @@ def check_statement_code_and_kind(
             "bp_expected_kind": expected_kind,
             "bp_expected_kind_label": exp_label,
             "plan_code": None,
+            "plan_feo_name": None,
             "plan_kind": None,
             "plan_kind_label": None,
         }
@@ -235,6 +258,7 @@ def check_statement_code_and_kind(
     items_map = purchase_items_map or {}
     plan_kinds: set[str] = set()
     plan_codes: list[str] = []
+    plan_feo_names: list[str] = []
     for p in purchases:
         pk = resolve_purchase_kind(p, items_map.get(p.id, ()))
         if pk:
@@ -242,6 +266,9 @@ def check_statement_code_and_kind(
         pc = resolve_purchase_plan_code(p, feo_map, code_map)
         if pc and pc not in plan_codes:
             plan_codes.append(pc)
+        fn = resolve_purchase_feo_name(p, feo_map)
+        if fn and fn not in plan_feo_names:
+            plan_feo_names.append(fn)
 
     if len(plan_kinds) > 1 or "mixed" in plan_kinds:
         plan_kind: Optional[str] = "mixed"
@@ -252,6 +279,7 @@ def check_statement_code_and_kind(
 
     plan_kind_label = KIND_LABELS.get(plan_kind) if plan_kind else None
     plan_code_str = ", ".join(plan_codes) if plan_codes else None
+    plan_feo_name_str = ", ".join(plan_feo_names) if plan_feo_names else None
 
     kind_conflict = bool(
         expected_kind in (KIND_GOODS, KIND_SERVICES)
@@ -274,6 +302,9 @@ def check_statement_code_and_kind(
             f"с кодом в плане ({', '.join(code_conflicts)})"
         )
         status = "code_mismatch"
+    elif (full_code or short_code) and not plan_codes:
+        msg = f"В плане не указан казначейский код статьи (выписка: {disp_code})"
+        status = "plan_code_missing"
     else:
         if disp_code and exp_label:
             msg = f"Соответствует плану (код {disp_code} — {exp_label})"
@@ -291,6 +322,7 @@ def check_statement_code_and_kind(
         "bp_expected_kind": expected_kind,
         "bp_expected_kind_label": exp_label,
         "plan_code": plan_code_str,
+        "plan_feo_name": plan_feo_name_str,
         "plan_kind": plan_kind,
         "plan_kind_label": plan_kind_label,
     }

@@ -8,6 +8,8 @@ export type CodeCheckStatus =
   | 'ok'
   | 'code_mismatch'
   | 'kind_mismatch'
+  | 'plan_code_missing'
+  | 'suspect_non_reconciled'
   | 'unlinked'
   | 'missing_in_statement'
 
@@ -42,6 +44,7 @@ export interface ControlSheetPlanSide {
   contractor_inn: string | null
   amount: number
   code: string | null
+  feo_name?: string | null
   kind: 'goods' | 'services' | 'mixed' | null
   kind_label: string | null
   purchases: ControlSheetPlanPurchase[]
@@ -67,6 +70,7 @@ export interface ControlSheetSummary {
   matched_ok_count: number
   matched_warn_count: number
   code_mismatch_count: number
+  plan_code_missing_count?: number
   missing_in_plan_count: number
   missing_in_statement_count: number
   statement_total: number

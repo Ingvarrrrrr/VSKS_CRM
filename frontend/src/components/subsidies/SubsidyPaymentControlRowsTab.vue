@@ -2,6 +2,13 @@
   <div>
     <div class="d-flex flex-wrap align-center gap-2 mb-2">
       <v-checkbox-btn v-model="onlyProblem" density="compact" label="Только несопоставленные / проблемные" />
+      <v-checkbox-btn
+        v-if="articleMismatchCount > 0 || onlyArticleMismatch"
+        v-model="onlyArticleMismatch"
+        density="compact"
+        color="error"
+        :label="`Несоответствие статьи (${articleMismatchCount})`"
+      />
       <v-select
         v-model="articleFilter"
         :items="articleOptions"
@@ -74,6 +81,49 @@
           </td>
           <td class="text-caption">{{ r.expense_name || r.expense_code || '—' }}</td>
           <td style="min-width:260px" @click.stop>
+            <!-- Несоответствие статьи расходов (Scroller ↔ План ФЭО) -->
+            <div v-if="isArticleMismatch(r)" class="mb-1">
+              <v-tooltip location="top" max-width="380">
+                <template #activator="{ props: acTp }">
+                  <v-chip v-bind="acTp" size="x-small" color="error" variant="flat" prepend-icon="mdi-alert-decagram">
+                    {{ articleMismatchChipText(r) }}
+                  </v-chip>
+                </template>
+                <div class="text-caption font-weight-bold mb-1">
+                  {{
+                    r.code_check_status === 'suspect_non_reconciled'
+                      ? 'Подозрение на несверяемую статью'
+                      : r.code_check_status === 'kind_mismatch'
+                        ? 'Несоответствие 200 ↔ 300'
+                        : 'Несоответствие кода статьи'
+                  }}
+                </div>
+                <div v-if="r.code_check_message" class="text-caption">{{ r.code_check_message }}</div>
+                <div v-if="r.plan_feo_name" class="text-caption mt-1"><b>План ФЭО:</b> {{ r.plan_feo_name }}</div>
+              </v-tooltip>
+              <div v-if="r.suspect_purchase" class="d-flex align-center gap-1 flex-wrap mt-1">
+                <span class="text-caption text-error">Подозрение:</span>
+                <a :href="`/orders/${r.suspect_purchase.id}/edit`" target="_blank" @click.stop>
+                  <v-chip size="x-small" color="error" variant="tonal">
+                    {{ r.suspect_purchase.registry_number || '#' + r.suspect_purchase.id }}
+                  </v-chip>
+                </a>
+                <span v-if="r.suspect_purchase.subject" class="text-caption text-medium-emphasis text-truncate" style="max-width: 180px">
+                  {{ r.suspect_purchase.subject }}
+                </span>
+              </div>
+            </div>
+            <div v-else-if="r.code_check_status === 'plan_code_missing'" class="mb-1">
+              <v-tooltip location="top" max-width="360">
+                <template #activator="{ props: pmTp }">
+                  <v-chip v-bind="pmTp" size="x-small" color="amber-darken-2" variant="tonal" prepend-icon="mdi-help-circle-outline">
+                    Без кода в плане
+                  </v-chip>
+                </template>
+                <div class="text-caption">{{ r.code_check_message || 'В плане ФЭО не указан казначейский код — точная сверка невозможна' }}</div>
+              </v-tooltip>
+            </div>
+
             <template v-if="r.status === 'match'">
               <div class="d-flex align-center gap-1 flex-wrap">
                 <v-icon color="success" size="16">mdi-check-circle</v-icon>
@@ -278,10 +328,48 @@ async function onAttachNearMiss(r: PaymentControlRow, nm: PaymentControlNearMiss
 }
 
 const onlyProblem = ref(false)
+const onlyArticleMismatch = ref(false)
 const articleFilter = ref<string | null>(null)
 const search = ref('')
 
 const PROBLEM_STATUSES = new Set(['registry_only', 'amount_mismatch', 'duplicate', 'purchases_only', 'declared_unconfirmed'])
+
+function isArticleMismatch(r: PaymentControlRow): boolean {
+  return r.code_check_status === 'code_mismatch'
+    || r.code_check_status === 'kind_mismatch'
+    || r.code_check_status === 'suspect_non_reconciled'
+}
+
+function shortExpenseCode(code: string | null | undefined): string {
+  const s = (code || '').trim()
+  return s ? s.slice(0, 4) : '—'
+}
+
+function articleMismatchChipText(r: PaymentControlRow): string {
+  if (r.code_check_status === 'suspect_non_reconciled') return 'Несверяемая статья!'
+  const factCode = shortExpenseCode(r.expense_code)
+  if (r.plan_code && factCode !== '—') {
+    return `Не та статья: план ${r.plan_code} ≠ факт ${factCode}`
+  }
+  return r.code_check_status === 'kind_mismatch' ? 'Несоответствие 200 ↔ 300' : 'Не та статья'
+}
+
+const articleMismatchCount = computed(() => props.rows.filter(isArticleMismatch).length)
+
+function setFilter(key: 'all' | 'article_mismatch' | 'problem') {
+  if (key === 'article_mismatch') {
+    onlyArticleMismatch.value = true
+    onlyProblem.value = false
+  } else if (key === 'problem') {
+    onlyProblem.value = true
+    onlyArticleMismatch.value = false
+  } else {
+    onlyProblem.value = false
+    onlyArticleMismatch.value = false
+  }
+}
+
+defineExpose({ setFilter })
 
 const articleOptions = computed(() =>
   props.articles
@@ -292,6 +380,7 @@ const articleOptions = computed(() =>
 const filteredRows = computed(() => {
   let list = props.rows
   if (onlyProblem.value) list = list.filter(r => PROBLEM_STATUSES.has(r.status))
+  if (onlyArticleMismatch.value) list = list.filter(isArticleMismatch)
   if (articleFilter.value) list = list.filter(r => r.expense_code === articleFilter.value)
   const q = search.value.trim().toLowerCase()
   if (q) {
@@ -322,6 +411,7 @@ function rowClass(r: PaymentControlRow): string {
     return rowMatchedKind(r) === 'goods' ? 'row-matched-goods' : 'row-matched-services'
   }
   if (r.status === 'registry_only' || r.status === 'duplicate') return 'bg-red-lighten-5'
+  if (r.status === 'not_reconciled' && isArticleMismatch(r)) return 'bg-red-lighten-5'
   if (r.status === 'amount_mismatch') return 'bg-orange-lighten-5'
   if (r.status === 'purchases_only' || r.status === 'declared_unconfirmed') return 'bg-amber-lighten-5'
   return ''

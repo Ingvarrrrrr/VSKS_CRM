@@ -5,6 +5,7 @@
       v-model:selected-year="selectedYear"
       v-model:selected-subsidy-ids="selectedSubsidyIds"
       v-model:dashboard-toggle-mode="dashboardToggleMode"
+      v-model:layout-mode="layoutMode"
       :available-years="availableYears"
       :all-subsidies="allSubsidies"
       :is-editing="isEditing"
@@ -12,7 +13,7 @@
       :loading="loading"
       @toggle-editing="toggleEditing"
       @reset-layout="resetLayout"
-      @refresh="loadAll"
+      @refresh="refreshDashboard"
     />
 
     <DashboardSubsidyChips
@@ -22,7 +23,48 @@
       @clear="selectedSubsidyIds = []"
     />
 
+    <template v-if="layoutMode !== 'classic'">
+      <DashboardPulseLayout
+        v-if="layoutMode === 'pulse'"
+        :subsidies="layoutMetrics.subsidyMetrics.value"
+        :totals="layoutMetrics.totals.value"
+        :focus="crossFocus"
+        @navigate="router.push($event)"
+      />
+      <DashboardWaterfallLayout
+        v-else-if="layoutMode === 'waterfall'"
+        :subsidies="layoutMetrics.subsidyMetrics.value"
+        :risks="layoutMetrics.riskItems.value"
+        :totals="layoutMetrics.totals.value"
+        :focus="crossFocus"
+        @navigate="router.push($event)"
+      />
+      <DashboardCockpitLayout
+        v-else-if="layoutMode === 'cockpit'"
+        :subsidies="layoutMetrics.subsidyMetrics.value"
+        :focus="crossFocus"
+        @navigate="router.push($event)"
+      />
+      <DashboardAnalyticsLayout
+        v-else-if="layoutMode === 'analytics'"
+        :subsidies="layoutMetrics.subsidyMetrics.value"
+        :method-totals="layoutMetrics.methodTotals.value"
+        :monthly-series="layoutMetrics.monthlySeries.value"
+        :focus="crossFocus"
+        @navigate="router.push($event)"
+      />
+      <DashboardControlTowerLayout
+        v-else-if="layoutMode === 'control-tower'"
+        :subsidies="layoutMetrics.subsidyMetrics.value"
+        :method-totals="layoutMetrics.methodTotals.value"
+        :totals="layoutMetrics.totals.value"
+        :focus="crossFocus"
+        @navigate="router.push($event)"
+      />
+    </template>
+
     <!-- ── Tabs ── -->
+    <template v-else>
     <v-tabs v-model="activeTab" color="primary" class="mb-4">
       <v-tab value="summary">
         <v-icon icon="mdi-view-dashboard" class="mr-2" size="18" />Сводка
@@ -209,6 +251,7 @@
       />
     </v-window-item>
     </v-window>
+    </template>
 
     <BudgetDrillDownDialog
       v-model="showBreakdownDialog"
@@ -276,7 +319,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import { GridLayout, GridItem } from 'grid-layout-plus'
@@ -285,7 +328,12 @@ import BudgetDrillDownDialog from '@/components/BudgetDrillDownDialog.vue'
 import StageFeoDrillDialog from '@/components/StageFeoDrillDialog.vue'
 import PaidOverDeliveredDrillDialog from '@/components/subsidies/PaidOverDeliveredDrillDialog.vue'
 
-import DashboardHeader from '@/components/dashboard/DashboardHeader.vue'
+import DashboardHeader, { type DashboardLayoutMode } from '@/components/dashboard/DashboardHeader.vue'
+import DashboardPulseLayout from '@/components/dashboard/layouts/DashboardPulseLayout.vue'
+import DashboardWaterfallLayout from '@/components/dashboard/layouts/DashboardWaterfallLayout.vue'
+import DashboardCockpitLayout from '@/components/dashboard/layouts/DashboardCockpitLayout.vue'
+import DashboardAnalyticsLayout from '@/components/dashboard/layouts/DashboardAnalyticsLayout.vue'
+import DashboardControlTowerLayout from '@/components/dashboard/layouts/DashboardControlTowerLayout.vue'
 import DashboardSubsidyChips from '@/components/dashboard/DashboardSubsidyChips.vue'
 import DashboardBanners from '@/components/dashboard/DashboardBanners.vue'
 import DashboardGridWidget from '@/components/dashboard/DashboardGridWidget.vue'
@@ -321,6 +369,9 @@ import { useGoodsServicesWidget } from '@/composables/dashboard/useGoodsServices
 import { useMonthlyContractsWidget } from '@/composables/dashboard/useMonthlyContractsWidget'
 import { useAnalyticsTab, A_STATUS_LABELS, A_STATUS_COLORS, A_METHOD_LABELS, A_METHOD_COLORS, A_MONTH_NAMES } from '@/composables/dashboard/useAnalyticsTab'
 import { useFinancialPlanWidget, STATUS_LABELS_FINPLAN } from '@/composables/dashboard/useFinancialPlanWidget'
+import { useEconomyByMethod } from '@/composables/dashboard/useEconomyByMethod'
+import { useDashboardLayoutMetrics } from '@/composables/dashboard/useDashboardLayoutMetrics'
+import { useDashboardCrossFocus } from '@/composables/dashboard/useDashboardCrossFocus'
 import { usePageCache } from '@/composables/usePageCache'
 
 const router = useRouter()
@@ -471,11 +522,53 @@ const {
 // ── Финансовый план ────────────────────────────────────
 const {
   finplanGranularity,
+  finplanData,
   finplanDrilldown, openFinplanDrilldown, finplanDrilldownTotal, finplanDrilldownTitle, finplanDrilldownChipColor,
   patchIsLikelyNeeded, finplanNoDeadlineCount, finplanCurrentMonthKpi, goToOrder,
   exportFinplanXlsx, exportFinplanDrilldownXlsx, formatDate,
   loadFinplan, finplanSeries, finplanOptions,
 } = useFinancialPlanWidget(selectedSubsidyIds, chartTheme)
+
+// ── Переключатель вариантов вида дашборда + cross-focus ──────────────
+const LAYOUT_MODE_KEY = 'dashboard_layout_mode'
+const VALID_LAYOUT_MODES: DashboardLayoutMode[] = ['classic', 'pulse', 'waterfall', 'cockpit', 'analytics', 'control-tower']
+function readLayoutMode(): DashboardLayoutMode {
+  try {
+    const v = localStorage.getItem(LAYOUT_MODE_KEY) as DashboardLayoutMode | null
+    if (v && VALID_LAYOUT_MODES.includes(v)) return v
+  } catch { /* ignore */ }
+  return 'classic'
+}
+const layoutMode = ref<DashboardLayoutMode>(readLayoutMode())
+const economyByMethod = useEconomyByMethod({ year: selectedYear })
+
+watch(layoutMode, (m) => {
+  try { localStorage.setItem(LAYOUT_MODE_KEY, m) } catch { /* ignore */ }
+  if (m !== 'classic' && !economyByMethod.loaded.value && !economyByMethod.loading.value) {
+    economyByMethod.load()
+  }
+}, { immediate: true })
+
+watch(selectedYear, () => {
+  if (layoutMode.value !== 'classic') economyByMethod.load()
+})
+
+const layoutMetrics = useDashboardLayoutMetrics({
+  filteredSubsidies,
+  allPurchases,
+  subsidiesNearCeiling,
+  effectiveWidgets,
+  finplanData,
+  economyByMethodRows: economyByMethod.rows,
+  selectedSubsidyIds,
+  selectedYear,
+  paidOverDeliveredSummary,
+})
+
+const crossFocus = useDashboardCrossFocus({
+  subsidies: layoutMetrics.subsidyMetrics,
+  risks: layoutMetrics.riskItems,
+})
 
 function handleKpiClick(key: string) {
   if (key === 'budget')            router.push('/subsidies')
@@ -511,6 +604,7 @@ async function refreshDashboard() {
   await Promise.all([
     loadAll(),
     loadFinplan(),
+    layoutMode.value !== 'classic' ? economyByMethod.load() : Promise.resolve(),
     activeTab.value === 'analytics' ? loadAnalytics() : Promise.resolve(),
   ])
   await nextTick()

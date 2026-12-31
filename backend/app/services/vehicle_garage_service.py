@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -17,6 +17,7 @@ from app.models.vehicle_repair import VehicleRepair
 from app.schemas.vehicle_garage import (
     GarageDefectOut,
     GaragePartOut,
+    GarageRepairAttachmentOut,
     GarageRepairOut,
     GarageSummaryMetricsOut,
     Vehicle3DModelOut,
@@ -70,25 +71,39 @@ async def load_garage_parts(
     vehicle_id: int,
     repair_by_purchase_id: Dict[int, int],
 ) -> List[GaragePartOut]:
-    """Собрать купленные запчасти по закупкам ТС и закупкам из ремонтов (без дублей item_id)."""
+    """Собрать купленные запчасти для ТС из 3 источников (без дублей item_id):
+    1) PurchaseItem.vehicle_id == vehicle_id (явная привязка позиции к этой машине);
+    2) Purchase.vehicle_id == vehicle_id при условии PurchaseItem.vehicle_id IS NULL или == vehicle_id;
+    3) VehicleRepair.purchase_id == Purchase.id при том же условии на PurchaseItem.vehicle_id.
+    """
     linked_purchase_ids = list(repair_by_purchase_id.keys())
-    cond = Purchase.vehicle_id == vehicle_id
+    purchase_cond = Purchase.vehicle_id == vehicle_id
     if linked_purchase_ids:
-        cond = or_(cond, Purchase.id.in_(linked_purchase_ids))
+        purchase_cond = or_(purchase_cond, Purchase.id.in_(linked_purchase_ids))
 
-    purchases = (await db.execute(select(Purchase).where(cond))).scalars().all()
-    if not purchases:
-        return []
+    item_cond = or_(
+        PurchaseItem.vehicle_id == vehicle_id,
+        and_(
+            purchase_cond,
+            or_(PurchaseItem.vehicle_id.is_(None), PurchaseItem.vehicle_id == vehicle_id),
+        ),
+    )
 
-    purchase_map = {p.id: p for p in purchases}
     items = (
         await db.execute(
             select(PurchaseItem)
-            .options(selectinload(PurchaseItem.product), selectinload(PurchaseItem.feo_category))
-            .where(PurchaseItem.purchase_id.in_(list(purchase_map.keys())))
+            .join(Purchase, Purchase.id == PurchaseItem.purchase_id)
+            .options(
+                selectinload(PurchaseItem.purchase),
+                selectinload(PurchaseItem.product),
+                selectinload(PurchaseItem.feo_category),
+            )
+            .where(item_cond)
             .order_by(PurchaseItem.purchase_id.desc(), PurchaseItem.id.asc())
         )
     ).scalars().all()
+    if not items:
+        return []
 
     product_ids = {it.product_id for it in items if it.product_id is not None}
     photo_product_ids: set[int] = set()
@@ -106,7 +121,7 @@ async def load_garage_parts(
         if item.id in seen_item_ids:
             continue
         seen_item_ids.add(item.id)
-        purchase = purchase_map.get(item.purchase_id)
+        purchase = item.purchase
         product = item.product
 
         raw_unit = item.final_unit_price if item.final_unit_price is not None else item.unit_price
@@ -159,6 +174,7 @@ async def load_garage_parts(
                 purchase_subject=(purchase.subject or purchase.item_name) if purchase is not None else None,
                 repair_id=repair_by_purchase_id.get(item.purchase_id),
                 product_id=item.product_id,
+                item_vehicle_id=item.vehicle_id,
                 item_name=item.item_name,
                 quantity=float(item.quantity) if item.quantity is not None else None,
                 unit=item.unit,
@@ -236,6 +252,23 @@ async def build_vehicle_garage_payload(db: AsyncSession, vehicle: Vehicle) -> Ve
     for rep in repair_rows:
         if rep.purchase_id is not None and rep.purchase_id not in repair_by_purchase_id:
             repair_by_purchase_id[rep.purchase_id] = rep.id
+        sorted_atts = sorted(
+            rep.attachments or [],
+            key=lambda a: (a.uploaded_at.timestamp() if a.uploaded_at else 0.0, a.id),
+            reverse=True,
+        )
+        attachments_out = [
+            GarageRepairAttachmentOut(
+                id=att.id,
+                kind=att.kind,
+                filename=att.name,
+                mime_type=att.mime,
+                file_size=att.size,
+                created_at=att.uploaded_at,
+                download_url=f"/api/repair-attachments/{att.id}/download",
+            )
+            for att in sorted_atts
+        ]
         repairs_out.append(
             GarageRepairOut(
                 id=rep.id,
@@ -247,7 +280,8 @@ async def build_vehicle_garage_payload(db: AsyncSession, vehicle: Vehicle) -> Ve
                 mileage_at_repair=rep.mileage_at_repair,
                 status=rep.status,
                 purchase_id=rep.purchase_id,
-                attachments_count=len(rep.attachments or []),
+                attachments_count=len(attachments_out),
+                attachments=attachments_out,
                 created_at=rep.created_at,
             )
         )

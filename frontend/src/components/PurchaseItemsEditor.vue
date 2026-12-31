@@ -334,6 +334,9 @@
           :events="props.events"
           :default-event-id="props.defaultEventId"
           :event-per-item="props.eventPerItem"
+          :supports-vehicle-binding="true"
+          :vehicles="props.vehicles"
+          :vehicles-loading="props.vehiclesLoading"
           :show-vat-columns-in-expand-row="showVatColumnsInExpandRow"
           :show-contractor-column="showContractorColumn"
           :vat-mode="props.vatMode || 'uniform'"
@@ -394,6 +397,9 @@
           @item-pick-unallocated="pickUnallocatedForItem"
           @item-type-change="onItemTypeChange"
           @item-event-change="onItemEventChange"
+          @item-vehicle-change="onItemVehicleChange"
+          @load-vehicles="emit('load-vehicles')"
+          @search-vehicles="q => emit('search-vehicles', q)"
           @enable-event-per-item="emit('enable-event-per-item')"
           @update-contract-field="updateContractField"
           @contract-vat-change="onContractVatRateChange"
@@ -455,6 +461,9 @@
           :events="props.events"
           :default-event-id="props.defaultEventId"
           :event-per-item="props.eventPerItem"
+          :supports-vehicle-binding="true"
+          :vehicles="props.vehicles"
+          :vehicles-loading="props.vehiclesLoading"
           :unit-options="UNIT_OPTIONS"
           :vat-rate-options="VAT_RATE_OPTIONS"
           :is-over-budget="isOverBudget"
@@ -491,6 +500,9 @@
           @item-pick-unallocated="pickUnallocatedForItem"
           @item-type-change="onItemTypeChange"
           @item-event-change="onItemEventChange"
+          @item-vehicle-change="onItemVehicleChange"
+          @load-vehicles="emit('load-vehicles')"
+          @search-vehicles="q => emit('search-vehicles', q)"
           @enable-event-per-item="emit('enable-event-per-item')"
           @items-changed="emitUpdate"
           @planned-item-created="emit('planned-item-created')"
@@ -543,6 +555,9 @@
           :events="props.events"
           :default-event-id="props.defaultEventId"
           :event-per-item="props.eventPerItem"
+          :supports-vehicle-binding="true"
+          :vehicles="props.vehicles"
+          :vehicles-loading="props.vehiclesLoading"
           :unit-options="UNIT_OPTIONS"
           :vat-rate-options="VAT_RATE_OPTIONS"
           :resize-style="resizeStyle"
@@ -581,6 +596,9 @@
           @item-pick-unallocated="pickUnallocatedForItem"
           @item-type-change="onItemTypeChange"
           @item-event-change="onItemEventChange"
+          @item-vehicle-change="onItemVehicleChange"
+          @load-vehicles="emit('load-vehicles')"
+          @search-vehicles="q => emit('search-vehicles', q)"
           @enable-event-per-item="emit('enable-event-per-item')"
           @items-changed="emitUpdate"
           @planned-item-created="emit('planned-item-created')"
@@ -1030,6 +1048,8 @@ interface EditorItem {
   needed_date?: string | null
   // Per-item event binding (advance report / purchase items)
   event_id?: number | null
+  // Per-item vehicle binding (purchase items)
+  vehicle_id?: number | null
   // Бухгалтерские коды (авансовый отчёт / АО-1)
   okpd2_code?: string | null
   kosgu_code?: string | null
@@ -1192,6 +1212,8 @@ const props = withDefaults(defineProps<{
   events?: EventOption[]
   defaultEventId?: number | null
   eventPerItem?: boolean
+  vehicles?: Array<{ id: number; label: string }>
+  vehiclesLoading?: boolean
   // F-PIF1/F-PIF2: per-item FEO selector props
   feoPerItem?: boolean
   level2Id?: number | null
@@ -1442,6 +1464,8 @@ const emit = defineEmits<{
    *  props.plannedItems тем же обработчиком, что и на 'planned-item-created'. */
   'planned-item-deleted': []
   'enable-event-per-item': []
+  'load-vehicles': []
+  'search-vehicles': [q: string]
 }>()
 
 // ── Local state ──────────────────────────────────────────────────────────────
@@ -2652,6 +2676,31 @@ async function onItemEventChange(idx: number, eventId: number | null) {
         apiFetch(`/purchases/${props.purchaseId}/items/${itemId}`, {
           method: 'PATCH',
           body: { event_id: normalized },
+          suppressErrorDialog: true,
+        }).catch(() => null),
+      ),
+    )
+  }
+}
+
+async function onItemVehicleChange(idx: number, vehicleId: number | null) {
+  const normalized = vehicleId ?? null
+  const sel = selectedItemIdxs.value
+  const targets = sel.length > 1 && sel.includes(idx) ? sel : [idx]
+  const itemIds: number[] = []
+  for (const i of targets) {
+    const it = localItems.value[i]
+    if (!it) continue
+    it.vehicle_id = normalized
+    if ((it as any).id) itemIds.push((it as any).id)
+  }
+  emitUpdate()
+  if (props.purchaseId && itemIds.length && !props.readonly) {
+    await Promise.all(
+      itemIds.map(itemId =>
+        apiFetch(`/purchases/${props.purchaseId}/items/${itemId}`, {
+          method: 'PATCH',
+          body: { vehicle_id: normalized },
           suppressErrorDialog: true,
         }).catch(() => null),
       ),

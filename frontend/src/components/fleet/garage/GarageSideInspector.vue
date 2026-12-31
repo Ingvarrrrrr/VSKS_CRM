@@ -169,167 +169,51 @@
     </div>
 
     <!-- Вкладка 3: История ТО -->
-    <div v-else-if="activeTab === 'repairs'" class="garage-inspector__body">
-      <div v-if="!repairs.length" class="garage-empty">
-        <v-icon icon="mdi-wrench-outline" size="28" color="#94a3b8" />
-        <span>Записи ТО и ремонтов отсутствуют</span>
-      </div>
+    <GarageRepairsTab
+      v-else-if="activeTab === 'repairs'"
+      :repairs="repairs"
+      :parts="parts"
+      :can-edit="canEdit"
+      :has-active-focus="hasActiveFocus"
+      :is-repair-focused="isRepairFocused"
+      :uploading-repair-id="uploadingRepairId"
+      :downloading-id="downloadingAttId"
+      @hover="e => $emit('hover', e)"
+      @clear-hover="$emit('clear-hover')"
+      @open-link-purchase="$emit('open-link-purchase', true)"
+      @upload-attachment="(rid, kind, file) => $emit('upload-attachment', rid, kind, file)"
+      @download-attachment="att => $emit('download-attachment', att)"
+    />
 
-      <div v-else class="garage-list">
-        <div
-          v-for="r in repairs"
-          :key="r.id"
-          class="garage-card"
-          :class="{
-            'garage-card--dim': hasActiveFocus && !isRepairFocused(r.id),
-            'garage-card--focused': hasActiveFocus && isRepairFocused(r.id),
-          }"
-          @mouseenter="$emit('hover', { type: 'repair', id: r.id })"
-          @mouseleave="$emit('clear-hover')"
-        >
-          <div class="garage-card__head">
-            <span class="garage-date tabular-nums">{{ formatGarageDate(r.date) }}</span>
-            <span v-if="r.mileage_at_repair != null" class="garage-zone-chip tabular-nums">
-              {{ r.mileage_at_repair.toLocaleString('ru-RU') }} км
-            </span>
-            <v-spacer />
-            <span class="garage-status-chip" :class="`garage-rstatus--${r.status}`">
-              {{ REPAIR_STATUS_LABEL[r.status] ?? r.status }}
-            </span>
-          </div>
-
-          <div class="garage-card__title">
-            {{ r.description || 'Техническое обслуживание / ремонт' }}
-          </div>
-          <div v-if="r.performed_by_name" class="garage-card__desc">
-            Сервис: {{ r.performed_by_name }}
-          </div>
-
-          <div class="garage-card__foot">
-            <span class="garage-link-tag tabular-nums">
-              Запчастей: {{ partsCountByRepair(r.id) }}
-            </span>
-            <span v-if="r.attachments_count > 0" class="garage-link-tag tabular-nums">
-              Файлов: {{ r.attachments_count }}
-            </span>
-            <v-spacer />
-            <span class="garage-money tabular-nums">{{ formatGarageRub(r.cost_amount) }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Вкладка 3: Купленные запчасти -->
-    <div v-else class="garage-inspector__body">
-      <div class="garage-inspector__toolbar">
-        <v-text-field
-          v-model="partSearch"
-          density="compact"
-          variant="outlined"
-          hide-details
-          clearable
-          placeholder="Поиск запчасти или № закупки…"
-          prepend-inner-icon="mdi-magnify"
-          bg-color="white"
-        />
-      </div>
-
-      <div v-if="!groupedPurchases.length" class="garage-empty">
-        <v-icon icon="mdi-cog-outline" size="28" color="#94a3b8" />
-        <span>Привязанные закупки запчастей не найдены</span>
-      </div>
-
-      <div v-else class="garage-list">
-        <div
-          v-for="grp in groupedPurchases"
-          :key="grp.purchase_id"
-          class="garage-purchase-group"
-        >
-          <button
-            type="button"
-            class="garage-purchase-head"
-            @click="toggleGroup(grp.purchase_id)"
-          >
-            <v-icon
-              :icon="collapsedGroups.has(grp.purchase_id) ? 'mdi-chevron-right' : 'mdi-chevron-down'"
-              size="16"
-            />
-            <div class="garage-purchase-head__info">
-              <div class="garage-purchase-head__title">
-                Закупка №{{ grp.purchase_number || grp.purchase_id }}
-                <span v-if="grp.purchase_date" class="garage-purchase-head__date tabular-nums">
-                  от {{ formatGarageDate(grp.purchase_date) }}
-                </span>
-              </div>
-              <div v-if="grp.purchase_subject" class="garage-purchase-head__sub">
-                {{ grp.purchase_subject }}
-              </div>
-            </div>
-            <router-link
-              :to="`/orders/${grp.purchase_id}`"
-              class="garage-order-link"
-              title="Открыть закупку"
-              @click.stop
-            >
-              <v-icon icon="mdi-open-in-new" size="14" />
-            </router-link>
-          </button>
-
-          <div v-if="!collapsedGroups.has(grp.purchase_id)" class="garage-parts-items">
-            <div
-              v-for="p in grp.items"
-              :key="p.item_id"
-              class="garage-part-row"
-              :class="{
-                'garage-card--dim': hasActiveFocus && !isPartFocused(p.item_id),
-                'garage-card--focused': hasActiveFocus && isPartFocused(p.item_id),
-              }"
-              @mouseenter="$emit('hover', { type: 'part', id: p.item_id })"
-              @mouseleave="$emit('clear-hover')"
-            >
-              <div class="garage-part-thumb">
-                <img
-                  v-if="p.product_photo_url && !brokenPhotos.has(p.item_id)"
-                  :src="p.product_photo_url"
-                  :alt="p.item_name"
-                  @error="brokenPhotos.add(p.item_id)"
-                />
-                <v-icon v-else icon="mdi-car-cog" size="18" color="#94a3b8" />
-              </div>
-
-              <div class="garage-part-info">
-                <div class="garage-part-name">{{ p.item_name }}</div>
-                <div class="garage-part-meta tabular-nums">
-                  <span v-if="p.category">{{ p.category }} · </span>
-                  <span v-if="p.quantity != null">{{ p.quantity }} {{ p.unit || 'шт' }}</span>
-                  <span v-if="p.unit_price != null"> × {{ formatGarageRub(p.unit_price) }}</span>
-                </div>
-              </div>
-
-              <div class="garage-part-sum tabular-nums">
-                {{ formatGarageRub(p.total_price) }}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <!-- Вкладка 4: Купленные запчасти -->
+    <GaragePartsTab
+      v-else
+      :parts="parts"
+      :can-edit="canEdit"
+      :has-active-focus="hasActiveFocus"
+      :is-part-focused="isPartFocused"
+      @hover="e => $emit('hover', e)"
+      @clear-hover="$emit('clear-hover')"
+      @open-link-purchase="$emit('open-link-purchase', false)"
+      @unlink-purchase="pid => $emit('unlink-purchase', pid)"
+    />
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, ref } from 'vue'
 import GaragePaintPanel from './GaragePaintPanel.vue'
+import GarageRepairsTab from './GarageRepairsTab.vue'
+import GaragePartsTab from './GaragePartsTab.vue'
 import type { PaintFinish } from '@/composables/fleet/garagePaint'
 import {
-  formatGarageDate,
-  formatGarageRub,
   type DefectSeverity,
   type DefectStatus,
   type GarageDefect,
   type GarageHoverEntity,
   type GaragePart,
   type GarageRepair,
+  type GarageRepairAttachment,
   type Vehicle3DModel,
 } from '@/composables/fleet/useVehicleGarage'
 
@@ -353,6 +237,8 @@ const props = defineProps<{
   isDefectFocused: (id: number) => boolean
   isRepairFocused: (id: number) => boolean
   isPartFocused: (id: number) => boolean
+  uploadingRepairId?: number | null
+  downloadingAttId?: number | null
 }>()
 
 const emit = defineEmits<{
@@ -368,6 +254,10 @@ const emit = defineEmits<{
   (e: 'preview-paint', color: string | null, finish: PaintFinish): void
   (e: 'save-paint', color: string | null, finish: PaintFinish): void
   (e: 'select-model', model3dId: string | null): void
+  (e: 'open-link-purchase', defaultCreateRepair: boolean): void
+  (e: 'unlink-purchase', purchaseId: number): void
+  (e: 'upload-attachment', repairId: number, kind: string, file: File): void
+  (e: 'download-attachment', att: GarageRepairAttachment): void
 }>()
 
 const SECTION_TITLE: Record<InspectorTab, string> = {
@@ -378,9 +268,6 @@ const SECTION_TITLE: Record<InspectorTab, string> = {
 }
 
 const defectFilter = ref<'all' | 'open' | 'resolved'>('all')
-const partSearch = ref('')
-const collapsedGroups = reactive(new Set<number>())
-const brokenPhotos = reactive(new Set<number>())
 
 const defectFilters: Array<{ id: 'all' | 'open' | 'resolved'; label: string }> = [
   { id: 'all', label: 'Все' },
@@ -401,13 +288,6 @@ const STATUS_LABEL: Record<DefectStatus, string> = {
   resolved: 'Исправлен',
 }
 
-const REPAIR_STATUS_LABEL: Record<string, string> = {
-  planned: 'Планируется',
-  in_progress: 'В работе',
-  done: 'Выполнен',
-  cancelled: 'Отменён',
-}
-
 const openDefectsCount = computed(() => props.defects.filter(d => d.status !== 'resolved').length)
 
 const filteredDefects = computed(() => {
@@ -416,50 +296,10 @@ const filteredDefects = computed(() => {
   return props.defects
 })
 
-function partsCountByRepair(repairId: number): number {
-  return props.parts.filter(p => p.repair_id === repairId).length
-}
-
 function onStatusSelect(defect: GarageDefect, ev: Event) {
   const value = (ev.target as HTMLSelectElement).value as DefectStatus
   emit('change-defect-status', defect, value)
 }
-
-function toggleGroup(purchaseId: number) {
-  if (collapsedGroups.has(purchaseId)) collapsedGroups.delete(purchaseId)
-  else collapsedGroups.add(purchaseId)
-}
-
-const groupedPurchases = computed(() => {
-  const q = (partSearch.value || '').trim().toLowerCase()
-  const groups = new Map<
-    number,
-    {
-      purchase_id: number
-      purchase_number: string | null
-      purchase_date: string | null
-      purchase_subject: string | null
-      items: GaragePart[]
-    }
-  >()
-  for (const part of props.parts) {
-    if (q) {
-      const hay = `${part.item_name} ${part.purchase_number ?? ''} ${part.purchase_subject ?? ''}`.toLowerCase()
-      if (!hay.includes(q)) continue
-    }
-    if (!groups.has(part.purchase_id)) {
-      groups.set(part.purchase_id, {
-        purchase_id: part.purchase_id,
-        purchase_number: part.purchase_number,
-        purchase_date: part.purchase_date,
-        purchase_subject: part.purchase_subject,
-        items: [],
-      })
-    }
-    groups.get(part.purchase_id)!.items.push(part)
-  }
-  return Array.from(groups.values())
-})
 </script>
 
 <style scoped src="./garageInspector.css"></style>

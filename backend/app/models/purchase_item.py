@@ -47,6 +47,7 @@ class PurchaseItem(Base):
     event_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("events.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="SET NULL"), nullable=True, index=True)
     # Часть объединённой плановой позиции (владелец, 12.10.2026, план
     # merged-item-parts.md) — какому элементу FeoPlannedItem.parts
     # принадлежит эта строка закупки. key тот же, что в parts[].key (номер
@@ -115,3 +116,4 @@ class PurchaseItem(Base):
     feo_category = relationship("FeoCategory")
     contractor = relationship("Contractor", foreign_keys=[contractor_id])
     event = relationship("Event")
+    vehicle = relationship("Vehicle")

@@ -90,6 +90,16 @@ class VehicleGarageSummaryOut(BaseModel):
     paint_finish: str = "gloss"
 
 
+class GarageRepairAttachmentOut(BaseModel):
+    id: int
+    kind: str
+    filename: str
+    mime_type: Optional[str] = None
+    file_size: Optional[int] = None
+    created_at: Optional[datetime] = None
+    download_url: str
+
+
 class GarageRepairOut(BaseModel):
     id: int
     vehicle_id: int
@@ -101,6 +111,7 @@ class GarageRepairOut(BaseModel):
     status: str
     purchase_id: Optional[int] = None
     attachments_count: int = 0
+    attachments: List[GarageRepairAttachmentOut] = []
     created_at: datetime
 
 
@@ -113,6 +124,7 @@ class GaragePartOut(BaseModel):
     purchase_subject: Optional[str] = None
     repair_id: Optional[int] = None
     product_id: Optional[int] = None
+    item_vehicle_id: Optional[int] = None
     item_name: str
     quantity: Optional[float] = None
     unit: Optional[str] = None
@@ -195,3 +207,31 @@ class VehicleGarageOut(BaseModel):
     parts: List[GaragePartOut]
     defects: List[GarageDefectOut]
     summary: GarageSummaryMetricsOut
+
+
+class GarageLinkablePurchaseOut(BaseModel):
+    id: int
+    purchase_number: Optional[str] = None
+    subject: Optional[str] = None
+    purchase_date: Optional[date] = None
+    status: Optional[str] = None
+    total_amount: Optional[float] = None
+    items_count: int = 0
+    vehicle_id: Optional[int] = None
+    vehicle_plate: Optional[str] = None
+
+
+class GarageLinkPurchaseIn(BaseModel):
+    purchase_id: int
+    repair_id: Optional[int] = None
+    create_repair: bool = False
+    repair_date: Optional[date] = None
+    repair_description: Optional[str] = None
+    mileage_at_repair: Optional[int] = None
+    performed_by_name: Optional[str] = None
+
+
+class GarageLinkPurchaseOut(BaseModel):
+    ok: bool = True
+    purchase_id: int
+    repair_id: Optional[int] = None

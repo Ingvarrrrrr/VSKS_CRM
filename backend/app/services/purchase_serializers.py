@@ -91,6 +91,7 @@ def _item_to_out(
         product_id=item.product_id,
         event_id=_item_event_id,
         event_name=_item_event_name,
+        vehicle_id=getattr(item, 'vehicle_id', None),
         item_name=item.item_name,
         item_type=item.item_type,
         quantity=item.quantity,

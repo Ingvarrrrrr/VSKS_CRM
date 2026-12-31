@@ -56,6 +56,7 @@ class PurchaseItemCreate(BaseModel):
     feo_category_id: Optional[int] = None  # FCAT-B1: per-item привязка к leaf FeoCategory
     needed_date: Optional[_Date] = None  # W2: дата потребности per-item
     event_id: Optional[int] = None  # CL-50: per-item мероприятие (для авансовых отчётов и служебок)
+    vehicle_id: Optional[int] = None  # Привязка конкретной позиции закупки к ТС (3D-гараж)
     over_plan: bool = False  # false — расходует план элемента ФЭО; true — сверх плана
     # Стадия «Приняли» (5-я стадия жизненного цикла позиции): заполняется автоматически
     # при переходе закупки в delivered, правится вручную — см. purchase_transitions.py.

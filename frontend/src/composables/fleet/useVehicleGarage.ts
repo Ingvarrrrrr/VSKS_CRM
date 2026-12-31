@@ -1,182 +1,20 @@
 import { computed, ref } from 'vue'
 import { apiFetch } from '@/api'
 import type { PaintFinish } from './garagePaint'
+import type {
+  GarageDefect,
+  GarageDefectCreatePayload,
+  GarageDefectPatchPayload,
+  GarageHoverEntity,
+  GarageLinkPurchasePayload,
+  GarageLinkablePurchase,
+  GarageModelUpdateResponse,
+  GaragePaintUpdateResponse,
+  GarageRepairAttachment,
+  VehicleGarageResponse,
+} from './garageTypes'
 
-export interface Vehicle3DModel {
-  id: string
-  label: string
-  category: string
-  url: string
-}
-
-export interface VehicleGarageSummary {
-  id: number
-  brand: string | null
-  model: string | null
-  plate: string | null
-  vin: string | null
-  year_of_manufacture: number | null
-  color: string | null
-  type: string | null
-  body_type: string | null
-  state: string | null
-  current_odometer_km: number | null
-  next_to_km: number | null
-  last_to_mileage_km: number | null
-  last_to_date: string | null
-  tech_inspection_until: string | null
-  engine_power_hp: number | null
-  engine_volume_l: number | null
-  fuel_type: string | null
-  owner_org_name: string | null
-  assigned_org_name: string | null
-  model_image_url: string | null
-  model_3d_id: string
-  model_3d_url: string
-  model_3d_label: string
-  model_3d_category: string
-  model_3d_is_override: boolean
-  paint_color: string | null
-  paint_finish: PaintFinish
-}
-
-export interface GarageRepair {
-  id: number
-  vehicle_id: number
-  date: string
-  description: string | null
-  cost_amount: number | null
-  performed_by_name: string | null
-  mileage_at_repair: number | null
-  status: string
-  purchase_id: number | null
-  attachments_count: number
-  created_at: string
-}
-
-export interface GaragePart {
-  item_id: number
-  purchase_id: number
-  purchase_number: string | null
-  purchase_date: string | null
-  purchase_status: string | null
-  purchase_subject: string | null
-  repair_id: number | null
-  product_id: number | null
-  item_name: string
-  quantity: number | null
-  unit: string | null
-  unit_price: number | null
-  total_price: number | null
-  product_photo_url: string | null
-  category: string | null
-}
-
-export type DefectSeverity = 'low' | 'medium' | 'high' | 'critical'
-export type DefectStatus = 'open' | 'in_progress' | 'resolved'
-
-export interface GarageDefect {
-  id: number
-  vehicle_id: number
-  title: string
-  comment: string | null
-  zone: string | null
-  severity: DefectSeverity
-  status: DefectStatus
-  pos_x: number
-  pos_y: number
-  pos_z: number
-  normal_x: number | null
-  normal_y: number | null
-  normal_z: number | null
-  linked_repair_id: number | null
-  linked_purchase_item_id: number | null
-  created_by_id: number | null
-  created_by_name: string | null
-  created_at: string
-  updated_at: string
-}
-
-export interface GarageSummaryMetrics {
-  repairs_count: number
-  repairs_total_cost: number
-  parts_count: number
-  parts_total_cost: number
-  defects_open_count: number
-  defects_total_count: number
-  km_to_next_to: number | null
-}
-
-export interface VehicleGarageResponse {
-  vehicle: VehicleGarageSummary
-  catalog_3d: Vehicle3DModel[]
-  repairs: GarageRepair[]
-  parts: GaragePart[]
-  defects: GarageDefect[]
-  summary: GarageSummaryMetrics
-}
-
-export interface GarageDefectCreatePayload {
-  title: string
-  comment?: string | null
-  zone?: string | null
-  severity: DefectSeverity
-  status: DefectStatus
-  pos_x: number
-  pos_y: number
-  pos_z: number
-  normal_x?: number | null
-  normal_y?: number | null
-  normal_z?: number | null
-  linked_repair_id?: number | null
-  linked_purchase_item_id?: number | null
-}
-
-export interface GarageDefectPatchPayload {
-  title?: string
-  comment?: string | null
-  zone?: string | null
-  severity?: DefectSeverity
-  status?: DefectStatus
-  pos_x?: number
-  pos_y?: number
-  pos_z?: number
-  normal_x?: number | null
-  normal_y?: number | null
-  normal_z?: number | null
-  linked_repair_id?: number | null
-  linked_purchase_item_id?: number | null
-}
-
-export interface GarageModelUpdateResponse {
-  model_3d_id: string
-  model_3d_url: string
-  model_3d_label: string
-  model_3d_category: string
-  model_3d_is_override: boolean
-}
-
-export interface GaragePaintUpdateResponse {
-  paint_color: string | null
-  paint_finish: PaintFinish
-}
-
-export type GarageHoverEntity = { type: 'defect' | 'repair' | 'part'; id: number } | null
-
-export function formatGarageRub(val: number | null | undefined): string {
-  if (val === null || val === undefined || Number.isNaN(val)) return '—'
-  return `${val.toLocaleString('ru-RU', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })} ₽`
-}
-
-export function formatGarageDate(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleDateString('ru-RU')
-}
+export * from './garageTypes'
 
 export function useVehicleGarage() {
   const garage = ref<VehicleGarageResponse | null>(null)
@@ -184,6 +22,9 @@ export function useVehicleGarage() {
   const savingModel = ref(false)
   const savingPaint = ref(false)
   const savingDefect = ref(false)
+  const linkingPurchase = ref(false)
+  const uploadingRepairId = ref<number | null>(null)
+  const downloadingAttId = ref<number | null>(null)
   const error = ref<string | null>(null)
   const hoveredEntity = ref<GarageHoverEntity>(null)
 
@@ -387,12 +228,111 @@ export function useVehicleGarage() {
     }
   }
 
+  async function searchLinkablePurchases(vehicleId: number, q = '', limit = 30) {
+    return await apiFetch<GarageLinkablePurchase[]>(
+      `/vehicles/${vehicleId}/garage/linkable-purchases?q=${encodeURIComponent(q)}&limit=${limit}`,
+    )
+  }
+
+  async function linkPurchase(vehicleId: number, payload: GarageLinkPurchasePayload) {
+    linkingPurchase.value = true
+    try {
+      const res = await apiFetch<{ ok: boolean; purchase_id: number; repair_id: number | null }>(
+        `/vehicles/${vehicleId}/garage/link-purchase`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      )
+      await loadGarage(vehicleId)
+      return res
+    } finally {
+      linkingPurchase.value = false
+    }
+  }
+
+  async function unlinkPurchase(vehicleId: number, purchaseId: number) {
+    linkingPurchase.value = true
+    try {
+      const res = await apiFetch<{ ok: boolean }>(
+        `/vehicles/${vehicleId}/garage/unlink-purchase/${purchaseId}`,
+        { method: 'DELETE' },
+      )
+      await loadGarage(vehicleId)
+      return res
+    } finally {
+      linkingPurchase.value = false
+    }
+  }
+
+  async function uploadRepairAttachment(
+    vehicleId: number,
+    repairId: number,
+    kind: string,
+    file: File,
+  ) {
+    uploadingRepairId.value = repairId
+    try {
+      const fd = new FormData()
+      fd.append('repair_id', String(repairId))
+      fd.append('kind', kind)
+      fd.append('name', file.name)
+      fd.append('file', file)
+      const att = await apiFetch<any>('/repair-attachments/upload', {
+        method: 'POST',
+        body: fd,
+      })
+      await loadGarage(vehicleId)
+      return att
+    } finally {
+      uploadingRepairId.value = null
+    }
+  }
+
+  async function downloadRepairAttachment(att: GarageRepairAttachment) {
+    downloadingAttId.value = att.id
+    try {
+      const urlPath = att.download_url || `/api/repair-attachments/${att.id}/download`
+      const res = await fetch(urlPath, { credentials: 'include' })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const blob = await res.blob()
+      const objectUrl = URL.createObjectURL(blob)
+      const canPreview = Boolean(
+        att.mime_type && (att.mime_type.startsWith('image/') || att.mime_type === 'application/pdf'),
+      )
+      if (canPreview) {
+        const opened = window.open(objectUrl, '_blank', 'noopener')
+        if (!opened) {
+          const a = document.createElement('a')
+          a.href = objectUrl
+          a.download = att.filename
+          document.body.appendChild(a)
+          a.click()
+          a.remove()
+        }
+      } else {
+        const a = document.createElement('a')
+        a.href = objectUrl
+        a.download = att.filename
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+      }
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
+    } finally {
+      downloadingAttId.value = null
+    }
+  }
+
   return {
     garage,
     loading,
     savingModel,
     savingPaint,
     savingDefect,
+    linkingPurchase,
+    uploadingRepairId,
+    downloadingAttId,
     error,
     hoveredEntity,
     hasActiveFocus,
@@ -407,5 +347,10 @@ export function useVehicleGarage() {
     createDefect,
     updateDefect,
     deleteDefect,
+    searchLinkablePurchases,
+    linkPurchase,
+    unlinkPurchase,
+    uploadRepairAttachment,
+    downloadRepairAttachment,
   }
 }

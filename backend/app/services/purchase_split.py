@@ -60,7 +60,7 @@ ITEM_COPY_FIELDS = [
     "country_origin", "feo_planned_item_id", "feo_category_id",
     "match_confirmed", "contractor_id", "contractor_inn", "contractor_name",
     "vat_rate", "vat_amount", "total_with_vat", "vat_on_top",
-    "needed_date", "wish_item_id", "over_plan",
+    "needed_date", "vehicle_id", "wish_item_id", "over_plan",
     "accepted_name", "accepted_quantity", "accepted_unit", "item_form",
 ]
 

@@ -1,9 +1,9 @@
 """Роутер 3D-гаража автомобиля: сводка, выбор 3D-модели и CRUD 3D-пинов дефектов."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -19,6 +19,9 @@ from app.schemas.vehicle_garage import (
     GarageDefectCreate,
     GarageDefectOut,
     GarageDefectPatch,
+    GarageLinkPurchaseIn,
+    GarageLinkPurchaseOut,
+    GarageLinkablePurchaseOut,
     GarageModelOut,
     GarageModelUpdate,
     GaragePaintOut,
@@ -26,6 +29,11 @@ from app.schemas.vehicle_garage import (
     VehicleGarageOut,
 )
 from app.services.vehicle_3d_models import VEHICLE_3D_BY_ID, resolve_vehicle_3d_model
+from app.services.vehicle_garage_links import (
+    link_purchase_to_vehicle,
+    search_linkable_purchases,
+    unlink_purchase_from_vehicle,
+)
 from app.services.vehicle_garage_service import (
     build_vehicle_garage_payload,
     defect_to_out,
@@ -279,3 +287,52 @@ async def delete_vehicle_garage_defect(
     await db.delete(defect)
     await db.commit()
     return None
+
+
+@router.get("/{vehicle_id}/garage/linkable-purchases", response_model=List[GarageLinkablePurchaseOut])
+async def get_vehicle_garage_linkable_purchases(
+    vehicle_id: int,
+    q: str = Query(default=""),
+    limit: int = Query(default=30, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_tab("vehicles")),
+):
+    """GET /api/vehicles/{vehicle_id}/garage/linkable-purchases — поиск закупок для привязки."""
+    vehicle = await _get_vehicle_or_404(db, vehicle_id)
+    _check_vehicle_visibility(vehicle, current_user)
+    return await search_linkable_purchases(db, q=q, limit=limit)
+
+
+@router.post("/{vehicle_id}/garage/link-purchase", response_model=GarageLinkPurchaseOut)
+async def post_vehicle_garage_link_purchase(
+    vehicle_id: int,
+    body: GarageLinkPurchaseIn,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_action("vehicle.edit")),
+):
+    """POST /api/vehicles/{vehicle_id}/garage/link-purchase — привязать закупку к ТС/ремонту."""
+    vehicle = await _get_vehicle_or_404(db, vehicle_id)
+    _check_vehicle_visibility(vehicle, current_user)
+    return await link_purchase_to_vehicle(
+        db,
+        vehicle=vehicle,
+        body=body,
+        current_user=current_user,
+    )
+
+
+@router.delete("/{vehicle_id}/garage/unlink-purchase/{purchase_id}")
+async def delete_vehicle_garage_unlink_purchase(
+    vehicle_id: int,
+    purchase_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_action("vehicle.edit")),
+):
+    """DELETE /api/vehicles/{vehicle_id}/garage/unlink-purchase/{purchase_id} — отвязать закупку от ТС."""
+    vehicle = await _get_vehicle_or_404(db, vehicle_id)
+    _check_vehicle_visibility(vehicle, current_user)
+    return await unlink_purchase_from_vehicle(
+        db,
+        vehicle_id=vehicle_id,
+        purchase_id=purchase_id,
+    )

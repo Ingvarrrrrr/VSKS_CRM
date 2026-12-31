@@ -188,6 +188,7 @@ class _ItemPatchBody(BaseModel):
     # не «сбросить на null» — явный null тоже различим через model_fields_set.
     vat_on_top: Optional[bool] = None
     event_id: Optional[int] = None
+    vehicle_id: Optional[int] = None
     okpd2_code: Optional[str] = None
     kosgu_code: Optional[str] = None
     debit_account: Optional[str] = None
@@ -643,6 +644,15 @@ async def patch_purchase_item(
             it.event_id = body.event_id
         else:
             it.event_id = None
+    if "vehicle_id" in body.model_fields_set:
+        if body.vehicle_id is not None:
+            from app.models.vehicle import Vehicle as _Vehicle
+            _veh = await db.get(_Vehicle, body.vehicle_id)
+            if not _veh:
+                raise HTTPException(404, "ТС не найдено")
+            it.vehicle_id = body.vehicle_id
+        else:
+            it.vehicle_id = None
     if any(k in body.model_fields_set for k in ("okpd2_code", "kosgu_code", "debit_account")):
         from app.services.accounting_codes_catalog import normalize_code_str, normalize_debit_account
         if "okpd2_code" in body.model_fields_set:
@@ -749,6 +759,7 @@ async def patch_purchase_item(
         "item_form": it.item_form,
         "event_id": it.event_id,
         "event_name": _item_event_name,
+        "vehicle_id": getattr(it, "vehicle_id", None),
         "okpd2_code": getattr(it, "okpd2_code", None),
         "kosgu_code": getattr(it, "kosgu_code", None),
         "debit_account": getattr(it, "debit_account", None),
@@ -1147,6 +1158,7 @@ async def split_purchase_item(
     _src_receipt_id = it.receipt_id
     _src_needed_date = it.needed_date
     _src_event_id = getattr(it, "event_id", None)
+    _src_vehicle_id = getattr(it, "vehicle_id", None)
     _src_final_unit_price = it.final_unit_price
     _src_planned_unit_price = it.planned_unit_price
     _src_extra_attrs = it.extra_attrs or {}
@@ -1204,6 +1216,7 @@ async def split_purchase_item(
             receipt_id=_src_receipt_id,
             needed_date=_src_needed_date,
             event_id=_src_event_id,
+            vehicle_id=_src_vehicle_id,
             # W1 (hard link заявка↔строка закупки): одна позиция заявки не может
             # соответствовать двум строкам закупки — у НОВЫХ частей wish_item_id
             # всегда NULL, привязку к заявке «наследует» только исходная строка.

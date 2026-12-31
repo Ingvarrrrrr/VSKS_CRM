@@ -65,6 +65,8 @@
           :is-defect-focused="isDefectFocused"
           :is-repair-focused="isRepairFocused"
           :is-part-focused="isPartFocused"
+          :uploading-repair-id="uploadingRepairId"
+          :downloading-att-id="downloadingAttId"
           @update:active-tab="tab => (activeSection = tab)"
           @close="activeSection = 'overview'"
           @toggle-placing="toggleDefectPlacing"
@@ -77,6 +79,10 @@
           @preview-paint="(c, f) => setPaint(c, f)"
           @save-paint="onSavePaint"
           @select-model="onModelSelect"
+          @open-link-purchase="onOpenLinkPurchase"
+          @unlink-purchase="onUnlinkPurchase"
+          @upload-attachment="onUploadRepairAttachment"
+          @download-attachment="onDownloadRepairAttachment"
         />
       </transition>
 
@@ -106,6 +112,15 @@
         :saving="savingDefect"
         @save="onSaveDefect"
       />
+
+      <GarageLinkPurchaseDialog
+        v-model="linkPurchaseDialogOpen"
+        :repairs="garage.repairs"
+        :default-create-repair="linkDialogCreateRepair"
+        :search-fn="q => searchLinkablePurchases(vehicleId, q)"
+        :saving="linkingPurchase"
+        @link="onLinkPurchase"
+      />
     </template>
   </div>
 </template>
@@ -114,12 +129,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useToast } from '@/composables/useToast'
 import type { PaintFinish } from '@/composables/fleet/garagePaint'
 import {
   useVehicleGarage,
   type DefectSeverity,
   type DefectStatus,
   type GarageDefect,
+  type GarageLinkPurchasePayload,
+  type GarageRepairAttachment,
 } from '@/composables/fleet/useVehicleGarage'
 import {
   useGarageThreeScene,
@@ -132,11 +150,13 @@ import GarageSideInspector, {
 } from '@/components/fleet/garage/GarageSideInspector.vue'
 import GarageVehicleBadge from '@/components/fleet/garage/GarageVehicleBadge.vue'
 import GarageDefectDialog from '@/components/fleet/garage/GarageDefectDialog.vue'
+import GarageLinkPurchaseDialog from '@/components/fleet/garage/GarageLinkPurchaseDialog.vue'
 import GarageBottomBar from '@/components/fleet/garage/GarageBottomBar.vue'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const { success: toastSuccess, error: toastError } = useToast()
 
 const vehicleId = computed(() => Number(route.params.id) || 0)
 
@@ -153,6 +173,9 @@ const {
   savingModel,
   savingPaint,
   savingDefect,
+  linkingPurchase,
+  uploadingRepairId,
+  downloadingAttId,
   error,
   hasActiveFocus,
   setHover,
@@ -166,6 +189,11 @@ const {
   createDefect,
   updateDefect,
   deleteDefect,
+  searchLinkablePurchases,
+  linkPurchase,
+  unlinkPurchase,
+  uploadRepairAttachment,
+  downloadRepairAttachment,
 } = useVehicleGarage()
 
 const viewportRef = ref<InstanceType<typeof GarageViewport3D> | null>(null)
@@ -179,6 +207,8 @@ const isPlacingDefect = ref(false)
 const defectDialogOpen = ref(false)
 const editingDefect = ref<GarageDefect | null>(null)
 const pendingCoords = ref<PlacedDefectCoords | null>(null)
+const linkPurchaseDialogOpen = ref(false)
+const linkDialogCreateRepair = ref(false)
 
 function onPlacedOnMesh(coords: PlacedDefectCoords) {
   isPlacingDefect.value = false
@@ -301,8 +331,56 @@ async function onSaveDefect(payload: {
   pendingCoords.value = null
 }
 
+function onOpenLinkPurchase(defaultCreateRepair: boolean) {
+  linkDialogCreateRepair.value = defaultCreateRepair
+  linkPurchaseDialogOpen.value = true
+}
+
+async function onLinkPurchase(payload: GarageLinkPurchasePayload) {
+  if (!vehicleId.value) return
+  try {
+    await linkPurchase(vehicleId.value, payload)
+    linkPurchaseDialogOpen.value = false
+    toastSuccess('Закупка привязана к автомобилю')
+  } catch (e: any) {
+    toastError(e?.detail || e?.message || 'Не удалось привязать закупку')
+  }
+}
+
+async function onUnlinkPurchase(purchaseId: number) {
+  if (!vehicleId.value) return
+  try {
+    await unlinkPurchase(vehicleId.value, purchaseId)
+    toastSuccess('Закупка отвязана от автомобиля')
+  } catch (e: any) {
+    toastError(e?.detail || e?.message || 'Не удалось отвязать закупку')
+  }
+}
+
+async function onUploadRepairAttachment(repairId: number, kind: string, file: File) {
+  if (!vehicleId.value) return
+  try {
+    await uploadRepairAttachment(vehicleId.value, repairId, kind, file)
+    toastSuccess(`Файл «${file.name}» прикреплён`)
+  } catch (e: any) {
+    toastError(e?.detail || e?.message || 'Не удалось загрузить файл')
+  }
+}
+
+async function onDownloadRepairAttachment(att: GarageRepairAttachment) {
+  try {
+    await downloadRepairAttachment(att)
+  } catch (e: any) {
+    toastError(e?.message || 'Не удалось открыть файл')
+  }
+}
+
 function onKeyDown(ev: KeyboardEvent) {
   if (ev.key !== 'Escape') return
+  if (linkPurchaseDialogOpen.value) {
+    linkPurchaseDialogOpen.value = false
+    return
+  }
   if (defectDialogOpen.value) {
     defectDialogOpen.value = false
     return

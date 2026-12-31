@@ -101,13 +101,24 @@
                  ItemsTableWish.vue/ItemsTableStages.vue — второе дерево не заводим). При
                  feoPerItem=true категория дополнительно редактируется в feo-attrs-row —
                  дублирования редактирования нет, чип здесь read-only. -->
-            <ItemFeoCategoryChip
-              v-if="item.feo_category_id != null"
-              :category-id="item.feo_category_id"
-              :nodes="feoNodes || []"
-              :locked="isItemFeoCategoryLocked(item) || isWishItemCategoryLockedByPlan(item, !!isWishStage)"
-              class="mt-1"
-            />
+            <div class="d-flex align-center flex-wrap ga-1 mt-1">
+              <ItemFeoCategoryChip
+                v-if="item.feo_category_id != null"
+                :category-id="item.feo_category_id"
+                :nodes="feoNodes || []"
+                :locked="isItemFeoCategoryLocked(item) || isWishItemCategoryLockedByPlan(item, !!isWishStage)"
+              />
+              <ItemVehicleChipPicker
+                v-if="supportsVehicleBinding"
+                :vehicle-id="item.vehicle_id ?? null"
+                :vehicles="vehicles || []"
+                :loading="vehiclesLoading"
+                :readonly="readonly"
+                @open="emit('load-vehicles')"
+                @search="q => emit('search-vehicles', q)"
+                @change="vid => emit('item-vehicle-change', idx, vid)"
+              />
+            </div>
             <!-- Phase 27.1.2: inline contractor убран для не-advance из flat layout. Per-item contractor только в advance_report mode (колонка showContractorColumn справа). -->
           </td>
           <td>
@@ -544,6 +555,7 @@ import { isItemFeoCategoryLocked, feoLockChipLabel, FEO_CATEGORY_LOCKED_HINT, is
 // единственный рендерер (Правило №6), общий для Flat/Stages/Wish/ItemsCardsView.
 import ItemRowFormSwitch from '@/components/items/ItemRowFormSwitch.vue'
 import ItemFeoCategoryChip from '@/components/purchase/ItemFeoCategoryChip.vue'
+import ItemVehicleChipPicker, { type VehicleOptionItem } from '@/components/items/ItemVehicleChipPicker.vue'
 import type { ItemFormCode, ItemFormField } from '@/utils/itemAmounts'
 import { vatOnTopToTriState, triStateToVatOnTop } from '@/composables/useVatCalc'
 
@@ -669,6 +681,9 @@ const props = defineProps<{
   events?: EventOption[]
   defaultEventId?: number | null
   eventPerItem?: boolean
+  supportsVehicleBinding?: boolean
+  vehicles?: VehicleOptionItem[]
+  vehiclesLoading?: boolean
   contractors: Contractor[]
   contractorLookupLoading: Record<number, boolean>
   selectedItemIdxs: number[]
@@ -823,6 +838,9 @@ const emit = defineEmits<{
   'item-pick-unallocated': [idx: number, parentId: number | null]
   'item-type-change': [idx: number, val: string]
   'item-event-change': [idx: number, val: number | null]
+  'item-vehicle-change': [idx: number, val: number | null]
+  'load-vehicles': []
+  'search-vehicles': [q: string]
   'enable-event-per-item': []
   'items-changed': []
   'planned-item-created': []

@@ -105,6 +105,17 @@
                     </v-chip>
                   </template>
                 </v-tooltip>
+                <ItemVehicleChipPicker
+                  v-if="supportsVehicleBinding"
+                  class="mt-1"
+                  :vehicle-id="item.vehicle_id ?? null"
+                  :vehicles="vehicles || []"
+                  :loading="vehiclesLoading"
+                  :readonly="readonly"
+                  @open="emit('load-vehicles')"
+                  @search="q => emit('search-vehicles', q)"
+                  @change="vid => emit('item-vehicle-change', idx, vid)"
+                />
               </div>
             </td>
             <!-- Баг 2026-10-01 (QA): эта ячейка — ЧИСТО текстовая (никаких интерактивных
@@ -774,6 +785,7 @@ import { PLAN_PRICE_LOCKED_HINT } from '@/constants/planPriceLabels'
 import { isItemFeoCategoryLocked, isWishItemCategoryLockedByPlan, FEO_CATEGORY_LOCKED_HINT } from '@/utils/feoItemLock'
 import ItemRowFormSwitch from '@/components/items/ItemRowFormSwitch.vue'
 import ItemFeoCategoryChip from '@/components/purchase/ItemFeoCategoryChip.vue'
+import ItemVehicleChipPicker, { type VehicleOptionItem } from '@/components/items/ItemVehicleChipPicker.vue'
 import type { ItemFormCode, ItemFormField } from '@/utils/itemAmounts'
 import { formatExtraAttrsSummary } from '@/utils/itemAmounts'
 import { vatOnTopToTriState, triStateToVatOnTop } from '@/composables/useVatCalc'
@@ -818,6 +830,9 @@ const props = defineProps<{
   events?: EventOption[]
   defaultEventId?: number | null
   eventPerItem?: boolean
+  supportsVehicleBinding?: boolean
+  vehicles?: VehicleOptionItem[]
+  vehiclesLoading?: boolean
   contractorLookupLoading: Record<number, boolean>
   selectedItemIdxs: number[]
   allItemsSelected: boolean
@@ -1131,6 +1146,9 @@ const emit = defineEmits<{
   'item-pick-unallocated': [idx: number, parentId: number | null]
   'item-type-change': [idx: number, val: string]
   'item-event-change': [idx: number, val: number | null]
+  'item-vehicle-change': [idx: number, val: number | null]
+  'load-vehicles': []
+  'search-vehicles': [q: string]
   'enable-event-per-item': []
   'items-changed': []
   'planned-item-created': []

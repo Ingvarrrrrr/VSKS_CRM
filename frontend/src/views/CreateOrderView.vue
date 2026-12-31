@@ -386,24 +386,59 @@
                   </v-card>
                 </div>
               </div>
+              <div v-if="!showVehicleSelect && !form.vehicle_id" class="mt-2">
+                <v-chip
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  prepend-icon="mdi-car-plus"
+                  style="cursor: pointer"
+                  @click="openVehicleSelect"
+                >
+                  + Привязать к ТС
+                </v-chip>
+              </div>
               <v-expand-transition>
-                <v-autocomplete
-                  v-if="showVehicleSelect"
-                  v-model="form.vehicle_id"
-                  :items="vehicleOptions"
-                  item-title="label"
-                  item-value="id"
-                  label="Автомобиль"
-                  prepend-inner-icon="mdi-car"
-                  clearable
-                  variant="outlined"
-                  density="compact"
-                  :loading="vehiclesLoading"
-                  class="mt-2"
-                  hint="Связать закупку с ТС"
-                  persistent-hint
-                  @update:search="onVehicleSearch"
-                />
+                <div v-if="showVehicleSelect">
+                  <v-autocomplete
+                    v-model="form.vehicle_id"
+                    :items="vehicleOptions"
+                    item-title="label"
+                    item-value="id"
+                    label="Автомобиль"
+                    prepend-inner-icon="mdi-car"
+                    clearable
+                    variant="outlined"
+                    density="compact"
+                    :loading="vehiclesLoading"
+                    class="mt-2"
+                    hint="Связать закупку с ТС"
+                    persistent-hint
+                    @update:search="onVehicleSearch"
+                  />
+                  <div v-if="form.vehicle_id" class="d-flex align-center flex-wrap ga-2 mt-2">
+                    <v-btn
+                      size="x-small"
+                      variant="tonal"
+                      color="secondary"
+                      prepend-icon="mdi-cube-scan"
+                      :to="`/vehicles/${form.vehicle_id}/garage`"
+                    >
+                      3D-гараж
+                    </v-btn>
+                    <v-btn
+                      v-if="isEdit && purchaseId"
+                      size="x-small"
+                      variant="tonal"
+                      color="primary"
+                      prepend-icon="mdi-wrench-plus"
+                      :loading="linkingPurchaseToRepair"
+                      @click="linkPurchaseToVehicleRepair"
+                    >
+                      Записать в ТО
+                    </v-btn>
+                  </div>
+                </div>
               </v-expand-transition>
               </div><!-- /pub-target-subject -->
             </v-col>
@@ -958,6 +993,8 @@
             :events="filteredEvents"
             :default-event-id="form.event_id"
             :event-per-item="eventPerItem"
+            :vehicles="vehicleOptions"
+            :vehicles-loading="vehiclesLoading"
             :feo-per-item="form.feo_per_item"
             :level2-id="itemsFeoLevel2"
             :subsidy-id="form.subsidy_id"
@@ -980,6 +1017,8 @@
             @items-changed="syncContractPriceIfSingle"
             @reload-requested="loadPurchase"
             @enable-event-per-item="onEnableEventPerItem"
+            @load-vehicles="ensureVehiclesLoaded"
+            @search-vehicles="onVehicleSearch"
             @product-created="onProductCreatedFromEditor"
             @planned-item-created="reloadPurchasePlanned"
             @planned-item-deleted="reloadPurchasePlanned"
@@ -2705,6 +2744,7 @@ interface OrderItem {
   vat_rate?: string | null
   vat_on_top?: boolean | null
   event_id?: number | null
+  vehicle_id?: number | null
   okpd2_code?: string | null
   kosgu_code?: string | null
   debit_account?: string | null
@@ -2928,10 +2968,12 @@ const VEHICLE_KEYWORDS = [
   'страхован', 'запчаст', 'шиномонтаж', 'диагностик', 'мойка', 'эвакуатор',
   'осаго', 'каско', 'технический осмотр',
 ]
+const manualVehicleSelectOpen = ref(false)
+const linkingPurchaseToRepair = ref(false)
 const showVehicleSelect = computed(() => {
   const s = (form.subject || '').toLowerCase()
   const keywordMatch = VEHICLE_KEYWORDS.some(kw => s.includes(kw))
-  return keywordMatch || !!form.vehicle_id
+  return keywordMatch || !!form.vehicle_id || manualVehicleSelectOpen.value
 })
 const vehicleOptions = ref<Array<{ id: number; label: string }>>([])
 const vehiclesLoading = ref(false)
@@ -2951,12 +2993,34 @@ async function loadVehicles(q: string = '') {
     vehiclesLoading.value = false
   }
 }
+function ensureVehiclesLoaded() {
+  if (vehicleOptions.value.length === 0 && !vehiclesLoading.value) loadVehicles()
+}
+function openVehicleSelect() {
+  manualVehicleSelectOpen.value = true
+  ensureVehiclesLoaded()
+}
+async function linkPurchaseToVehicleRepair() {
+  if (!form.vehicle_id || !isEdit.value || !purchaseId.value) return
+  linkingPurchaseToRepair.value = true
+  try {
+    await apiFetch(`/vehicles/${form.vehicle_id}/garage/link-purchase`, {
+      method: 'POST',
+      body: { purchase_id: purchaseId.value, create_repair: true },
+    })
+    showSnack('Закупка добавлена в историю ТО машины')
+  } catch (e: any) {
+    showSnack(e?.detail || e?.message || 'Не удалось добавить закупку в историю ТО', 'error')
+  } finally {
+    linkingPurchaseToRepair.value = false
+  }
+}
 function onVehicleSearch(q: string) {
   if (vehicleSearchDebounce) clearTimeout(vehicleSearchDebounce)
   vehicleSearchDebounce = setTimeout(() => loadVehicles(q), 300)
 }
 watch(showVehicleSelect, (v) => {
-  if (v && vehicleOptions.value.length === 0) loadVehicles()
+  if (v) ensureVehiclesLoaded()
 })
 
 // Phase 26: Автосохранение — функции и watcher'ы (form объявлен выше, безопасно)
@@ -5262,6 +5326,7 @@ const loadPurchase = async () => {
         feo_planned_item_id: i.feo_planned_item_id ?? null,  // F-PIF1: per-item FEO (legacy)
         feo_category_id: i.feo_category_id ?? null,  // FCAT-F1: per-item leaf FeoCategory
         event_id: i.event_id ?? null,
+        vehicle_id: i.vehicle_id ?? null,
         okpd2_code: i.okpd2_code ?? null,
         kosgu_code: i.kosgu_code ?? null,
         debit_account: i.debit_account ?? null,
@@ -5287,6 +5352,9 @@ const loadPurchase = async () => {
         } : null,
       }
     })
+    if (data.vehicle_id != null || data.items.some((i: any) => i.vehicle_id != null)) {
+      ensureVehiclesLoaded()
+    }
     // Режим читаем из БД; фолбэк — только для записей, созданных до появления колонки.
     form.feo_per_item = data.feo_per_item ?? data.items.some((i: any) => i.feo_category_id != null)
     const loadedItemEventIds = (data.items || [])
@@ -5939,6 +6007,7 @@ const doSave = async (adminOverride: boolean): Promise<boolean> => {
         return {
           ...rest,
           event_id: eventPerItem.value ? (rest.event_id ?? null) : (form.event_id ?? null),
+          vehicle_id: rest.vehicle_id ?? null,
           okpd2_code: rest.okpd2_code ?? null,
           kosgu_code: rest.kosgu_code ?? null,
           debit_account: rest.debit_account ?? null,
@@ -6260,6 +6329,7 @@ function serializeItemsSnapshot(list: any[]): string {
       feo_category_id: i.feo_category_id ?? null,
       feo_planned_item_id: i.feo_planned_item_id ?? null,
       event_id: i.event_id ?? null,
+      vehicle_id: i.vehicle_id ?? null,
       country_origin: i.country_origin || '',
       tz_description: i.tz_description ?? null,
       extra_attrs: i.extra_attrs || {},

@@ -1,5 +1,5 @@
 <template>
-  <div class="fm-badge-wrap">
+  <div class="fm-badge-wrap" :class="{ 'fm-badge-wrap--embedded': embedded }">
     <!-- Фирменный бейдж авто Forza Motorsport 3 -->
     <div class="fm-car-badge">
       <div class="fm-car-badge__main">
@@ -36,6 +36,7 @@ import type { CameraPreset } from '@/composables/fleet/useGarageThreeScene'
 
 const props = defineProps<{
   vehicle: VehicleGarageSummary
+  embedded?: boolean
 }>()
 
 defineEmits<{
@@ -89,7 +90,7 @@ const classStatText = computed(() => {
 
 <style scoped>
 .fm-badge-wrap {
-  position: fixed;
+  position: absolute;
   right: 22px;
   bottom: 52px;
   z-index: 20;
@@ -98,6 +99,10 @@ const classStatText = computed(() => {
   align-items: flex-end;
   gap: 6px;
   user-select: none;
+}
+
+.fm-badge-wrap--embedded {
+  right: 84px;
 }
 
 .fm-car-badge {
@@ -199,6 +204,9 @@ const classStatText = computed(() => {
   .fm-badge-wrap {
     right: 12px;
     bottom: 50px;
+  }
+  .fm-badge-wrap--embedded {
+    right: 12px;
   }
   .fm-car-badge__title { font-size: 15px; }
 }

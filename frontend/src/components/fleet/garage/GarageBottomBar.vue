@@ -55,7 +55,7 @@
       </button>
       <button type="button" class="fm-hint fm-hint--btn" @click="$emit('exit')">
         <span class="fm-btn-dot fm-btn-dot--blue">X</span>
-        ESC Выход
+        {{ isFullscreen ? 'В карточку' : 'ESC Выход' }}
       </button>
     </div>
   </footer>
@@ -75,6 +75,7 @@ const props = defineProps<{
   nextToKm: number | null
   summary: GarageSummaryMetrics
   isPlacingDefect: boolean
+  isFullscreen?: boolean
 }>()
 
 defineEmits<{
@@ -113,7 +114,7 @@ const toProgressPercent = computed(() => {
 
 <style scoped>
 .fm-bottom-bar {
-  position: fixed;
+  position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
@@ -149,6 +150,13 @@ const toProgressPercent = computed(() => {
 
 .fm-stat--org {
   font-weight: 700;
+  min-width: 0;
+}
+
+.fm-stat--org span {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fm-stat__lbl {

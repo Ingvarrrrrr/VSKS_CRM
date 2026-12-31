@@ -2,6 +2,7 @@ import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { buildShowroomEnvironment, type ShowroomEnvHandle } from './garageShowroomEnv'
 import { applyVehiclePaint, cacheOriginalMaterials, type PaintFinish } from './garagePaint'
@@ -76,7 +77,10 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
 
   const raycaster = new THREE.Raycaster()
   const pointerDownPos = { x: 0, y: 0 }
+  const dracoLoader = new DRACOLoader()
+  dracoLoader.setDecoderPath('/draco/')
   const loader = new GLTFLoader()
+  loader.setDRACOLoader(dracoLoader)
 
   let animState: {
     active: boolean
@@ -439,6 +443,7 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
     if (scene) disposeObject3D(scene)
     envRT?.dispose()
     controls?.dispose()
+    dracoLoader.dispose()
     renderer?.dispose()
 
     renderer = null

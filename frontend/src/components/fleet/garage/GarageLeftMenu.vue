@@ -1,11 +1,37 @@
 <template>
   <nav class="fm-left-hud" aria-label="Меню 3D-гаража">
+    <!-- Верхние действия: возврат в карточку авто и полноэкранный режим -->
+    <div class="fm-top-actions">
+      <button
+        type="button"
+        class="fm-top-btn fm-top-btn--back"
+        @click="$emit('select', 'exit')"
+      >
+        <v-icon icon="mdi-arrow-left" size="15" />
+        <span>Карточка авто</span>
+      </button>
+      <button
+        type="button"
+        class="fm-top-btn fm-top-btn--fs"
+        :class="{ 'fm-top-btn--active': isFullscreen }"
+        :title="isFullscreen ? 'Выйти из полноэкранного режима (Esc)' : 'На весь экран'"
+        @click="$emit('toggle-fullscreen')"
+      >
+        <v-icon :icon="isFullscreen ? 'mdi-fullscreen-exit' : 'mdi-fullscreen'" size="16" />
+        <span>{{ isFullscreen ? 'Свернуть' : 'На весь экран' }}</span>
+      </button>
+    </div>
+
     <!-- Фирменный заголовок в стиле Forza Motorsport 3 с техническими уголками -->
     <div class="fm-brand">
       <span class="fm-corner fm-corner--tl" />
       <span class="fm-corner fm-corner--tr" />
       <span class="fm-corner fm-corner--bl" />
       <div class="fm-brand__main">GALA GARAGE</div>
+      <div v-if="vehicleTitle || vehiclePlate" class="fm-brand__vehicle">
+        <span v-if="vehicleTitle" class="fm-brand__model">{{ vehicleTitle }}</span>
+        <span v-if="vehiclePlate" class="fm-brand__plate">{{ vehiclePlate }}</span>
+      </div>
       <div class="fm-brand__sub">{{ orgTitle }}</div>
     </div>
 
@@ -42,6 +68,9 @@ export type GarageSectionId = 'overview' | 'defects' | 'paint' | 'repairs' | 'pa
 const props = defineProps<{
   activeSection: Exclude<GarageSectionId, 'exit'>
   ownerOrgName: string | null
+  vehicleTitle?: string
+  vehiclePlate?: string | null
+  isFullscreen?: boolean
   defectsCount: number
   modelsCount: number
   repairsCount: number
@@ -50,6 +79,7 @@ const props = defineProps<{
 
 defineEmits<{
   (e: 'select', section: GarageSectionId): void
+  (e: 'toggle-fullscreen'): void
 }>()
 
 const orgTitle = computed(() => {
@@ -95,21 +125,70 @@ const menuItems = computed<
 
 <style scoped>
 .fm-left-hud {
-  position: fixed;
-  top: 32px;
-  left: 38px;
-  width: 328px;
+  position: absolute;
+  top: 18px;
+  left: 24px;
+  width: 312px;
   z-index: 20;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 11px;
   pointer-events: none;
   user-select: none;
 }
 
+.fm-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.fm-top-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.24);
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  color: #0f172a;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.fm-top-btn:hover {
+  border-color: #c81d4e;
+  background: #ffffff;
+  color: #c81d4e;
+}
+
+.fm-top-btn--back {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.fm-top-btn--active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.fm-top-btn--active:hover {
+  background: #1e293b;
+  border-color: #c81d4e;
+  color: #ffffff;
+}
+
 .fm-brand {
   position: relative;
-  padding: 12px 18px 10px 18px;
+  padding: 10px 16px 8px 16px;
 }
 .fm-corner {
   position: absolute;
@@ -141,18 +220,46 @@ const menuItems = computed<
 }
 
 .fm-brand__main {
-  font-size: 31px;
+  font-size: 28px;
   font-weight: 900;
-  letter-spacing: 2.2px;
+  letter-spacing: 2px;
   line-height: 1;
   color: #111827;
   text-transform: uppercase;
 }
-.fm-brand__sub {
-  margin-top: 4px;
-  font-size: 13px;
+.fm-brand__vehicle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+  min-width: 0;
+}
+.fm-brand__model {
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 2.4px;
+  letter-spacing: 0.5px;
+  color: #0f172a;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fm-brand__plate {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+.fm-brand__sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 2px;
   color: #b91c3b;
   text-transform: uppercase;
   white-space: nowrap;
@@ -203,7 +310,7 @@ const menuItems = computed<
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 14px;
+  padding: 7px 13px;
   border: 1px solid rgba(255, 255, 255, 0.75);
 }
 
@@ -244,13 +351,17 @@ const menuItems = computed<
 
 @media (max-width: 960px) {
   .fm-left-hud {
-    top: 14px;
-    left: 14px;
+    top: 12px;
+    left: 12px;
     width: 260px;
-    gap: 10px;
+    gap: 8px;
   }
-  .fm-brand__main { font-size: 22px; }
+  .fm-top-btn {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+  .fm-brand__main { font-size: 21px; }
   .fm-tile__title { font-size: 13.5px; }
-  .fm-tile__inner { padding: 7px 10px; }
+  .fm-tile__inner { padding: 6px 10px; }
 }
 </style>

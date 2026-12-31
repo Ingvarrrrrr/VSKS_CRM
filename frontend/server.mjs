@@ -22,6 +22,7 @@ const MIME = {
   '.ttf': 'font/ttf',
   '.eot': 'application/vnd.ms-fontobject',
   '.glb': 'model/gltf-binary',
+  '.wasm': 'application/wasm',
 }
 
 createServer(async (req, res) => {

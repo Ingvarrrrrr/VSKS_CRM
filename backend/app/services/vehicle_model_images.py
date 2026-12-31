@@ -18,7 +18,7 @@ import re
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 
-VEHICLE_MODEL_IMAGE_VERSION = "2"
+VEHICLE_MODEL_IMAGE_VERSION = "3"
 
 
 def build_vehicle_model_image_url(model_id: str) -> str:

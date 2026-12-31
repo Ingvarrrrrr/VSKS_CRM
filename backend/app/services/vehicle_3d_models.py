@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-VEHICLE_3D_VERSION = "1"
+VEHICLE_3D_VERSION = "2"
 
 
 def build_vehicle_3d_url(model_id: str) -> str:

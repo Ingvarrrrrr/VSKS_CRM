@@ -1,5 +1,5 @@
 <template>
-  <div class="fm-garage-fullscreen">
+  <div class="garage-shell" :class="{ 'garage-shell--fullscreen': isFullscreen }">
     <!-- Состояние загрузки / ошибки -->
     <div v-if="loading" class="fm-garage-state">
       <v-progress-circular indeterminate color="#C81D4E" size="48" width="4" />
@@ -10,11 +10,11 @@
       <v-icon icon="mdi-alert-circle-outline" size="44" color="#C81D4E" />
       <div class="text-subtitle-1 font-weight-bold">{{ error }}</div>
       <v-btn color="#0F172A" variant="flat" class="text-white" @click="goBackToCard">
-        Вернуться в карточку ТС
+        ← Карточка авто
       </v-btn>
     </div>
 
-    <!-- Полноэкранная 3D-сцена лофт-шоурума Forza Motorsport 3 -->
+    <!-- 3D-сцена лофт-шоурума Forza Motorsport 3 -->
     <template v-else-if="garage">
       <div class="fm-garage-stage">
         <GarageViewport3D
@@ -33,15 +33,19 @@
         />
       </div>
 
-      <!-- Левая колонка меню (1-в-1 Forza Motorsport 3) -->
+      <!-- Левая колонка меню (1-в-1 Forza Motorsport 3) + возврат и fullscreen -->
       <GarageLeftMenu
         :active-section="activeSection"
         :owner-org-name="garage.vehicle.owner_org_name"
+        :vehicle-title="vehicleTitle"
+        :vehicle-plate="garage.vehicle.plate"
+        :is-fullscreen="isFullscreen"
         :defects-count="garage.defects.length"
         :models-count="garage.catalog_3d.length"
         :repairs-count="garage.repairs.length"
         :parts-count="garage.parts.length"
         @select="onSelectSection"
+        @toggle-fullscreen="toggleFullscreen"
       />
 
       <!-- Выдвижная правая стеклянная панель (скрыта в режиме «ОСМОТР 360°») -->
@@ -89,6 +93,7 @@
       <!-- Нижний правый фирменный бейдж авто + кнопки пресетов камеры -->
       <GarageVehicleBadge
         :vehicle="garage.vehicle"
+        :embedded="!isFullscreen"
         @camera-preset="setCameraPreset"
       />
 
@@ -100,6 +105,7 @@
         :next-to-km="garage.vehicle.next_to_km"
         :summary="garage.summary"
         :is-placing-defect="isPlacingDefect"
+        :is-fullscreen="isFullscreen"
         @toggle-placing="toggleDefectPlacing"
         @exit="goBackToCard"
       />
@@ -203,12 +209,23 @@ const defectsList = computed(() => garage.value?.defects ?? [])
 
 const activeSection = ref<'overview' | InspectorTab>('overview')
 const inspectorOpen = computed(() => activeSection.value !== 'overview')
+const isFullscreen = ref(false)
 const isPlacingDefect = ref(false)
 const defectDialogOpen = ref(false)
 const editingDefect = ref<GarageDefect | null>(null)
 const pendingCoords = ref<PlacedDefectCoords | null>(null)
 const linkPurchaseDialogOpen = ref(false)
 const linkDialogCreateRepair = ref(false)
+
+const vehicleTitle = computed(() => {
+  const v = garage.value?.vehicle
+  if (!v) return ''
+  return [v.year_of_manufacture, v.brand, v.model].filter(Boolean).join(' ')
+})
+
+function toggleFullscreen() {
+  isFullscreen.value = !isFullscreen.value
+}
 
 function onPlacedOnMesh(coords: PlacedDefectCoords) {
   isPlacingDefect.value = false
@@ -393,6 +410,10 @@ function onKeyDown(ev: KeyboardEvent) {
     activeSection.value = 'overview'
     return
   }
+  if (isFullscreen.value) {
+    isFullscreen.value = false
+    return
+  }
   goBackToCard()
 }
 
@@ -407,15 +428,30 @@ watch(vehicleId, initGarage)
 </script>
 
 <style scoped>
-.fm-garage-fullscreen {
+.garage-shell {
+  position: relative;
+  width: 100%;
+  height: calc(100vh - var(--v-layout-top, 48px) - var(--gala-safe-top, 0px));
+  min-height: 620px;
+  overflow: hidden;
+  background: #e6ecf3;
+  color: #0f172a;
+}
+
+.garage-shell--fullscreen {
   position: fixed;
   inset: 0;
   z-index: 2400;
   width: 100vw;
   height: 100vh;
-  overflow: hidden;
-  background: #e6ecf3;
-  color: #0f172a;
+  min-height: 0;
+}
+
+@media (max-width: 959.98px) {
+  .garage-shell:not(.garage-shell--fullscreen) {
+    height: calc(100vh - var(--v-layout-top, 48px) - var(--gala-safe-top, 0px) - 60px - env(safe-area-inset-bottom, 0px));
+    min-height: 480px;
+  }
 }
 
 .fm-garage-stage {
@@ -424,8 +460,9 @@ watch(vehicleId, initGarage)
 }
 
 .fm-garage-state {
-  position: fixed;
+  position: absolute;
   inset: 0;
+  z-index: 30;
   display: flex;
   flex-direction: column;
   align-items: center;

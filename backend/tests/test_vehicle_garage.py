@@ -42,7 +42,7 @@ def test_catalog_has_27_models_and_valid_urls():
     ids = [m["id"] for m in VEHICLE_3D_CATALOG]
     assert len(set(ids)) == 27
     for entry in VEHICLE_3D_CATALOG:
-        assert entry["url"] == f"/models/vehicles/{entry['id']}.glb?v=1"
+        assert entry["url"] == f"/models/vehicles/{entry['id']}.glb?v=2"
         assert entry["label"]
         assert entry["category"]
 
@@ -72,7 +72,7 @@ def test_catalog_has_27_models_and_valid_urls():
 def test_resolve_vehicle_3d_model_auto_matching(kwargs, expected_id):
     res = resolve_vehicle_3d_model(_ns_vehicle(**kwargs))
     assert res["id"] == expected_id
-    assert res["url"] == f"/models/vehicles/{expected_id}.glb?v=1"
+    assert res["url"] == f"/models/vehicles/{expected_id}.glb?v=2"
     assert res["is_override"] is False
 
 

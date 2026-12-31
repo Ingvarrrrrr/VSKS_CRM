@@ -139,6 +139,7 @@
             :is-to-soon="isToSoon"
             :format-date="formatDate"
             @open-photos="activeTab = 'photos'"
+            @open-garage="$router.push(`/vehicles/${vehicle.id}/garage`)"
           />
 
           <VehicleQuickStats
@@ -595,6 +596,7 @@ watch(activeTab, (val, oldVal) => {
 }
 
 .vp-hero__photo {
+  position: relative;
   width: 120px;
   height: 80px;
   border-radius: 12px;
@@ -605,6 +607,24 @@ watch(activeTab, (val, oldVal) => {
   background: rgba(0,0,0,0.04);
   flex-shrink: 0;
   overflow: hidden;
+}
+.vp-hero__garage-badge {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  pointer-events: none;
 }
 .vp-hero__photo--model {
   width: 210px;

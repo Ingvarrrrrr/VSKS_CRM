@@ -420,6 +420,13 @@ const router = createRouter({
       meta: { requiresAuth: true, title: 'Карточка ТС', tab_key: 'vehicles' },
     },
     {
+      path: '/vehicles/:id(\\d+)/garage',
+      name: 'vehicle-garage',
+      component: () => import('../views/property/Vehicle3DGarageView.vue'),
+      props: true,
+      meta: { requiresAuth: true, title: '3D-гараж ТС', tab_key: 'vehicles' },
+    },
+    {
       path: '/fleet/documents',
       name: 'fleet-documents',
       component: () => import('../views/fleet/FleetDocumentsView.vue'),

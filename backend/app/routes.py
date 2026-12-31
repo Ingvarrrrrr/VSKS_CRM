@@ -274,7 +274,7 @@ from app.routers import purchase_receipts_import
 from app.routers import purchase_receipts_export
 from app.routers import analytics as analytics_router
 from app.routers import report_configs as report_configs_router
-from app.routers import vehicles_dashboard, vehicles, vehicle_attachments, repair_attachments
+from app.routers import vehicles_dashboard, vehicles, vehicle_attachments, repair_attachments, vehicle_garage
 from app.routers import vehicles_dashboard_drill, vehicles_dashboard_summary, vehicles_dashboard_fines
 # Соседи dashboard.router после резки монолита 1641→core (Правило №5, 2026-09-08).
 from app.routers import dashboard_charts, dashboard_analytics, dashboard_financial_plan, dashboard_financial_plan_export
@@ -599,6 +599,7 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(vehicles_import_router.vehicles_template_router)  # /api/vehicles/import-template (BEFORE vehicles catch-all)
     app.include_router(vehicle_fields_router.router)       # /api/vehicle-fields (Автоблок §4)
     app.include_router(body_type_icons_router.router)      # /api/body-type-icons (редактор значков кузова, 2026-09)
+    app.include_router(vehicle_garage.router)              # /api/vehicles/{id}/garage (3D-гараж)
     app.include_router(vehicles.router)                    # /api/vehicles (catch-all /{vehicle_id:int})
     app.include_router(vehicle_attachments.router)         # /api/vehicle-attachments
     app.include_router(repair_attachments.router)          # /api/repair-attachments

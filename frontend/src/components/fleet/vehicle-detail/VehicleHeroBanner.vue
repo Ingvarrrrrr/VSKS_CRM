@@ -10,8 +10,8 @@
         'vp-hero__photo--model': !photoUrl && Boolean(modelImageUrl ?? vehicle.model_image_url),
       }"
       role="button"
-      :title="photoUrl ? 'Открыть фото' : 'Перейти к фотографиям'"
-      @click="$emit('open-photos')"
+      title="Открыть 3D-гараж автомобиля"
+      @click="$emit('open-garage')"
     >
       <img
         v-if="photoUrl"
@@ -28,6 +28,10 @@
         height="100%"
       />
       <v-icon v-else icon="mdi-camera" size="36" class="vp-hero__photo-icon" />
+      <span class="vp-hero__garage-badge">
+        <v-icon icon="mdi-cube-outline" size="12" />
+        3D Гараж
+      </span>
     </div>
 
     <!-- Info block -->
@@ -100,5 +104,6 @@ defineProps<{
 
 defineEmits<{
   (e: 'open-photos'): void
+  (e: 'open-garage'): void
 }>()
 </script>

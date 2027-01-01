@@ -32,6 +32,7 @@ from app.startup import lifespan
 from app.errors import register_error_handlers
 from app.errors_db import register_db_error_handlers
 from app.routes import register_routes
+from app.routers import vehicle_library
 from starlette.middleware.gzip import GZipMiddleware
 from app.auth.csrf_protection import CsrfProtectionMiddleware
 from app.auth.session_renew import SessionRenewMiddleware
@@ -78,6 +79,7 @@ async def add_correlation_id(request: Request, call_next):
 register_error_handlers(app)
 register_db_error_handlers(app)
 register_routes(app)
+app.include_router(vehicle_library.router)
 
 
 @app.get("/api/health")

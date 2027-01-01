@@ -50,6 +50,22 @@
         Детали
         <span class="garage-tab__badge">{{ parts.length }}</span>
       </button>
+      <button
+        type="button"
+        class="garage-tab"
+        :class="{ 'garage-tab--active': activeTab === 'guides' }"
+        @click="$emit('update:activeTab', 'guides')"
+      >
+        3D-Ремонт
+      </button>
+      <button
+        type="button"
+        class="garage-tab"
+        :class="{ 'garage-tab--active': activeTab === 'library' }"
+        @click="$emit('update:activeTab', 'library')"
+      >
+        Библиотека
+      </button>
     </div>
 
     <!-- Вкладка 1: Дефекты кузова -->
@@ -187,7 +203,7 @@
 
     <!-- Вкладка 4: Купленные запчасти -->
     <GaragePartsTab
-      v-else
+      v-else-if="activeTab === 'parts'"
       :parts="parts"
       :can-edit="canEdit"
       :has-active-focus="hasActiveFocus"
@@ -197,6 +213,37 @@
       @open-link-purchase="$emit('open-link-purchase', false)"
       @unlink-purchase="pid => $emit('unlink-purchase', pid)"
     />
+
+    <!-- Вкладка 5: Пошаговый 3D-мастер ремонтов -->
+    <GarageRepairGuideTab
+      v-else-if="activeTab === 'guides'"
+      :vehicle-id="vehicle.id"
+      :xray-mode="Boolean(xrayMode)"
+      :demo-mode="Boolean(demoMode)"
+      :demo-title="demoTitle || ''"
+      :active-guide-id="activeGuideId ?? null"
+      :active-step-idx="activeStepIdx ?? 0"
+      @toggle-xray="v => $emit('toggle-xray', v)"
+      @focus-step="s => $emit('focus-step', s)"
+      @enter-demo="p => $emit('enter-demo', p)"
+      @exit-demo="$emit('exit-demo')"
+      @update:active-guide-id="id => $emit('update:activeGuideId', id)"
+      @update:active-step-idx="idx => $emit('update:activeStepIdx', idx)"
+    />
+
+    <!-- Вкладка 6: Общая библиотека авто (PDF + 3D-сканы) -->
+    <GarageLibraryTab
+      v-else
+      :vehicle-id="vehicle.id"
+      :vehicle-brand="vehicle.brand"
+      :vehicle-model="vehicle.model"
+      :vehicle-body-type="vehicle.body_type"
+      :active-scan-id="vehicle.custom_scan_id ?? null"
+      :active-scan-title="vehicle.custom_scan_title ?? null"
+      :applying-scan-id="applyingScanId"
+      :can-edit="canEdit"
+      @apply-scan="scanId => $emit('apply-scan', scanId)"
+    />
   </aside>
 </template>
 
@@ -205,6 +252,8 @@ import { computed, ref } from 'vue'
 import GaragePaintPanel from './GaragePaintPanel.vue'
 import GarageRepairsTab from './GarageRepairsTab.vue'
 import GaragePartsTab from './GaragePartsTab.vue'
+import GarageRepairGuideTab from './GarageRepairGuideTab.vue'
+import GarageLibraryTab from './GarageLibraryTab.vue'
 import type { PaintFinish } from '@/composables/fleet/garagePaint'
 import {
   type DefectSeverity,
@@ -214,13 +263,16 @@ import {
   type GaragePart,
   type GarageRepair,
   type GarageRepairAttachment,
+  type RepairGuideStep,
   type Vehicle3DModel,
+  type VehicleGarageSummary,
 } from '@/composables/fleet/useVehicleGarage'
 
-export type InspectorTab = 'defects' | 'paint' | 'repairs' | 'parts'
+export type InspectorTab = 'defects' | 'paint' | 'repairs' | 'parts' | 'guides' | 'library'
 
 const props = defineProps<{
   activeTab: InspectorTab
+  vehicle: VehicleGarageSummary
   defects: GarageDefect[]
   repairs: GarageRepair[]
   parts: GaragePart[]
@@ -239,6 +291,12 @@ const props = defineProps<{
   isPartFocused: (id: number) => boolean
   uploadingRepairId?: number | null
   downloadingAttId?: number | null
+  applyingScanId?: number | null
+  xrayMode?: boolean
+  demoMode?: boolean
+  demoTitle?: string
+  activeGuideId?: number | null
+  activeStepIdx?: number
 }>()
 
 const emit = defineEmits<{
@@ -258,6 +316,13 @@ const emit = defineEmits<{
   (e: 'unlink-purchase', purchaseId: number): void
   (e: 'upload-attachment', repairId: number, kind: string, file: File): void
   (e: 'download-attachment', att: GarageRepairAttachment): void
+  (e: 'apply-scan', scanId: number | null): void
+  (e: 'toggle-xray', enabled: boolean): void
+  (e: 'focus-step', step: RepairGuideStep | null): void
+  (e: 'enter-demo', payload: { previewUrl: string; label: string }): void
+  (e: 'exit-demo'): void
+  (e: 'update:activeGuideId', id: number | null): void
+  (e: 'update:activeStepIdx', idx: number): void
 }>()
 
 const SECTION_TITLE: Record<InspectorTab, string> = {
@@ -265,6 +330,8 @@ const SECTION_TITLE: Record<InspectorTab, string> = {
   paint: 'Покраска и 3D-модель',
   repairs: 'История ТО и ремонтов',
   parts: 'Купленные запчасти',
+  guides: 'Пошаговый 3D-ремонт',
+  library: 'Библиотека авто',
 }
 
 const defectFilter = ref<'all' | 'open' | 'resolved'>('all')

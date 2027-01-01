@@ -248,3 +248,89 @@ export function applyVehiclePaint(
     }
   })
 }
+
+interface XrayMaterialSnapshot {
+  transparent: boolean
+  opacity: number
+  depthWrite: boolean
+}
+
+const XRAY_KEEP_SOLID_KEYWORDS = [
+  'tire',
+  'tyre',
+  'wheel',
+  'rim',
+  'alloy',
+  'hub',
+  'brake',
+  'caliper',
+  'disc',
+  'chassis',
+  'frame',
+  'axle',
+  'susp',
+  'undercarriage',
+  'radiator',
+  'exhaust',
+  'muffler',
+]
+
+export function setBodyXrayMode(root: THREE.Object3D | null, enabled: boolean): void {
+  if (!root) return
+  if (typeof root.userData.__uniqueMatCount !== 'number') {
+    cacheOriginalMaterials(root)
+  }
+
+  let hasExplicitBodyFlag = false
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh) return
+    const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
+    for (const mat of mats) {
+      if (mat?.userData?.__isBodyPaint) hasExplicitBodyFlag = true
+    }
+  })
+
+  const visited = new Set<THREE.Material>()
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh) return
+    const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
+    for (const mat of mats) {
+      if (!mat || visited.has(mat)) continue
+      visited.add(mat)
+
+      if (enabled) {
+        if (!mat.userData.__origXray) {
+          const snap: XrayMaterialSnapshot = {
+            transparent: mat.transparent,
+            opacity: mat.opacity,
+            depthWrite: mat.depthWrite,
+          }
+          mat.userData.__origXray = snap
+        }
+        const combined = `${mesh.name || ''} ${mat.name || ''}`
+        const isGlass = hasKeyword(combined, ['glass', 'window', 'windshield', 'windscreen'])
+        const shouldFade = hasExplicitBodyFlag
+          ? Boolean(mat.userData.__isBodyPaint) || isGlass
+          : !hasKeyword(combined, XRAY_KEEP_SOLID_KEYWORDS)
+
+        if (shouldFade) {
+          mat.opacity = 0.22
+          mat.transparent = true
+          mat.depthWrite = false
+          mat.needsUpdate = true
+        }
+      } else {
+        const orig = mat.userData.__origXray as XrayMaterialSnapshot | undefined
+        if (orig) {
+          mat.transparent = orig.transparent
+          mat.opacity = orig.opacity
+          mat.depthWrite = orig.depthWrite
+          mat.needsUpdate = true
+          delete mat.userData.__origXray
+        }
+      }
+    }
+  })
+}

@@ -13,6 +13,7 @@ from app.models.purchase import Purchase
 from app.models.purchase_item import PurchaseItem
 from app.models.vehicle import Vehicle
 from app.models.vehicle_body_defect import VehicleBodyDefect
+from app.models.vehicle_library import Vehicle3DScan
 from app.models.vehicle_repair import VehicleRepair
 from app.schemas.vehicle_garage import (
     GarageDefectOut,
@@ -207,6 +208,17 @@ async def build_vehicle_garage_payload(db: AsyncSession, vehicle: Vehicle) -> Ve
     raw_finish = props.get("paint_finish")
     paint_finish = raw_finish if raw_finish in ("gloss", "metallic", "matte") else "gloss"
 
+    custom_scan_id: Optional[int] = None
+    custom_scan_title: Optional[str] = None
+    effective_model_3d_url = model_3d["url"]
+    raw_scan_id = props.get("custom_scan_id")
+    if isinstance(raw_scan_id, int) and not isinstance(raw_scan_id, bool):
+        scan = await db.get(Vehicle3DScan, raw_scan_id)
+        if scan is not None:
+            custom_scan_id = scan.id
+            custom_scan_title = scan.title
+            effective_model_3d_url = f"/api/vehicle-library/scans/{scan.id}/file"
+
     vehicle_summary = VehicleGarageSummaryOut(
         id=vehicle.id,
         brand=vehicle.brand,
@@ -230,12 +242,14 @@ async def build_vehicle_garage_payload(db: AsyncSession, vehicle: Vehicle) -> Ve
         assigned_org_name=org_map.get(vehicle.assigned_org_id) if vehicle.assigned_org_id else None,
         model_image_url=img_payload["model_image_url"],
         model_3d_id=model_3d["id"],
-        model_3d_url=model_3d["url"],
+        model_3d_url=effective_model_3d_url,
         model_3d_label=model_3d["label"],
         model_3d_category=model_3d["category"],
         model_3d_is_override=model_3d["is_override"],
         paint_color=paint_color,
         paint_finish=paint_finish,
+        custom_scan_id=custom_scan_id,
+        custom_scan_title=custom_scan_title,
     )
 
     repair_rows = (
@@ -319,4 +333,6 @@ async def build_vehicle_garage_payload(db: AsyncSession, vehicle: Vehicle) -> Ve
         parts=parts_out,
         defects=defects_out,
         summary=summary,
+        custom_scan_id=custom_scan_id,
+        custom_scan_title=custom_scan_title,
     )

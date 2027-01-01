@@ -14,8 +14,11 @@ from app.models.purchase_item import PurchaseItem
 from app.models.user import User
 from app.models.vehicle import Vehicle
 from app.models.vehicle_body_defect import VehicleBodyDefect
+from app.models.vehicle_library import Vehicle3DScan
 from app.models.vehicle_repair import VehicleRepair
 from app.schemas.vehicle_garage import (
+    GarageApplyScanIn,
+    GarageApplyScanOut,
     GarageDefectCreate,
     GarageDefectOut,
     GarageDefectPatch,
@@ -335,4 +338,54 @@ async def delete_vehicle_garage_unlink_purchase(
         db,
         vehicle_id=vehicle_id,
         purchase_id=purchase_id,
+    )
+
+
+@router.post("/{vehicle_id}/garage/apply-scan", response_model=GarageApplyScanOut)
+async def apply_vehicle_garage_scan(
+    vehicle_id: int,
+    body: GarageApplyScanIn,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_action("vehicle.edit")),
+):
+    """POST /api/vehicles/{vehicle_id}/garage/apply-scan — применить (или сбросить) 3D-скан из библиотеки."""
+    vehicle = await _get_vehicle_or_404(db, vehicle_id)
+    _check_vehicle_visibility(vehicle, current_user)
+
+    props = dict(vehicle.props or {})
+    custom_scan_id: Optional[int] = None
+    custom_scan_title: Optional[str] = None
+    model_3d_url: str
+
+    if body.scan_id is not None:
+        scan = await db.get(Vehicle3DScan, body.scan_id)
+        if scan is None:
+            raise HTTPException(status_code=404, detail="3D-скан не найден в библиотеке")
+        props["custom_scan_id"] = scan.id
+        custom_scan_id = scan.id
+        custom_scan_title = scan.title
+        model_3d_url = f"/api/vehicle-library/scans/{scan.id}/file"
+    else:
+        props.pop("custom_scan_id", None)
+        org_map = await fetch_org_names(db, [vehicle.owner_org_id])
+        img_payload = resolve_vehicle_model_image_payload(
+            brand=vehicle.brand, model=vehicle.model, props=vehicle.props
+        )
+        resolved = resolve_vehicle_3d_model(
+            vehicle,
+            model_image_id=img_payload["model_image_id"],
+            owner_org_name=org_map.get(vehicle.owner_org_id),
+        )
+        model_3d_url = resolved["url"]
+
+    vehicle.props = props
+    flag_modified(vehicle, "props")
+    await db.commit()
+    await db.refresh(vehicle)
+
+    return GarageApplyScanOut(
+        ok=True,
+        custom_scan_id=custom_scan_id,
+        custom_scan_title=custom_scan_title,
+        model_3d_url=model_3d_url,
     )

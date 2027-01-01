@@ -50,11 +50,16 @@
   color: #c81d4e;
 }
 .garage-inspector__tabs {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: none;
   border-bottom: 1px solid #d8dce0;
   background: rgba(255, 255, 255, 0.72);
   flex-shrink: 0;
+}
+.garage-inspector__tabs::-webkit-scrollbar {
+  display: none;
 }
 @media (max-width: 720px) {
   .garage-inspector {
@@ -65,17 +70,19 @@
   }
 }
 .garage-tab {
+  flex: 1 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 9px 4px;
+  gap: 4px;
+  padding: 9px 6px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: #475569;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
 }
 .garage-tab--active {

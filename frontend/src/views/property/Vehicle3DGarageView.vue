@@ -26,10 +26,16 @@
           :is-placing-defect="isPlacingDefect"
           :has-active-focus="hasActiveFocus"
           :is-defect-focused="isDefectFocused"
+          :xray-mode="xrayMode"
+          :demo-mode="demoMode"
+          :demo-title="demoTitle"
+          :active-step-label="activeStepLabel"
           @select-defect="onSelectPinDefect"
           @hover-defect="id => setHover({ type: 'defect', id })"
           @clear-hover="clearHover"
           @cancel-placing="isPlacingDefect = false"
+          @toggle-xray="setXrayMode"
+          @exit-demo="onExitDemoMazda"
         />
       </div>
 
@@ -53,6 +59,7 @@
         <GarageSideInspector
           v-if="activeSection !== 'overview'"
           :active-tab="activeSection"
+          :vehicle="garage.vehicle"
           :defects="garage.defects"
           :repairs="garage.repairs"
           :parts="garage.parts"
@@ -71,6 +78,12 @@
           :is-part-focused="isPartFocused"
           :uploading-repair-id="uploadingRepairId"
           :downloading-att-id="downloadingAttId"
+          :applying-scan-id="applyingScanId"
+          :xray-mode="xrayMode"
+          :demo-mode="demoMode"
+          :demo-title="demoTitle"
+          v-model:active-guide-id="activeGuideId"
+          v-model:active-step-idx="activeStepIdx"
           @update:active-tab="tab => (activeSection = tab)"
           @close="activeSection = 'overview'"
           @toggle-placing="toggleDefectPlacing"
@@ -87,6 +100,11 @@
           @unlink-purchase="onUnlinkPurchase"
           @upload-attachment="onUploadRepairAttachment"
           @download-attachment="onDownloadRepairAttachment"
+          @apply-scan="onApplyScan"
+          @toggle-xray="setXrayMode"
+          @focus-step="onFocusRepairStep"
+          @enter-demo="onEnterDemoMazda"
+          @exit-demo="onExitDemoMazda"
         />
       </transition>
 
@@ -138,22 +156,13 @@ import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
 import type { PaintFinish } from '@/composables/fleet/garagePaint'
 import {
-  useVehicleGarage,
-  type DefectSeverity,
-  type DefectStatus,
-  type GarageDefect,
-  type GarageLinkPurchasePayload,
-  type GarageRepairAttachment,
+  useVehicleGarage, type DefectSeverity, type DefectStatus, type GarageDefect,
+  type GarageLinkPurchasePayload, type GarageRepairAttachment, type RepairGuideStep,
 } from '@/composables/fleet/useVehicleGarage'
-import {
-  useGarageThreeScene,
-  type PlacedDefectCoords,
-} from '@/composables/fleet/useGarageThreeScene'
+import { useGarageThreeScene, type PlacedDefectCoords } from '@/composables/fleet/useGarageThreeScene'
 import GarageViewport3D from '@/components/fleet/garage/GarageViewport3D.vue'
 import GarageLeftMenu, { type GarageSectionId } from '@/components/fleet/garage/GarageLeftMenu.vue'
-import GarageSideInspector, {
-  type InspectorTab,
-} from '@/components/fleet/garage/GarageSideInspector.vue'
+import GarageSideInspector, { type InspectorTab } from '@/components/fleet/garage/GarageSideInspector.vue'
 import GarageVehicleBadge from '@/components/fleet/garage/GarageVehicleBadge.vue'
 import GarageDefectDialog from '@/components/fleet/garage/GarageDefectDialog.vue'
 import GarageLinkPurchaseDialog from '@/components/fleet/garage/GarageLinkPurchaseDialog.vue'
@@ -174,32 +183,12 @@ const canEdit = computed(() => {
 })
 
 const {
-  garage,
-  loading,
-  savingModel,
-  savingPaint,
-  savingDefect,
-  linkingPurchase,
-  uploadingRepairId,
-  downloadingAttId,
-  error,
-  hasActiveFocus,
-  setHover,
-  clearHover,
-  isDefectFocused,
-  isRepairFocused,
-  isPartFocused,
-  loadGarage,
-  updateModel3D,
-  updatePaint,
-  createDefect,
-  updateDefect,
-  deleteDefect,
-  searchLinkablePurchases,
-  linkPurchase,
-  unlinkPurchase,
-  uploadRepairAttachment,
-  downloadRepairAttachment,
+  garage, loading, savingModel, savingPaint, savingDefect, linkingPurchase,
+  uploadingRepairId, downloadingAttId, applyingScanId, error, hasActiveFocus,
+  setHover, clearHover, isDefectFocused, isRepairFocused, isPartFocused,
+  loadGarage, updateModel3D, updatePaint, createDefect, updateDefect, deleteDefect,
+  searchLinkablePurchases, linkPurchase, unlinkPurchase, uploadRepairAttachment,
+  downloadRepairAttachment, applyScan,
 } = useVehicleGarage()
 
 const viewportRef = ref<InstanceType<typeof GarageViewport3D> | null>(null)
@@ -216,6 +205,11 @@ const editingDefect = ref<GarageDefect | null>(null)
 const pendingCoords = ref<PlacedDefectCoords | null>(null)
 const linkPurchaseDialogOpen = ref(false)
 const linkDialogCreateRepair = ref(false)
+const demoMode = ref(false)
+const demoTitle = ref('')
+const activeGuideId = ref<number | null>(null)
+const activeStepIdx = ref(0)
+const activeStepLabel = ref<string | null>(null)
 
 const vehicleTitle = computed(() => {
   const v = garage.value?.vehicle
@@ -235,43 +229,30 @@ function onPlacedOnMesh(coords: PlacedDefectCoords) {
 }
 
 const {
-  loadingModel,
-  modelError,
-  projectedPins,
-  loadModel,
-  setCameraPreset,
-  setPaint,
-  focusOnPoint,
+  loadingModel, modelError, projectedPins, xrayMode,
+  loadModel, setCameraPreset, setPaint, setXrayMode, focusRepairStep, focusOnPoint,
 } = useGarageThreeScene({
-  containerRef,
-  canvasRef,
-  defects: defectsList,
-  isPlacingDefect,
-  inspectorOpen,
+  containerRef, canvasRef, defects: defectsList, isPlacingDefect, inspectorOpen,
   onPlaceDefect: onPlacedOnMesh,
 })
 
-function goBackToCard() {
-  router.push(`/fleet/vehicles/${vehicleId.value}`)
-}
-
-function onSelectSection(section: GarageSectionId) {
-  if (section === 'exit') {
-    goBackToCard()
-    return
-  }
+const goBackToCard = () => router.push(`/fleet/vehicles/${vehicleId.value}`)
+const onSelectSection = (section: GarageSectionId) => {
+  if (section === 'exit') return goBackToCard()
   activeSection.value = section
 }
-
-function toggleDefectPlacing() {
-  if (!canEdit.value) return
-  isPlacingDefect.value = !isPlacingDefect.value
-}
+const toggleDefectPlacing = () => { if (canEdit.value) isPlacingDefect.value = !isPlacingDefect.value }
 
 async function initGarage() {
   if (!vehicleId.value) return
   activeSection.value = 'overview'
   isPlacingDefect.value = false
+  demoMode.value = false
+  demoTitle.value = ''
+  activeGuideId.value = null
+  activeStepIdx.value = 0
+  activeStepLabel.value = null
+  setXrayMode(false)
   await loadGarage(vehicleId.value)
   await nextTick()
   if (garage.value?.vehicle) {
@@ -279,6 +260,35 @@ async function initGarage() {
     if (garage.value.vehicle.model_3d_url) {
       await loadModel(garage.value.vehicle.model_3d_url)
     }
+  }
+}
+
+function onFocusRepairStep(step: RepairGuideStep | null) {
+  activeStepLabel.value = step ? `Шаг ${step.step_no}: ${step.part_label}` : null
+  focusRepairStep(step)
+}
+
+async function onEnterDemoMazda(payload: { previewUrl: string; label: string }) {
+  demoMode.value = true
+  demoTitle.value = payload.label || '2005 Mazda MX-5 Miata (NB)'
+  activeStepLabel.value = null
+  setXrayMode(false)
+  setPaint(null, 'gloss')
+  await loadModel(payload.previewUrl)
+  toastSuccess('Открыт демо-пример: 2005 Mazda MX-5 (NB)')
+}
+
+async function onExitDemoMazda() {
+  demoMode.value = false
+  demoTitle.value = ''
+  activeGuideId.value = null
+  activeStepIdx.value = 0
+  activeStepLabel.value = null
+  focusRepairStep(null)
+  const v = garage.value?.vehicle
+  if (v) {
+    setPaint(v.paint_color ?? null, v.paint_finish || 'gloss')
+    if (v.model_3d_url) await loadModel(v.model_3d_url)
   }
 }
 
@@ -338,10 +348,7 @@ async function onSaveDefect(payload: {
   if (editingDefect.value) {
     await updateDefect(vehicleId.value, editingDefect.value.id, payload)
   } else if (pendingCoords.value) {
-    await createDefect(vehicleId.value, {
-      ...payload,
-      ...pendingCoords.value,
-    })
+    await createDefect(vehicleId.value, { ...payload, ...pendingCoords.value })
   }
   defectDialogOpen.value = false
   editingDefect.value = null
@@ -353,77 +360,59 @@ function onOpenLinkPurchase(defaultCreateRepair: boolean) {
   linkPurchaseDialogOpen.value = true
 }
 
+function onKeyDown(ev: KeyboardEvent) {
+  if (ev.key !== 'Escape') return
+  if (linkPurchaseDialogOpen.value) return void (linkPurchaseDialogOpen.value = false)
+  if (defectDialogOpen.value) return void (defectDialogOpen.value = false)
+  if (isPlacingDefect.value) return void (isPlacingDefect.value = false)
+  if (activeSection.value !== 'overview') return void (activeSection.value = 'overview')
+  if (isFullscreen.value) return void (isFullscreen.value = false)
+  goBackToCard()
+}
+
+async function runWithToast<T>(fn: () => Promise<T>, okMsg: string, errFallback: string): Promise<T | undefined> {
+  try {
+    const res = await fn()
+    if (okMsg) toastSuccess(okMsg)
+    return res
+  } catch (e: any) {
+    toastError(e?.detail || e?.message || errFallback)
+    return undefined
+  }
+}
+
 async function onLinkPurchase(payload: GarageLinkPurchasePayload) {
   if (!vehicleId.value) return
-  try {
-    await linkPurchase(vehicleId.value, payload)
-    linkPurchaseDialogOpen.value = false
-    toastSuccess('Закупка привязана к автомобилю')
-  } catch (e: any) {
-    toastError(e?.detail || e?.message || 'Не удалось привязать закупку')
-  }
+  const res = await runWithToast(() => linkPurchase(vehicleId.value, payload), 'Закупка привязана к автомобилю', 'Не удалось привязать закупку')
+  if (res !== undefined) linkPurchaseDialogOpen.value = false
 }
 
 async function onUnlinkPurchase(purchaseId: number) {
   if (!vehicleId.value) return
-  try {
-    await unlinkPurchase(vehicleId.value, purchaseId)
-    toastSuccess('Закупка отвязана от автомобиля')
-  } catch (e: any) {
-    toastError(e?.detail || e?.message || 'Не удалось отвязать закупку')
-  }
+  await runWithToast(() => unlinkPurchase(vehicleId.value, purchaseId), 'Закупка отвязана от автомобиля', 'Не удалось отвязать закупку')
 }
 
 async function onUploadRepairAttachment(repairId: number, kind: string, file: File) {
   if (!vehicleId.value) return
-  try {
-    await uploadRepairAttachment(vehicleId.value, repairId, kind, file)
-    toastSuccess(`Файл «${file.name}» прикреплён`)
-  } catch (e: any) {
-    toastError(e?.detail || e?.message || 'Не удалось загрузить файл')
-  }
+  await runWithToast(() => uploadRepairAttachment(vehicleId.value, repairId, kind, file), `Файл «${file.name}» прикреплён`, 'Не удалось загрузить файл')
 }
 
 async function onDownloadRepairAttachment(att: GarageRepairAttachment) {
-  try {
-    await downloadRepairAttachment(att)
-  } catch (e: any) {
-    toastError(e?.message || 'Не удалось открыть файл')
-  }
+  await runWithToast(() => downloadRepairAttachment(att), '', 'Не удалось открыть файл')
 }
 
-function onKeyDown(ev: KeyboardEvent) {
-  if (ev.key !== 'Escape') return
-  if (linkPurchaseDialogOpen.value) {
-    linkPurchaseDialogOpen.value = false
-    return
-  }
-  if (defectDialogOpen.value) {
-    defectDialogOpen.value = false
-    return
-  }
-  if (isPlacingDefect.value) {
-    isPlacingDefect.value = false
-    return
-  }
-  if (activeSection.value !== 'overview') {
-    activeSection.value = 'overview'
-    return
-  }
-  if (isFullscreen.value) {
-    isFullscreen.value = false
-    return
-  }
-  goBackToCard()
+async function onApplyScan(scanId: number | null) {
+  if (!vehicleId.value) return
+  const nextUrl = await runWithToast(
+    () => applyScan(vehicleId.value, scanId),
+    scanId === null ? 'Возвращена штатная 3D-модель' : '3D-скан открыт в гараже',
+    'Не удалось применить 3D-скан',
+  )
+  if (nextUrl) await loadModel(nextUrl)
 }
 
-onMounted(() => {
-  window.addEventListener('keydown', onKeyDown)
-  initGarage()
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKeyDown)
-})
+onMounted(() => { window.addEventListener('keydown', onKeyDown); initGarage() })
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
 watch(vehicleId, initGarage)
 </script>
 

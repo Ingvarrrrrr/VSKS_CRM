@@ -89,7 +89,7 @@ const { resolveIcon, loadOverrides } = useBodyTypeIconOverrides()
 onMounted(() => { loadOverrides() })
 const bodyIcon = computed(() => resolveIcon(props.bodyType))
 
-const VEHICLE_MODEL_IMAGE_VERSION = '2'
+const VEHICLE_MODEL_IMAGE_VERSION = '3'
 
 const resolvedModelImageUrl = computed(() => {
   const raw = props.modelImageUrl?.trim()

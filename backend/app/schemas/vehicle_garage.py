@@ -88,6 +88,8 @@ class VehicleGarageSummaryOut(BaseModel):
     model_3d_is_override: bool = False
     paint_color: Optional[str] = None
     paint_finish: str = "gloss"
+    custom_scan_id: Optional[int] = None
+    custom_scan_title: Optional[str] = None
 
 
 class GarageRepairAttachmentOut(BaseModel):
@@ -207,6 +209,21 @@ class VehicleGarageOut(BaseModel):
     parts: List[GaragePartOut]
     defects: List[GarageDefectOut]
     summary: GarageSummaryMetricsOut
+    custom_scan_id: Optional[int] = None
+    custom_scan_title: Optional[str] = None
+
+
+class GarageApplyScanIn(BaseModel):
+    scan_id: Optional[int] = None
+
+
+class GarageApplyScanOut(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    ok: bool = True
+    custom_scan_id: Optional[int] = None
+    custom_scan_title: Optional[str] = None
+    model_3d_url: str
 
 
 class GarageLinkablePurchaseOut(BaseModel):

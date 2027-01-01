@@ -30,7 +30,7 @@ VEHICLE_3D_CATALOG: Tuple[Dict[str, str], ...] = (
     _entry("crossover_dargo", "Haval Dargo / Кроссовер", "Внедорожник"),
     _entry("crossover_suv", "Кроссовер / Внедорожник", "Внедорожник"),
     _entry("delica_minivan", "Mitsubishi Delica / Минивэн", "Фургон / Спецтранспорт"),
-    _entry("hummer_h3_black", "Бронеавтомобиль / Тигр / Hummer", "Внедорожник"),
+    _entry("hummer_h3_black", "ГАЗ Тигр / Бронеавтомобиль", "Внедорожник"),
     _entry("car_trailer", "Автомобильный прицеп (МЗСА)", "Прицеп / Мото"),
     _entry("atv_quad", "Квадроцикл / Снегоболотоход", "Прицеп / Мото"),
     _entry("city_bus", "Автобус", "Фургон / Спецтранспорт"),
@@ -96,6 +96,7 @@ _TEXT_RULES: Tuple[Tuple[Tuple[str, ...], str], ...] = (
     (("2104",), "vaz_2104"),
     (("2109", "2114", "2115", "2108", "2113"), "vaz_2109"),
     (("кроссовер", "внедорожник", "crossover", "suv"), "crossover_suv"),
+    (("mazda", "мазда", "mx-5", "miata"), "sport_coupe"),
     (("хэтчбек", "hatchback"), "compact_hatchback"),
     (("седан", "sedan"), "civilian_sedan"),
 )

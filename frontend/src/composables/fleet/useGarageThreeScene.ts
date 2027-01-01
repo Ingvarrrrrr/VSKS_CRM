@@ -4,8 +4,24 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { apiFetch } from '@/api'
 import { buildShowroomEnvironment, type ShowroomEnvHandle } from './garageShowroomEnv'
-import { applyVehiclePaint, cacheOriginalMaterials, type PaintFinish } from './garagePaint'
+import {
+  applyVehiclePaint,
+  cacheOriginalMaterials,
+  setBodyXrayMode,
+  type PaintFinish,
+} from './garagePaint'
+import {
+  computeCameraPresetPose,
+  computeLocalFocusPoint,
+  computeRepairStepCameraPos,
+  createRepairMarkerHandle,
+  disposeThreeObject,
+  projectDefectsToScreen,
+  type RepairMarkerHandle,
+  type RepairStepFocusTarget,
+} from './garageRepairMarker'
 import type { GarageDefect } from './useVehicleGarage'
 
 export type CameraPreset = 'front34' | 'rear34' | 'side' | 'top' | 'reset'
@@ -36,26 +52,11 @@ interface UseGarageThreeSceneOptions {
   onPlaceDefect: (coords: PlacedDefectCoords) => void
 }
 
-function disposeObject3D(root: THREE.Object3D) {
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh
-    if (mesh.geometry) mesh.geometry.dispose()
-    const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
-    for (const mat of mats) {
-      for (const value of Object.values(mat as unknown as Record<string, unknown>)) {
-        if (value && typeof value === 'object' && 'isTexture' in value) {
-          (value as THREE.Texture).dispose()
-        }
-      }
-      mat.dispose()
-    }
-  })
-}
-
 export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
   const loadingModel = ref(false)
   const modelError = ref<string | null>(null)
   const projectedPins = ref<ProjectedPin[]>([])
+  const xrayMode = ref(false)
 
   let renderer: THREE.WebGLRenderer | null = null
   let scene: THREE.Scene | null = null
@@ -66,6 +67,8 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
   let showroomEnv: ShowroomEnvHandle | null = null
   let modelGroup: THREE.Group | null = null
   let currentModelRoot: THREE.Object3D | null = null
+  let modelLocalBox: THREE.Box3 | null = null
+  let repairMarker: RepairMarkerHandle | null = null
   let resizeObserver: ResizeObserver | null = null
   let rafId = 0
   let loadSeq = 0
@@ -154,6 +157,9 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
     modelGroup = new THREE.Group()
     scene.add(modelGroup)
 
+    repairMarker = createRepairMarkerHandle()
+    modelGroup.add(repairMarker.group)
+
     canvas.addEventListener('pointerdown', _onPointerDown)
     canvas.addEventListener('pointerup', _onPointerUp)
 
@@ -198,33 +204,13 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
 
   function fitCameraToModel(preset: CameraPreset = 'front34', animate = true) {
     if (!camera || !controls) return
-    const isDrawerOpen = Boolean(options.inspectorOpen?.value)
-    const target = new THREE.Vector3(0, modelCenterY, 0)
-    const fovRad = (camera.fov * Math.PI) / 180
-    const distFactor = isDrawerOpen ? 1.22 : 0.92
-    const dist = Math.min(Math.max((modelRadius / Math.sin(fovRad / 2)) * distFactor, 3.3), 13.6)
-
-    let dir = new THREE.Vector3(-0.46, 0.13, 0.88)
-    if (preset === 'rear34') dir = new THREE.Vector3(0.68, 0.22, -0.70)
-    else if (preset === 'side') dir = new THREE.Vector3(-0.73, 0.12, 0.67)
-    else if (preset === 'top') dir = new THREE.Vector3(0.0, 1.0, 0.22)
-
-    dir.normalize()
-
-    // В главном ракурсе (front34): в «Осмотр 360°» сдвигаем авто в правую свободную зону (от левого меню),
-    // а при открытой правой шторке центрируем машину строго в проёме между левым меню и правой панелью.
-    if (preset === 'front34') {
-      const forwardFlat = new THREE.Vector3(-dir.x, 0, -dir.z).normalize()
-      const rightVec = new THREE.Vector3().crossVectors(forwardFlat, new THREE.Vector3(0, 1, 0)).normalize()
-      const shiftFactor = isDrawerOpen ? 0.02 : -0.42
-      target.addScaledVector(rightVec, modelRadius * shiftFactor)
-    }
-
-    const pos = target.clone().addScaledVector(dir, dist)
-    // Не выходим за пределы стен шоурума
-    pos.x = THREE.MathUtils.clamp(pos.x, -11.4, 11.4)
-    pos.z = THREE.MathUtils.clamp(pos.z, -8.4, 13.8)
-    pos.y = THREE.MathUtils.clamp(pos.y, 0.5, 7.2)
+    const { pos, target } = computeCameraPresetPose(
+      preset,
+      camera.fov,
+      modelRadius,
+      modelCenterY,
+      Boolean(options.inspectorOpen?.value),
+    )
 
     if (animate) {
       _animateCameraTo(pos, target)
@@ -248,6 +234,35 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
     }
   }
 
+  function setXrayMode(enabled: boolean) {
+    xrayMode.value = enabled
+    if (currentModelRoot) {
+      setBodyXrayMode(currentModelRoot, enabled)
+    }
+  }
+
+  function focusRepairStep(step: RepairStepFocusTarget | null) {
+    if (!step) {
+      repairMarker?.hide()
+      setXrayMode(false)
+      if (currentModelRoot) fitCameraToModel('front34', true)
+      return
+    }
+    setXrayMode(Boolean(step.hide_body))
+    if (!camera || !controls || !modelGroup || !modelLocalBox) return
+    const localPoint = computeLocalFocusPoint(modelLocalBox, step.focus_point)
+    repairMarker?.setPosition(localPoint)
+    const worldPoint = modelGroup.localToWorld(localPoint.clone())
+    const pos = computeRepairStepCameraPos(
+      worldPoint,
+      step.camera_offset,
+      modelGroup.rotation.y,
+      modelRadius,
+      modelCenterY,
+    )
+    _animateCameraTo(pos, worldPoint, 520)
+  }
+
   function focusOnPoint(x: number, y: number, z: number) {
     if (!camera || !controls) return
     const target = new THREE.Vector3(x, y, z)
@@ -267,17 +282,28 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
     const seq = ++loadSeq
     loadingModel.value = true
     modelError.value = null
+    let objectUrlToRevoke: string | null = null
 
     try {
-      const gltf = await loader.loadAsync(url)
+      let resolvedUrl = url
+      if (url.startsWith('/api/')) {
+        const blob = await apiFetch<Blob>(url.slice(4), {
+          responseType: 'blob',
+          suppressErrorDialog: true,
+        })
+        if (seq !== loadSeq) return
+        objectUrlToRevoke = URL.createObjectURL(blob)
+        resolvedUrl = objectUrlToRevoke
+      }
+      const gltf = await loader.loadAsync(resolvedUrl)
       if (seq !== loadSeq) {
-        disposeObject3D(gltf.scene)
+        disposeThreeObject(gltf.scene)
         return
       }
 
       if (currentModelRoot) {
         modelGroup.remove(currentModelRoot)
-        disposeObject3D(currentModelRoot)
+        disposeThreeObject(currentModelRoot)
         currentModelRoot = null
       }
 
@@ -291,6 +317,7 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
 
       cacheOriginalMaterials(root)
       applyVehiclePaint(root, currentPaintColor, currentPaintFinish)
+      if (xrayMode.value) setBodyXrayMode(root, true)
 
       const rawBox = new THREE.Box3().setFromObject(root)
       const center = rawBox.getCenter(new THREE.Vector3())
@@ -300,6 +327,9 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
       root.position.x -= center.x
       root.position.z -= center.z
       root.position.y -= rawBox.min.y
+      root.updateMatrixWorld(true)
+      modelLocalBox = new THREE.Box3().setFromObject(root)
+      repairMarker?.hide()
 
       // Разворот корпуса носом вправо-вперёд (Front 3/4 как в Forza Motorsport 3)
       modelGroup.rotation.y = -0.82
@@ -324,6 +354,7 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
         modelError.value = e?.message || 'Не удалось загрузить 3D-модель'
       }
     } finally {
+      if (objectUrlToRevoke) URL.revokeObjectURL(objectUrlToRevoke)
       if (seq === loadSeq) {
         loadingModel.value = false
       }
@@ -380,42 +411,26 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
     const width = options.canvasRef.value.clientWidth
     const height = options.canvasRef.value.clientHeight
     if (!width || !height) return
-
-    const camPos = camera.position
-    const next: ProjectedPin[] = []
-    for (const d of options.defects.value) {
-      const worldPos = new THREE.Vector3(d.pos_x, d.pos_y, d.pos_z)
-      if (modelGroup) modelGroup.localToWorld(worldPos)
-
-      let backfacing = false
-      if (d.normal_x != null && d.normal_y != null && d.normal_z != null) {
-        const toCam = camPos.clone().sub(worldPos).normalize()
-        const norm = new THREE.Vector3(d.normal_x, d.normal_y, d.normal_z).normalize()
-        backfacing = norm.dot(toCam) < -0.18
-      }
-
-      const ndc = worldPos.project(camera)
-      const visible = ndc.z >= -1 && ndc.z <= 1
-      next.push({
-        id: d.id,
-        x: (ndc.x * 0.5 + 0.5) * width,
-        y: (-ndc.y * 0.5 + 0.5) * height,
-        visible,
-        backfacing,
-      })
-    }
-    projectedPins.value = next
+    projectedPins.value = projectDefectsToScreen(
+      options.defects.value,
+      camera,
+      modelGroup,
+      width,
+      height,
+    )
   }
 
   function _animate() {
     rafId = requestAnimationFrame(_animate)
+    const now = performance.now()
     if (animState && animState.active && camera && controls) {
-      const t = Math.min((performance.now() - animState.startTime) / animState.duration, 1)
+      const t = Math.min((now - animState.startTime) / animState.duration, 1)
       const eased = 1 - Math.pow(1 - t, 3)
       camera.position.lerpVectors(animState.fromPos, animState.toPos, eased)
       controls.target.lerpVectors(animState.fromTarget, animState.toTarget, eased)
       if (t >= 1) animState.active = false
     }
+    repairMarker?.update(now, camera)
     controls?.update()
     if (renderer && scene && camera) {
       renderer.render(scene, camera)
@@ -434,13 +449,16 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
       canvas.removeEventListener('pointerup', _onPointerUp)
     }
 
+    repairMarker?.dispose()
+    repairMarker = null
     if (currentModelRoot) {
-      disposeObject3D(currentModelRoot)
+      disposeThreeObject(currentModelRoot)
       currentModelRoot = null
     }
+    modelLocalBox = null
     showroomEnv?.dispose()
     showroomEnv = null
-    if (scene) disposeObject3D(scene)
+    if (scene) disposeThreeObject(scene)
     envRT?.dispose()
     controls?.dispose()
     dracoLoader.dispose()
@@ -467,9 +485,12 @@ export function useGarageThreeScene(options: UseGarageThreeSceneOptions) {
     loadingModel,
     modelError,
     projectedPins,
+    xrayMode,
     loadModel,
     setCameraPreset,
     setPaint,
+    setXrayMode,
+    focusRepairStep,
     focusOnPoint,
     dispose,
   }

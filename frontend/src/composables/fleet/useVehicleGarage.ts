@@ -25,6 +25,7 @@ export function useVehicleGarage() {
   const linkingPurchase = ref(false)
   const uploadingRepairId = ref<number | null>(null)
   const downloadingAttId = ref<number | null>(null)
+  const applyingScanId = ref<number | null>(null)
   const error = ref<string | null>(null)
   const hoveredEntity = ref<GarageHoverEntity>(null)
 
@@ -324,6 +325,20 @@ export function useVehicleGarage() {
     }
   }
 
+  async function applyScan(vehicleId: number, scanId: number | null) {
+    applyingScanId.value = scanId === null ? -1 : scanId
+    try {
+      await apiFetch<any>(`/vehicles/${vehicleId}/garage/apply-scan`, {
+        method: 'POST',
+        body: JSON.stringify({ scan_id: scanId }),
+      })
+      await loadGarage(vehicleId)
+      return garage.value?.vehicle.model_3d_url ?? null
+    } finally {
+      applyingScanId.value = null
+    }
+  }
+
   return {
     garage,
     loading,
@@ -333,6 +348,7 @@ export function useVehicleGarage() {
     linkingPurchase,
     uploadingRepairId,
     downloadingAttId,
+    applyingScanId,
     error,
     hoveredEntity,
     hasActiveFocus,
@@ -352,5 +368,6 @@ export function useVehicleGarage() {
     unlinkPurchase,
     uploadRepairAttachment,
     downloadRepairAttachment,
+    applyScan,
   }
 }

@@ -34,6 +34,8 @@ export interface VehicleGarageSummary {
   model_3d_label: string
   model_3d_category: string
   model_3d_is_override: boolean
+  custom_scan_id?: number | null
+  custom_scan_title?: string | null
   paint_color: string | null
   paint_finish: PaintFinish
 }
@@ -216,4 +218,190 @@ export function formatGarageDate(iso: string | null | undefined): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleDateString('ru-RU')
+}
+
+export interface VehicleLibraryModelSummary {
+  id: number
+  brand: string
+  model: string
+  generation: string | null
+  body_type: string | null
+  manuals_count: number
+  scans_count: number
+  guides_count?: number
+  created_by_org_name: string | null
+  created_at: string
+}
+
+export interface VehicleManualItem {
+  id: number
+  library_model_id: number
+  title: string
+  manual_type: string
+  file_name: string
+  file_size: number
+  page_count: number | null
+  uploaded_by_org_name: string | null
+  created_at: string
+}
+
+export interface VehicleScanItem {
+  id: number
+  library_model_id: number
+  title: string
+  scan_scope: string
+  source_app: string | null
+  file_name: string
+  original_size: number
+  compressed_size: number | null
+  is_draco: boolean
+  uploaded_by_org_name: string | null
+  created_at: string
+}
+
+export interface RepairGuidePart {
+  name: string
+  part_number?: string | null
+  qty: number
+  unit?: string | null
+  note?: string | null
+}
+
+export interface RepairGuideStep {
+  step_no: number
+  title: string
+  instruction: string
+  zone_id: string
+  part_label: string
+  focus_point: [number, number, number]
+  camera_offset?: [number, number, number] | null
+  tools?: string[]
+  torque_nm?: string | null
+  warning?: string | null
+  hide_body?: boolean
+}
+
+export interface RepairGuideItem {
+  id: number
+  library_model_id: number
+  slug: string
+  title: string
+  category: string
+  difficulty: string
+  estimated_minutes: number
+  summary: string
+  source_label: string
+  tools: string[]
+  parts: RepairGuidePart[]
+  steps: RepairGuideStep[]
+  created_by_org_name?: string | null
+  created_at: string
+}
+
+export interface RepairGuideCreatePayload {
+  slug?: string
+  title: string
+  category: string
+  difficulty: string
+  estimated_minutes: number
+  summary: string
+  source_label?: string
+  tools: string[]
+  parts: RepairGuidePart[]
+  steps: RepairGuideStep[]
+}
+
+export interface VehicleLibraryModelDetail {
+  id: number
+  brand: string
+  model: string
+  generation: string | null
+  body_type: string | null
+  created_by_org_name: string | null
+  created_at: string
+  manuals: VehicleManualItem[]
+  scans: VehicleScanItem[]
+  guides?: RepairGuideItem[]
+}
+
+export interface DemoMazdaResponse {
+  model: VehicleLibraryModelDetail
+  guides: RepairGuideItem[]
+  preview_3d_url: string
+  preview_3d_label: string
+}
+
+export const GUIDE_CATEGORY_LABEL: Record<string, string> = {
+  fluids: 'Жидкости',
+  engine: 'Двигатель',
+  brakes: 'Тормоза',
+  electrical: 'Электрика',
+  suspension: 'Подвеска',
+  body: 'Кузов',
+  transmission: 'Трансмиссия',
+  maintenance: 'ТО',
+  interior: 'Салон',
+  other: 'Прочее',
+}
+
+export const GUIDE_DIFFICULTY_LABEL: Record<string, string> = {
+  easy: 'Лёгкий',
+  beginner: 'Лёгкий',
+  medium: 'Средний',
+  intermediate: 'Средний',
+  hard: 'Сложный',
+  advanced: 'Сложный',
+}
+
+export interface VehicleLibraryForVehicleResponse {
+  vehicle_brand: string | null
+  vehicle_model: string | null
+  matched_model: VehicleLibraryModelDetail | null
+  suggestions: VehicleLibraryModelSummary[]
+  all_models_count: number
+}
+
+export interface VehicleManualSearchHit {
+  manual_id: number
+  manual_title: string
+  page_number: number
+  snippet: string
+}
+
+export interface VehicleLibraryModelCreatePayload {
+  brand: string
+  model: string
+  generation?: string | null
+  body_type?: string | null
+}
+
+export const MANUAL_TYPE_OPTIONS: Array<{ value: string; title: string }> = [
+  { value: 'owner', title: 'Эксплуатация' },
+  { value: 'repair', title: 'Ремонт' },
+  { value: 'wiring', title: 'Электросхемы' },
+  { value: 'parts', title: 'Каталог деталей' },
+  { value: 'other', title: 'Прочее' },
+]
+
+export const MANUAL_TYPE_LABEL: Record<string, string> = Object.fromEntries(
+  MANUAL_TYPE_OPTIONS.map(o => [o.value, o.title]),
+)
+
+export const SCAN_SCOPE_OPTIONS: Array<{ value: string; title: string }> = [
+  { value: 'exterior', title: 'Кузов' },
+  { value: 'engine_bay', title: 'Подкапотное' },
+  { value: 'underbody', title: 'Днище' },
+  { value: 'interior', title: 'Салон' },
+  { value: 'part', title: 'Узел' },
+]
+
+export const SCAN_SCOPE_LABEL: Record<string, string> = Object.fromEntries(
+  SCAN_SCOPE_OPTIONS.map(o => [o.value, o.title]),
+)
+
+export function formatLibraryFileSize(bytes: number | null | undefined): string {
+  if (bytes == null || bytes < 0 || Number.isNaN(bytes)) return '—'
+  if (bytes < 1024) return `${bytes} Б`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} КБ`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`
 }

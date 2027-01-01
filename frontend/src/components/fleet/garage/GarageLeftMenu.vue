@@ -50,7 +50,10 @@
       >
         <div class="fm-tile__inner">
           <div class="fm-tile__text">
-            <span class="fm-tile__title">{{ item.title }}</span>
+            <span class="fm-tile__title">
+              <v-icon v-if="item.icon" :icon="item.icon" size="17" class="mr-1" />
+              {{ item.title }}
+            </span>
             <span v-if="item.subtitle" class="fm-tile__sub">{{ item.subtitle }}</span>
           </div>
           <span v-if="activeSection === item.id" class="fm-tile__arrow" aria-hidden="true">▶</span>
@@ -63,7 +66,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-export type GarageSectionId = 'overview' | 'defects' | 'paint' | 'repairs' | 'parts' | 'exit'
+export type GarageSectionId =
+  | 'overview'
+  | 'defects'
+  | 'paint'
+  | 'repairs'
+  | 'parts'
+  | 'guides'
+  | 'library'
+  | 'exit'
 
 const props = defineProps<{
   activeSection: Exclude<GarageSectionId, 'exit'>
@@ -88,7 +99,7 @@ const orgTitle = computed(() => {
 })
 
 const menuItems = computed<
-  Array<{ id: GarageSectionId; title: string; subtitle: string }>
+  Array<{ id: GarageSectionId; title: string; subtitle: string; icon?: string }>
 >(() => [
   {
     id: 'overview',
@@ -116,6 +127,18 @@ const menuItems = computed<
     subtitle: `КУПЛЕННЫЕ ДЕТАЛИ И ФОТО · ${props.partsCount}`,
   },
   {
+    id: 'guides',
+    title: '3D-РЕМОНТ',
+    subtitle: 'ПОШАГОВЫЙ 3D-ГИД',
+    icon: 'mdi-wrench-cog-outline',
+  },
+  {
+    id: 'library',
+    title: 'БИБЛИОТЕКА',
+    subtitle: 'PDF И 3D-СКАНЫ',
+    icon: 'mdi-book-open-page-variant-outline',
+  },
+  {
     id: 'exit',
     title: '← В КАРТОЧКУ ТС',
     subtitle: 'ВЕРНУТЬСЯ В GALA',
@@ -126,13 +149,13 @@ const menuItems = computed<
 <style scoped>
 .fm-left-hud {
   position: absolute;
-  top: 18px;
+  top: 16px;
   left: 24px;
   width: 312px;
   z-index: 20;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 9px;
   pointer-events: none;
   user-select: none;
 }
@@ -270,7 +293,7 @@ const menuItems = computed<
 .fm-menu {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   pointer-events: auto;
 }
 

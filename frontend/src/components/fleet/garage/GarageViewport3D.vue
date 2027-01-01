@@ -58,6 +58,36 @@
       </div>
     </transition>
 
+    <!-- Плавающая панель Демо / X-Ray / активный узел ремонта -->
+    <transition name="fade">
+      <div
+        v-if="!isPlacingDefect && (demoMode || xrayMode || activeStepLabel)"
+        class="garage-vp__hud-pills"
+      >
+        <span v-if="demoMode" class="garage-vp__pill garage-vp__pill--demo">
+          <v-icon icon="mdi-car-sports" size="15" />
+          <span>Демо: {{ demoTitle || 'Mazda MX-5 (NB)' }}</span>
+          <button type="button" class="garage-vp__pill-x" title="Вернуться к своему ТС" @click="$emit('exit-demo')">
+            ×
+          </button>
+        </span>
+        <span v-if="activeStepLabel" class="garage-vp__pill garage-vp__pill--step">
+          <v-icon icon="mdi-crosshairs-gps" size="15" />
+          <span>{{ activeStepLabel }}</span>
+        </span>
+        <button
+          v-if="xrayMode || demoMode || activeStepLabel"
+          type="button"
+          class="garage-vp__pill garage-vp__pill--xray"
+          :class="{ 'garage-vp__pill--xray-on': xrayMode }"
+          @click="$emit('toggle-xray', !xrayMode)"
+        >
+          <v-icon :icon="xrayMode ? 'mdi-eye-outline' : 'mdi-car-outline'" size="15" />
+          <span>{{ xrayMode ? 'X-Ray: ВКЛ' : 'X-Ray' }}</span>
+        </button>
+      </div>
+    </transition>
+
     <!-- Спиннер загрузки .glb -->
     <div v-if="loadingModel" class="garage-vp__loader">
       <v-progress-circular indeterminate color="primary" size="36" width="3" />
@@ -85,6 +115,10 @@ const props = defineProps<{
   isPlacingDefect: boolean
   hasActiveFocus: boolean
   isDefectFocused: (id: number) => boolean
+  xrayMode?: boolean
+  demoMode?: boolean
+  demoTitle?: string
+  activeStepLabel?: string | null
 }>()
 
 defineEmits<{
@@ -92,6 +126,8 @@ defineEmits<{
   (e: 'hover-defect', defectId: number): void
   (e: 'clear-hover'): void
   (e: 'cancel-placing'): void
+  (e: 'toggle-xray', enabled: boolean): void
+  (e: 'exit-demo'): void
 }>()
 
 const containerRef = ref<HTMLElement | null>(null)
@@ -285,5 +321,76 @@ const renderedPins = computed(() => {
   font-size: 11px;
   color: #64748b;
   padding-left: 4px;
+}
+
+.garage-vp__hud-pills {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: calc(100% - 760px);
+  z-index: 9;
+  pointer-events: none;
+}
+
+.garage-vp__pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.garage-vp__pill--demo {
+  border-color: #c81d4e;
+  color: #9f1239;
+}
+
+.garage-vp__pill--step {
+  border-color: #ea580c;
+  color: #c2410c;
+}
+
+.garage-vp__pill--xray {
+  cursor: pointer;
+}
+
+.garage-vp__pill--xray-on {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+.garage-vp__pill-x {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(159, 18, 57, 0.12);
+  color: #9f1239;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+@media (max-width: 1200px) {
+  .garage-vp__hud-pills {
+    max-width: calc(100% - 32px);
+    top: auto;
+    bottom: 58px;
+  }
 }
 </style>
